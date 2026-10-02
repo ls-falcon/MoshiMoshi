@@ -5,7 +5,10 @@ import { AppModule } from './app.module';
 import { VALIDATION_PIPE_OPTIONS } from './common/validation-pipe.options';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  // `rawBody` is required by the Telnyx webhook guard (Spec 004 RF-16): the
+  // Ed25519 signature is computed over the exact bytes Telnyx sent, so the parsed
+  // JSON object is not enough. Nest still parses the body for every other route.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   // Same options the DTO specs assert against, so a request validated in a test
   // and a request served in production behave identically.

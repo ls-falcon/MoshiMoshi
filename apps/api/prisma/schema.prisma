@@ -22,6 +22,11 @@ model User {
   locked_until                DateTime?
   delivery_logs               VerificationDeliveryLog[]
   refresh_tokens              RefreshToken[]
+  telephony_token_logs        TelephonyTokenLog[]
+  /// Spec 004 RF-1, RF-2: the single inventory row this user owns, if any.
+  assigned_virtual_number     VirtualNumberPool?
+  /// Spec 004 RF-5, RF-9: inbound call sessions attributed to this user.
+  calls                       Call[]
 }
 
 /// Spec 002 RF-1, RF-2, RF-14: a persisted, rotating refresh session.
@@ -55,7 +60,13 @@ model VirtualNumberPool {
   phone_number String   @unique
   is_assigned Boolean   @default(false)
   assigned_at DateTime?
+  /// Spec 004 RF-2: the owning user. Unique so a user can hold at most one
+  /// number and a number at most one owner. `User.telnyx_number` remains the
+  /// authoritative link for call routing; this column is the inventory-side
+  /// ownership record that makes the 1:1 relation enforceable in the database.
+  assigned_to_user_id Int? @unique
   created_at  DateTime  @default(now())
+  assigned_user User?   @relation(fields: [assigned_to_user_id], references: [user_id], onDelete: SetNull)
 
   @@index([is_assigned])
 }
@@ -70,4 +81,46 @@ model VerificationDeliveryLog {
   user                   User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
 
   @@index([user_id])
+}
+
+/// Spec 003 RF-8: audit of every ephemeral telephony credential issued.
+///
+/// `token_identifier` is the Telnyx credential id, never the communication JWT
+/// itself (Spec 003 RF-10), so a database disclosure yields no replayable
+/// material and the master API key is never written. The row records who
+/// received a credential and for how long it was valid.
+model TelephonyTokenLog {
+  token_log_id     Int      @id @default(autoincrement())
+  user_id          Int
+  token_identifier String
+  issued_at        DateTime @default(now())
+  expires_at       DateTime
+  user             User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+}
+
+/// Spec 004 RF-3, RF-5, RF-7, RF-9, RF-10: one inbound call session.
+///
+/// `telnyx_call_control_id` is the Telnyx Call Control session identifier and is
+/// the only reliable join key between an inbound webhook and this row, so it is
+/// unique: duplicate webhook deliveries collapse onto the same record (RF-7).
+/// `origin_number` is stored in strict E.164, or the literal `ANONYMOUS` when the
+/// caller id is concealed (RF-4). `final_status` holds English internal values
+/// (`RINGING`, `COMPLETED`, `BLOCKED_PREFIX`, ...) because it is a wire/schema
+/// value, never a user-facing label (RF-17).
+model Call {
+  call_id                Int       @id @default(autoincrement())
+  user_id                Int
+  telnyx_call_control_id String    @unique
+  origin_number          String
+  started_at             DateTime  @default(now())
+  ended_at               DateTime?
+  duration_seconds       Int       @default(0)
+  final_status           String
+  calculated_risk_level  Int       @default(0)
+  user                   User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([origin_number])
 }

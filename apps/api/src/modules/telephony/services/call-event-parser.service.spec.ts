@@ -1,0 +1,226 @@
+import { ConfigService } from '@nestjs/config';
+
+import {
+  ANONYMOUS_ORIGIN,
+  CallEventParserService,
+} from './call-event-parser.service';
+
+function envelope(overrides: Record<string, unknown> = {}) {
+  return {
+    data: {
+      record_type: 'event',
+      event_type: 'call.initiated',
+      occurred_at: '2026-10-02T12:00:00.000Z',
+      payload: {
+        call_control_id: 'v3:abc123',
+        from: '+51999999999',
+        to: '+18005550100',
+        start_time: '2026-10-02T12:00:00.000Z',
+        ...overrides,
+      },
+    },
+  };
+}
+
+function makeService(countryHint: string | undefined = 'PE'): CallEventParserService {
+  const config = {
+    get: jest.fn((key: string) =>
+      key === 'DEFAULT_COUNTRY_CODE' ? countryHint : undefined,
+    ),
+  };
+  return new CallEventParserService(config as unknown as ConfigService);
+}
+
+describe('CallEventParserService (Spec 004 RF-3, RF-4)', () => {
+  let service: CallEventParserService;
+
+  beforeEach(() => {
+    service = makeService();
+  });
+
+  it('extracts the call control id, origin, destination, and timestamp (RF-3)', () => {
+    const parsed = service.parse(envelope());
+
+    expect(parsed.supported).toBe(true);
+    expect(parsed.eventType).toBe('call.initiated');
+    expect(parsed.callControlId).toBe('v3:abc123');
+    expect(parsed.originNumber).toBe('+51999999999');
+    expect(parsed.destinationNumber).toBe('+18005550100');
+    expect(parsed.startedAt.toISOString()).toBe('2026-10-02T12:00:00.000Z');
+  });
+
+  it('normalizes a national origin using the configured country hint (RF-4)', () => {
+    const parsed = service.parse(envelope({ from: '999999999' }));
+
+    expect(parsed.originNumber).toBe('+51999999999');
+  });
+
+  it('normalizes a formatted origin to strict E.164 (RF-4)', () => {
+    const parsed = service.parse(envelope({ from: '+51 999-999-999' }));
+
+    expect(parsed.originNumber).toBe('+51999999999');
+  });
+
+  it.each(['', 'anonymous', 'UNKNOWN', 'Private', 'withheld'])(
+    'maps a concealed caller id (%p) to ANONYMOUS (RF-4)',
+    (raw) => {
+      const parsed = service.parse(envelope({ from: raw }));
+
+      expect(parsed.originNumber).toBe(ANONYMOUS_ORIGIN);
+    },
+  );
+
+  it('maps a missing caller id to ANONYMOUS (RF-4)', () => {
+    const parsed = service.parse({ data: { event_type: 'call.initiated', payload: { call_control_id: 'v3:x' } } });
+
+    expect(parsed.originNumber).toBe(ANONYMOUS_ORIGIN);
+  });
+
+  it('falls back to ANONYMOUS when the origin cannot be normalized (RF-4)', () => {
+    const parsed = service.parse(envelope({ from: 'not-a-number', to: '+18005550100' }));
+
+    expect(parsed.originNumber).toBe(ANONYMOUS_ORIGIN);
+  });
+
+  it('normalizes the destination independently of the origin', () => {
+    const parsed = service.parse(envelope({ to: '+1 (800) 555-0100' }));
+
+    expect(parsed.destinationNumber).toBe('+18005550100');
+  });
+
+  it('flags an unsupported event type and still parses what it can', () => {
+    const raw = envelope();
+    raw.data.event_type = 'call.bridged';
+
+    const parsed = service.parse(raw);
+
+    expect(parsed.supported).toBe(false);
+    expect(parsed.callControlId).toBe('v3:abc123');
+  });
+
+  it('flags an event with no call control id as unsupported', () => {
+    const raw = envelope();
+    delete (raw.data.payload as Record<string, unknown>).call_control_id;
+
+    const parsed = service.parse(raw);
+
+    expect(parsed.supported).toBe(false);
+    expect(parsed.callControlId).toBeNull();
+  });
+
+  it('never throws on a malformed payload', () => {
+    expect(() => service.parse(undefined)).not.toThrow();
+    expect(() => service.parse({})).not.toThrow();
+    expect(() => service.parse('nonsense')).not.toThrow();
+
+    const parsed = service.parse('nonsense');
+    expect(parsed.supported).toBe(false);
+    expect(parsed.originNumber).toBe(ANONYMOUS_ORIGIN);
+  });
+
+  it('falls back to the current instant when the timestamp is unusable (RF-3)', () => {
+    const before = Date.now();
+
+    const parsed = service.parse(envelope({ start_time: 'not-a-date' }));
+
+    expect(parsed.startedAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(parsed.startedAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  /**
+   * Verbatim payload shapes from Telnyx's published Call Control documentation,
+   * so a change in the real contract breaks a test instead of silently making
+   * ingestion a no-op. The signature guard already authenticates the sender, so
+   * these assert *parsing*, not trust.
+   */
+  describe('documented Telnyx payload shapes', () => {
+    it('parses the published call.initiated payload (RF-3, RF-4)', () => {
+      // https://developers.telnyx.com/development/api-fundamentals/webhooks/receiving-webhooks
+      const parsed = service.parse({
+        data: {
+          record_type: 'event',
+          event_type: 'call.initiated',
+          id: '0ccc7b54-4df3-4bca-a65a-3da1ecc777f0',
+          occurred_at: '2018-02-02T22:25:27.521992Z',
+          payload: {
+            call_control_id: 'd14dbcee-880b-11eb-8204-02420a0f7568',
+            connection_id: '7267xxxxxxxxxxxxxx',
+            call_leg_id: 'd14dbcee-880b-11eb-8204-02420a0f7568',
+            call_session_id: '428c31b6-abf3-3bc1-b7f4-5013ef9657c1',
+            client_state: 'aGF2ZSBhIG5pY2UgZGF5ID1d',
+            // Telnyx documents `from` with separators, not strict E.164.
+            from: '+1-202-555-0133',
+            to: '+12025550131',
+            direction: 'incoming',
+            state: 'parked',
+          },
+        },
+        meta: { attempt: 1, delivered_to: 'http://example.com/webhooks' },
+      });
+
+      expect(parsed.supported).toBe(true);
+      expect(parsed.callControlId).toBe('d14dbcee-880b-11eb-8204-02420a0f7568');
+      // Separators are stripped; the PE country hint must not be applied to a
+      // number that already carries a `+`, or a US caller would be mislabelled.
+      expect(parsed.originNumber).toBe('+12025550133');
+      expect(parsed.destinationNumber).toBe('+12025550131');
+      expect(parsed.originNumber).not.toBe(ANONYMOUS_ORIGIN);
+    });
+
+    it('parses the published v2-prefixed and v3-prefixed call control ids', () => {
+      const v2 = service.parse(
+        envelope({
+          call_control_id: 'v2:rcSQADuW8cD1Ud1O0YVbFROiQ0_whGi3aHtpnbi_d34Hh6ELKvLZ3Q',
+        }),
+      );
+      const v3 = service.parse(
+        envelope({ call_control_id: 'v3:ehsopsWMfki2clglbX0x4zeJoD1lV52zwLnw7rDJq_-kJoSnZcr0LQ' }),
+      );
+
+      expect(v2.callControlId).toBe(
+        'v2:rcSQADuW8cD1Ud1O0YVbFROiQ0_whGi3aHtpnbi_d34Hh6ELKvLZ3Q',
+      );
+      expect(v3.callControlId).toBe(
+        'v3:ehsopsWMfki2clglbX0x4zeJoD1lV52zwLnw7rDJq_-kJoSnZcr0LQ',
+      );
+    });
+
+    it('parses the published call.answered and call.hangup event names', () => {
+      // Confirmed against Telnyx's Call Control callback reference.
+      const answeredEvent = service.parse({
+        data: { event_type: 'call.answered', payload: { call_control_id: 'v3:a' } },
+      });
+      const hangupEvent = service.parse({
+        data: { event_type: 'call.hangup', payload: { call_control_id: 'v3:a' } },
+      });
+      const speakEvent = service.parse({
+        data: { event_type: 'call.speak.ended', payload: { call_control_id: 'v3:a' } },
+      });
+
+      expect(answeredEvent.supported).toBe(true);
+      expect(hangupEvent.supported).toBe(true);
+      // A non-call-control event is acknowledged but not claimed as supported.
+      expect(speakEvent.supported).toBe(false);
+    });
+
+    it('tolerates a payload with no start_time by falling back to occurred_at (RF-3)', () => {
+      const parsed = service.parse({
+        data: {
+          record_type: 'event',
+          event_type: 'call.initiated',
+          occurred_at: '2020-07-10T05:08:59.668179Z',
+          payload: {
+            call_control_id: 'v2:abc',
+            from: '+14234567891',
+            to: '+12624755500',
+            direction: 'incoming',
+            state: 'parked',
+          },
+        },
+      });
+
+      expect(parsed.supported).toBe(true);
+      expect(parsed.startedAt.toISOString()).toBe('2020-07-10T05:08:59.668Z');
+    });
+  });
+});

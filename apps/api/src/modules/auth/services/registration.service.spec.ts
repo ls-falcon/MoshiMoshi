@@ -5,6 +5,7 @@ import { RegistrationService } from './registration.service';
 import { PasswordHasherService } from './password-hasher.service';
 import { AuthService } from './auth.service';
 import { TelnyxVerifyService } from '../../telephony/services/telnyx-verify.service';
+import { VirtualNumberService } from '../../telephony/services/virtual-number.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { RegisterUserDto } from '../dto/register-user.dto';
 
@@ -227,6 +228,7 @@ describe('RegistrationService', () => {
       hasher as unknown as PasswordHasherService,
       telnyx as unknown as TelnyxVerifyService,
       authService as unknown as AuthService,
+      new VirtualNumberService(prisma as unknown as PrismaService),
     );
 
     // A number is available by default so tests about verification semantics are

@@ -1,0 +1,182 @@
+import { TelnyxRTC } from '@telnyx/react-native-voice-sdk';
+
+import type { ApiResponse, EphemeralTelephonyToken } from '@moshimoshi/shared';
+
+import { apiClient } from '../../api/client';
+
+/**
+ * Mobile side of Spec 003: request a scoped ephemeral credential from the
+ * backend (RF-1) and drive the official Telnyx React Native voice SDK with it
+ * (RF-1, RF-9). The browser `@telnyx/webrtc` package is intentionally NOT used:
+ * it relies on browser globals and does not provide the native WebRTC transport
+ * an Android build needs.
+ *
+ * Two boundaries keep this module honest:
+ *
+ *  - Secret isolation (RF-2, RF-3): the only credential that ever crosses into
+ *    the app is the short-lived communication token. The master Telnyx API key
+ *    is backend-only by construction; nothing here reads it and nothing here
+ *    writes any credential to SQLite or secure storage — the grant lives in
+ *    memory for the life of the process.
+ *  - Session persistence (RF-9): a connected call leg is never torn down by a
+ *    token clock. There is deliberately no timer that calls `disconnect()` at
+ *    `expiresAt`; Telnyx validates the token during the handshake, so an
+ *    established call stands until the user or the peer hangs up. `disconnect`
+ *    is only ever an explicit, caller-driven action.
+ */
+
+export const TELEPHONY_TOKENS_PATH = '/telephony/tokens';
+
+/** The slice of a Telnyx call this client exposes to the UI. */
+export interface TelnyxCall {
+  readonly id: string;
+  hangup?(): void;
+}
+
+/**
+ * Structural view of the Telnyx client this module depends on. The native SDK
+ * exposes `calls` as a `Map`; tolerating both a `Map` and a plain record keeps
+ * the seam honest without pinning the adapter to one SDK build.
+ */
+export interface TelnyxRtcClient {
+  on(event: string, handler: (...args: unknown[]) => void): void;
+  connect(): void | Promise<void>;
+  disconnect(): void | Promise<void>;
+  getActiveCalls?(): TelnyxCall[];
+  readonly calls?: Record<string, TelnyxCall> | Map<string, TelnyxCall>;
+}
+
+export interface TelnyxClientOptions {
+  login_token: string;
+}
+
+export type TelnyxClientFactory = (options: TelnyxClientOptions) => TelnyxRtcClient;
+
+/**
+ * Requests a fresh ephemeral credential using the caller's backend access
+ * token (RF-4). Unwraps the shared `{ statusCode, data, message }` envelope so
+ * callers receive only the wire contract, never the transport shape.
+ */
+export async function requestEphemeralToken(
+  accessToken: string,
+): Promise<EphemeralTelephonyToken> {
+  const response = await apiClient.post<ApiResponse<EphemeralTelephonyToken>>(
+    TELEPHONY_TOKENS_PATH,
+    undefined,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  return response.data.data;
+}
+
+function createTelnyxRtcClient(options: TelnyxClientOptions): TelnyxRtcClient {
+  return new TelnyxRTC(options) as unknown as TelnyxRtcClient;
+}
+
+export interface TelnyxSessionDependencies {
+  /** Injectable for tests; defaults to the real Telnyx React Native client. */
+  createClient?: TelnyxClientFactory;
+  /** Injectable clock so token expiry is deterministic in tests. */
+  now?: () => number;
+}
+
+/**
+ * Owns the WebRTC registration lifecycle.
+ *
+ * The credential is fetched before the client is created (RF-1) and cached in
+ * memory only while it is unexpired, so a reconnect after a network drop reuses
+ * the original token and only re-requests once it has actually lapsed — the
+ * behaviour the spec's "client reconnects after network drop" edge case
+ * describes.
+ */
+export class TelnyxSession {
+  private client: TelnyxRtcClient | null = null;
+  private grant: EphemeralTelephonyToken | null = null;
+
+  private readonly createClient: TelnyxClientFactory;
+  private readonly now: () => number;
+  private readonly listeners = new Set<(notification: unknown) => void>();
+
+  constructor(dependencies: TelnyxSessionDependencies = {}) {
+    this.createClient = dependencies.createClient ?? createTelnyxRtcClient;
+    this.now = dependencies.now ?? Date.now;
+  }
+
+  get connected(): boolean {
+    return this.client !== null;
+  }
+
+  get activeCalls(): TelnyxCall[] {
+    const client = this.client;
+    if (!client) {
+      return [];
+    }
+    if (typeof client.getActiveCalls === 'function') {
+      return client.getActiveCalls();
+    }
+    const calls = client.calls;
+    if (calls instanceof Map) {
+      return Array.from(calls.values());
+    }
+    return Object.values(calls ?? {});
+  }
+
+  /**
+   * Fetches (or reuses) a credential and establishes the registration. Calling
+   * it again while already connected is a no-op, so an in-progress call is
+   * never re-signalled (RF-9).
+   */
+  async connect(accessToken: string): Promise<void> {
+    if (this.client) {
+      return;
+    }
+
+    const grant = await this.obtainGrant(accessToken);
+    const client = this.createClient({ login_token: grant.token });
+
+    client.on('telnyx.notification', (notification) => this.emit(notification));
+    client.on('telnyx.error', (error) => this.emit(error));
+
+    this.client = client;
+    await client.connect();
+  }
+
+  /** Registers a call/notification listener; returns an unsubscribe function. */
+  onNotification(listener: (notification: unknown) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Explicit teardown (user hangs up or signs out). The unexpired grant is kept
+   * so an immediate reconnect does not burn a token request. Never invoked by a
+   * timer, which is what keeps RF-9 true.
+   */
+  async disconnect(): Promise<void> {
+    const client = this.client;
+    this.client = null;
+    if (client) {
+      await client.disconnect();
+    }
+  }
+
+  /** Clears the cached credential too, for a full sign-out. */
+  reset(): void {
+    this.grant = null;
+  }
+
+  private async obtainGrant(accessToken: string): Promise<EphemeralTelephonyToken> {
+    if (this.grant && Date.parse(this.grant.expiresAt) > this.now()) {
+      return this.grant;
+    }
+    this.grant = await requestEphemeralToken(accessToken);
+    return this.grant;
+  }
+
+  private emit(notification: unknown): void {
+    for (const listener of this.listeners) {
+      listener(notification);
+    }
+  }
+}

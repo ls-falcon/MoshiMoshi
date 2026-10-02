@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { ApiResponse } from '@moshimoshi/shared';
 
 import { TooManyRequestsException } from '../../../common/exceptions/too-many-requests.exception';
@@ -8,6 +8,10 @@ import { RegisterUserDto } from '../dto/register-user.dto';
 import { ResendCodeDto } from '../dto/resend-code.dto';
 import { VerifyCodeDto } from '../dto/verify-code.dto';
 import { TelnyxVerifyService } from '../../telephony/services/telnyx-verify.service';
+import {
+  VirtualNumberService,
+  NO_VIRTUAL_NUMBER_AVAILABLE_MESSAGE,
+} from '../../telephony/services/virtual-number.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { UNVERIFIED_ACCOUNT_TTL_MS } from './unverified-account-cleanup.service';
 
@@ -34,8 +38,6 @@ const EXPIRED_CODE_MESSAGE =
   'El código de verificación expiró. Solicita un nuevo código para continuar.';
 const ATTEMPTS_EXCEEDED_MESSAGE =
   'Se agotaron los intentos disponibles. Solicita un nuevo código para continuar.';
-const NO_NUMBER_AVAILABLE_MESSAGE =
-  'No hay números virtuales disponibles en este momento. Inténtalo más tarde.';
 
 export interface VerifiedUserDto {
   userId: number;
@@ -57,6 +59,7 @@ export class RegistrationService {
     private readonly passwordHasher: PasswordHasherService,
     private readonly telnyxVerify: TelnyxVerifyService,
     private readonly authService: AuthService,
+    private readonly virtualNumberService: VirtualNumberService,
   ) {}
 
   /**
@@ -211,7 +214,7 @@ export class RegistrationService {
     const telnyxNumber = await this.claimNumberAndVerifyUser(user.user_id);
 
     if (!telnyxNumber) {
-      throw new BadRequestException(NO_NUMBER_AVAILABLE_MESSAGE);
+      throw new BadRequestException(NO_VIRTUAL_NUMBER_AVAILABLE_MESSAGE);
     }
 
     await this.prisma.verificationDeliveryLog.updateMany({
@@ -241,39 +244,34 @@ export class RegistrationService {
   }
 
   /**
-   * Atomically takes one unassigned number out of the pool and marks its new
-   * owner verified, so two concurrent confirmations can never share a number.
+   * Atomically takes one unassigned number out of the pool, links it to the user,
+   * and marks that user verified, so two concurrent confirmations can never share
+   * a number and a verified account always has one.
    *
-   * The `is_assigned: false` predicate in the update is a compare-and-swap: if
-   * another transaction claimed the row between the read and the write, the
-   * update matches nothing and this returns null instead of double-assigning.
+   * The allocation itself is owned by `VirtualNumberService` (Spec 004 RF-1,
+   * RF-2); it receives this transaction handle so the pool claim, the
+   * `telnyx_number` link, and `is_verified` land together or not at all. An
+   * exhausted pool is reported here as `null`, which keeps Spec 001's 400
+   * contract for the registration endpoint.
    */
   private async claimNumberAndVerifyUser(userId: number): Promise<string | null> {
     return this.prisma.$transaction(async (tx) => {
-      const candidate = await tx.virtualNumberPool.findFirst({
-        where: { is_assigned: false },
-        orderBy: { number_id: 'asc' },
-      });
-
-      if (!candidate) {
-        return null;
-      }
-
-      const claimed = await tx.virtualNumberPool.updateMany({
-        where: { number_id: candidate.number_id, is_assigned: false },
-        data: { is_assigned: true, assigned_at: new Date() },
-      });
-
-      if (claimed.count !== 1) {
-        return null;
+      let telnyxNumber: string;
+      try {
+        telnyxNumber = await this.virtualNumberService.assignVirtualNumberToUser(userId, tx);
+      } catch (error) {
+        if (error instanceof ServiceUnavailableException) {
+          return null;
+        }
+        throw error;
       }
 
       await tx.user.update({
         where: { user_id: userId },
-        data: { is_verified: true, telnyx_number: candidate.phone_number },
+        data: { is_verified: true },
       });
 
-      return candidate.phone_number;
+      return telnyxNumber;
     });
   }
 

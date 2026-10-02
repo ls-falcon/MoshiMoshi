@@ -50,6 +50,28 @@ export interface VirtualNumberRow {
   phone_number: string;
   is_assigned: boolean;
   assigned_at: Date | null;
+  /** Spec 004 RF-2: the owning user, unique across the pool. */
+  assigned_to_user_id: number | null;
+}
+
+export interface CallRow {
+  call_id: number;
+  user_id: number;
+  telnyx_call_control_id: string;
+  origin_number: string;
+  started_at: Date;
+  ended_at: Date | null;
+  duration_seconds: number;
+  final_status: string;
+  calculated_risk_level: number;
+}
+
+export interface TelephonyTokenLogRow {
+  token_log_id: number;
+  user_id: number;
+  token_identifier: string;
+  issued_at: Date;
+  expires_at: Date;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -86,12 +108,16 @@ export class InMemoryPrisma {
   users: UserRow[] = [];
   logs: DeliveryLogRow[] = [];
   pool: VirtualNumberRow[] = [];
+  calls: CallRow[] = [];
   refreshTokens: RefreshTokenRow[] = [];
+  telephonyTokenLogs: TelephonyTokenLogRow[] = [];
 
   private nextUserId = 1;
   private nextLogId = 1;
   private nextPoolId = 1;
+  private nextCallId = 1;
   private nextRefreshTokenId = 1;
+  private nextTelephonyTokenLogId = 1;
 
   seedUser(overrides: Partial<UserRow> = {}): UserRow {
     const user: UserRow = {
@@ -144,8 +170,26 @@ export class InMemoryPrisma {
       phone_number: phoneNumber,
       is_assigned: false,
       assigned_at: null,
+      assigned_to_user_id: null,
     };
     this.pool.push(row);
+    return row;
+  }
+
+  seedCall(overrides: Partial<CallRow> = {}): CallRow {
+    const row: CallRow = {
+      call_id: this.nextCallId++,
+      user_id: 1,
+      telnyx_call_control_id: `v3:seed-${this.nextCallId}`,
+      origin_number: '+51999999999',
+      started_at: new Date(),
+      ended_at: null,
+      duration_seconds: 0,
+      final_status: 'RINGING',
+      calculated_risk_level: 0,
+      ...overrides,
+    };
+    this.calls.push(row);
     return row;
   }
 
@@ -181,6 +225,9 @@ export class InMemoryPrisma {
       if (index === -1) throw new Error('user not found');
       const [removed] = this.users.splice(index, 1);
       this.logs = this.logs.filter((log) => log.user_id !== removed.user_id);
+      this.telephonyTokenLogs = this.telephonyTokenLogs.filter(
+        (log) => log.user_id !== removed.user_id,
+      );
       return removed;
     },
 
@@ -266,8 +313,14 @@ export class InMemoryPrisma {
   };
 
   virtualNumberPool = {
-    findFirst: async (): Promise<VirtualNumberRow | null> =>
-      this.pool.find((entry) => !entry.is_assigned) ?? null,
+    findFirst: async (args?: {
+      where?: Record<string, unknown>;
+    }): Promise<VirtualNumberRow | null> => {
+      if (!args?.where) {
+        return this.pool.find((entry) => !entry.is_assigned) ?? null;
+      }
+      return this.pool.find((entry) => matchesWhere(entry, args.where as Record<string, unknown>)) ?? null;
+    },
 
     updateMany: async (args: {
       where: Record<string, unknown>;
@@ -281,6 +334,93 @@ export class InMemoryPrisma {
       Object.assign(target, args.data);
       return { count: 1 };
     },
+  };
+
+  call = {
+    findUnique: async (args: {
+      where: { telnyx_call_control_id?: string; call_id?: number };
+    }): Promise<CallRow | null> => {
+      if (args.where.telnyx_call_control_id !== undefined) {
+        return (
+          this.calls.find(
+            (call) => call.telnyx_call_control_id === args.where.telnyx_call_control_id,
+          ) ?? null
+        );
+      }
+      if (args.where.call_id !== undefined) {
+        return this.calls.find((call) => call.call_id === args.where.call_id) ?? null;
+      }
+      return null;
+    },
+
+    findFirst: async (args: {
+      where: Record<string, unknown>;
+    }): Promise<CallRow | null> =>
+      this.calls.find((call) => matchesWhere(call, args.where)) ?? null,
+
+    findMany: async (args: {
+      where: Record<string, unknown>;
+      orderBy?: { started_at?: 'asc' | 'desc' };
+    }): Promise<CallRow[]> => {
+      const matched = this.calls.filter((call) => matchesWhere(call, args.where));
+      if (args.orderBy?.started_at) {
+        const direction = args.orderBy.started_at === 'desc' ? -1 : 1;
+        matched.sort(
+          (a, b) => direction * (a.started_at.getTime() - b.started_at.getTime()),
+        );
+      }
+      return matched;
+    },
+
+    create: async (args: { data: Record<string, unknown> }): Promise<CallRow> => {
+      const controlId = args.data.telnyx_call_control_id as string;
+      if (this.calls.some((call) => call.telnyx_call_control_id === controlId)) {
+        // Mirrors the unique index the migration creates (RF-7).
+        throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+      }
+      const row: CallRow = {
+        call_id: this.nextCallId++,
+        user_id: args.data.user_id as number,
+        telnyx_call_control_id: controlId,
+        origin_number: args.data.origin_number as string,
+        started_at: (args.data.started_at as Date) ?? new Date(),
+        ended_at: (args.data.ended_at as Date | null) ?? null,
+        duration_seconds: (args.data.duration_seconds as number) ?? 0,
+        final_status: args.data.final_status as string,
+        calculated_risk_level: (args.data.calculated_risk_level as number) ?? 0,
+      };
+      this.calls.push(row);
+      return row;
+    },
+
+    update: async (args: {
+      where: { call_id: number };
+      data: Record<string, unknown>;
+    }): Promise<CallRow> => {
+      const call = this.calls.find((candidate) => candidate.call_id === args.where.call_id);
+      if (!call) throw new Error('call not found');
+      Object.assign(call, args.data);
+      return call;
+    },
+  };
+
+  telephonyTokenLog = {
+    create: async (args: { data: Record<string, unknown> }): Promise<TelephonyTokenLogRow> => {
+      const row: TelephonyTokenLogRow = {
+        token_log_id: this.nextTelephonyTokenLogId++,
+        user_id: args.data.user_id as number,
+        token_identifier: args.data.token_identifier as string,
+        issued_at: (args.data.issued_at as Date) ?? new Date(),
+        expires_at: args.data.expires_at as Date,
+      };
+      this.telephonyTokenLogs.push(row);
+      return row;
+    },
+
+    findMany: async (args: {
+      where: Record<string, unknown>;
+    }): Promise<TelephonyTokenLogRow[]> =>
+      this.telephonyTokenLogs.filter((row) => matchesWhere(row, args.where)),
   };
 
   $transaction = async (arg: unknown): Promise<unknown> => {
