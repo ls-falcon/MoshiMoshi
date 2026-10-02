@@ -58,8 +58,9 @@ function percentile(samples: number[], p: number): number {
 describeIfPerf('Spec 004 ingestion latency against PostgreSQL', () => {
   let prisma: PrismaService;
   let service: InboundCallService;
-  let destinationNumber: string;
   let userId: number;
+  let poolNumberId: number;
+  let destinationNumber: string;
 
   beforeAll(async () => {
     prisma = new PrismaService({ datasourceUrl: PERF_DATABASE_URL as string });
@@ -72,20 +73,26 @@ describeIfPerf('Spec 004 ingestion latency against PostgreSQL', () => {
       rejectCall: async () => undefined,
     } as unknown as TelnyxCallControlService);
 
-    const email = `perf-${Date.now()}@example.com`;
+    // Every unique-constrained column gets a run-scoped value. Reusing a fixed
+    // number made the suite pass once and then fail with P2002 on every rerun,
+    // which is the worst possible shape for a benchmark nobody looks at daily.
+    const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`.slice(-12);
+
     const user = await prisma.user.create({
       data: {
-        email,
+        email: `perf-${suffix}@example.com`,
         password_hash: '$argon2id$v=19$perf$not-a-real-hash',
-        destination_personal_number: `+5199${String(Date.now()).slice(-7)}`,
+        destination_personal_number: `+5199${suffix.slice(-8)}`,
       },
     });
     userId = user.user_id;
 
     const pool = await prisma.virtualNumberPool.create({
-      data: { phone_number: '+18005550100', is_assigned: false },
+      data: { phone_number: `+1800${suffix}`, is_assigned: false },
     });
+    poolNumberId = pool.number_id;
     destinationNumber = pool.phone_number;
+
     await prisma.user.update({
       where: { user_id: userId },
       data: { telnyx_number: destinationNumber, is_verified: true },
@@ -94,9 +101,10 @@ describeIfPerf('Spec 004 ingestion latency against PostgreSQL', () => {
 
   afterAll(async () => {
     if (prisma) {
-      // Only this run's recipient and its calls; the pool number is left in place
-      // because other perf runs may reuse the scratch schema.
+      // Full cleanup, so the scratch database stays reusable and repeated runs
+      // measure against an equally-sized table each time.
       await prisma.call.deleteMany({ where: { user_id: userId } });
+      await prisma.virtualNumberPool.deleteMany({ where: { number_id: poolNumberId } });
       await prisma.user.deleteMany({ where: { user_id: userId } });
       await prisma.$disconnect();
     }

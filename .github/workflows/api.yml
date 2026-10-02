@@ -1,0 +1,114 @@
+# Spec 003/004 backend gates. Path filters match AGENTS.md §12: a change under
+# packages/shared intentionally triggers this pipeline as well as the mobile one,
+# which is the concrete benefit of the monorepo over a polyrepo.
+name: api
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/api/**'
+      - 'packages/shared/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/**'
+      - 'packages/shared/**'
+
+# A new push to the same branch supersedes the previous run.
+concurrency:
+  group: api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # typecheck and build both resolve @prisma/client's generated types, so the
+      # client must exist before either runs. The API itself needs no database:
+      # every unit and e2e test substitutes InMemoryPrisma.
+      - name: Generate Prisma client
+        run: pnpm --filter @moshimoshi/api prisma:generate
+
+      - name: Lint
+        run: pnpm --filter @moshimoshi/api lint
+
+      - name: Typecheck
+        run: pnpm --filter @moshimoshi/api typecheck
+
+      - name: Unit tests
+        run: pnpm --filter @moshimoshi/api test
+
+      - name: End-to-end tests
+        run: pnpm --filter @moshimoshi/api test:e2e
+
+      - name: Build
+        run: pnpm --filter @moshimoshi/api build
+
+  perf:
+    name: Ingestion benchmark (Spec 004 RF-6, RF-14)
+    runs-on: ubuntu-latest
+
+    # The benchmark is the only gate that needs a real PostgreSQL server: it
+    # measures genuine round trips so the 50 ms database claim stays a verified
+    # fact rather than a one-time observation. It runs in its own job so timing
+    # sensitivity can never destabilise the correctness gates above.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: moshimoshi_perf
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @moshimoshi/api prisma:generate
+
+      - name: Apply migrations to the benchmark database
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/moshimoshi_perf?schema=public
+        run: pnpm --filter @moshimoshi/api prisma:migrate
+
+      # Without this the suite reports itself skipped and the job would pass
+      # green while measuring nothing.
+      - name: Run ingestion benchmark
+        env:
+          PERF_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/moshimoshi_perf?schema=public
+        run: pnpm --filter @moshimoshi/api test:perf

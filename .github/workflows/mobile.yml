@@ -1,0 +1,91 @@
+# Spec 003/004 mobile gates. Path filters match AGENTS.md §12, so a change under
+# packages/shared intentionally runs here too: the app consumes that package as
+# TypeScript source, which is the whole point of the shared-contract package.
+name: mobile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, typecheck, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Lint is not in AGENTS.md §12's original wording for this workflow, but it
+      # is kept because the react-hooks rules here have already caught real
+      # defects (a setState-in-effect cascade) that unit tests cannot see.
+      - name: Lint
+        run: pnpm --filter @moshimoshi/mobile lint
+
+      - name: Typecheck
+        run: pnpm --filter @moshimoshi/mobile typecheck
+
+      # jest.global-setup pins TZ=UTC in the worker environment, so the
+      # date-formatting assertions are identical on every runner.
+      - name: Unit tests
+        run: pnpm --filter @moshimoshi/mobile test
+
+  android:
+    name: EAS Android build
+    runs-on: ubuntu-latest
+    needs: verify
+
+    # The build runs only once verify is green, so a red test never burns an EAS
+    # build slot.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # An absent EXPO_TOKEN means EAS is not configured for this repository. That
+      # is expected on a fork or before credentials are added, so the step is
+      # skipped and the workflow stays green instead of failing on a missing
+      # secret. secrets is unavailable to pull requests from forks, which yields
+      # exactly this skip.
+      - name: Report whether the Android build will run
+        if: ${{ secrets.EXPO_TOKEN == '' }}
+        run: echo "::notice::EXPO_TOKEN is not set; skipping the EAS Android build."
+
+      - name: Build Android APK
+        if: ${{ secrets.EXPO_TOKEN != '' }}
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        working-directory: apps/mobile
+        run: npx --yes eas-cli@latest build --platform android --profile preview --non-interactive

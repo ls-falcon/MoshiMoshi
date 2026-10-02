@@ -278,10 +278,16 @@ Both apps resolve it through workspace linking: `apps/api/tsconfig.json` maps `@
 ### CI/CD
 
 Two independent GitHub Actions workflows with path filters, no task-graph orchestrator:
-* `mobile.yml` — triggers on `apps/mobile/**` and `packages/shared/**`; runs `typecheck`, `test`, then an EAS Android build.
-* `api.yml` — triggers on `apps/api/**` and `packages/shared/**`; runs `lint`, `typecheck`, `test`, `build`.
+* `mobile.yml` — triggers on `apps/mobile/**` and `packages/shared/**`; runs `lint`, `typecheck`, `test`, then an EAS Android build in a second job that depends on the first.
+* `api.yml` — triggers on `apps/api/**` and `packages/shared/**`; runs `lint`, `typecheck`, `test`, `build`, plus a separate `perf` job.
 
 A PR that touches `packages/shared` intentionally triggers both pipelines. That is the concrete benefit of the monorepo here, and it requires no extra tooling.
+
+Three details that are load-bearing rather than incidental:
+
+* **The EAS build is skipped when `EXPO_TOKEN` is absent.** The secret is unavailable to pull requests from forks, so a fork PR stays green instead of failing on a missing credential. Set the secret to enable the build; the workflow does not pretend to build when it cannot.
+* **`mobile.yml` runs `lint`, which the original wording omitted.** The `react-hooks` rules have already caught a real defect (a `setState`-in-effect render cascade) that no unit test can see, so the gate is kept.
+* **The ingestion benchmark runs in its own `perf` job with a real PostgreSQL 16 service.** It is the only gate needing a live database: every other API test substitutes `InMemoryPrisma`. Timing sensitivity is isolated so it can never destabilise the correctness gates. Locally, `./scripts/setup-local-db.ps1 -Perf` provisions the equivalent scratch database and prints the `PERF_DATABASE_URL` to export.
 
 ---
 

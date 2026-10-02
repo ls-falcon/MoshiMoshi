@@ -39,11 +39,21 @@
   How long to wait for the Postgres healthcheck when -UseDocker is used.
   Defaults to 90.
 
+.PARAMETER Perf
+  Additionally provision the scratch database used by the Spec 004 ingestion
+  benchmark (`pnpm --filter @moshimoshi/api test:perf`), then print the exact
+  command to run it. The scratch database is created from the DATABASE_URL in
+  apps/api/.env with only the database name replaced, so it inherits the same
+  host, port, and credentials.
+
 .EXAMPLE
   ./scripts/setup-local-db.ps1 -UseDocker
 
 .EXAMPLE
   ./scripts/setup-local-db.ps1 -SkipDatabase
+
+.EXAMPLE
+  ./scripts/setup-local-db.ps1 -Perf
 #>
 [CmdletBinding()]
 param(
@@ -52,6 +62,8 @@ param(
   [switch]$SkipDatabase,
 
   [switch]$UseDocker,
+
+  [switch]$Perf,
 
   [int]$TimeoutSeconds = 90
 )
@@ -177,6 +189,84 @@ function Wait-ForPostgres([int]$Timeout) {
   return $false
 }
 
+function Get-DatabaseUrl([string]$EnvPath) {
+  if (-not (Test-Path -LiteralPath $EnvPath)) {
+    Stop-Setup "Cannot read DATABASE_URL: $EnvPath does not exist."
+  }
+
+  foreach ($line in [System.IO.File]::ReadAllLines($EnvPath)) {
+    if ($line -match '^\s*DATABASE_URL\s*=\s*"?([^"]+)"?\s*$') {
+      return $matches[1]
+    }
+  }
+
+  Stop-Setup "No DATABASE_URL line found in $EnvPath."
+}
+
+function New-PerfDatabaseUrl([string]$BaseUrl, [string]$DatabaseName) {
+  # UriBuilder rewrites the path (the database name) while preserving scheme,
+  # credentials, host, and port, so the scratch database is reached exactly like
+  # the development one.
+  $builder = New-Object System.UriBuilder($BaseUrl)
+  $builder.Path = $DatabaseName
+  return $builder.Uri.AbsoluteUri
+}
+
+function Format-MaskedUrl([string]$Url) {
+  # The printed URL must never carry the password: this script's contract is
+  # that no secret reaches stdout, because the output is routinely pasted into
+  # issues or CI logs. The password is unchanged in apps/api/.env.
+  #
+  # A regular expression is used rather than UriBuilder on purpose. UriBuilder
+  # parses `UserInfo` as empty for the `postgresql` scheme, so its properties are
+  # never marked dirty and `.Uri` hands back the original string, password
+  # included. Rewriting the string is unambiguous and leaves a URL that has no
+  # credentials untouched.
+  return $Url -replace '^(?<prefix>[A-Za-z][A-Za-z0-9+.\-]*://)(?<user>[^:@/]+):(?<secret>[^@/]*)@', '${prefix}${user}@'
+}
+
+function Initialize-PerfDatabase([string]$PerfDatabaseName) {
+  $baseUrl = Get-DatabaseUrl -EnvPath $apiEnv
+  $perfUrl = New-PerfDatabaseUrl -BaseUrl $baseUrl -DatabaseName $PerfDatabaseName
+
+  Write-Info "Ensuring the $PerfDatabaseName scratch database exists..."
+
+  # `CREATE DATABASE` has no IF NOT EXISTS form, and `prisma db execute` reports
+  # no rows for a SELECT, so existence is not queried. Creating through Prisma
+  # rather than psql keeps this script free of an external client dependency:
+  # Prisma executes the statement outside a transaction block, which is what
+  # PostgreSQL requires for CREATE DATABASE. A pre-existing database is not an
+  # error here; the migration below is what actually proves the database is
+  # reachable and correctly migrated.
+  $previousUrl = $env:DATABASE_URL
+  try {
+    $env:DATABASE_URL = $baseUrl
+    'CREATE DATABASE "{0}";' -f $PerfDatabaseName |
+      & $pnpm.Source --filter '@moshimoshi/api' exec prisma db execute --stdin --schema prisma/schema.prisma 2>&1 |
+      Out-Null
+  } finally {
+    $env:DATABASE_URL = $previousUrl
+  }
+
+  Write-Info "Applying Prisma migrations to $PerfDatabaseName..."
+  try {
+    $env:DATABASE_URL = $perfUrl
+    & $pnpm.Source --filter '@moshimoshi/api' prisma:migrate
+    if ($LASTEXITCODE -ne 0) {
+      Stop-Setup "prisma migrate deploy failed against $PerfDatabaseName."
+    }
+  } finally {
+    $env:DATABASE_URL = $previousUrl
+  }
+
+  Write-Ok "$PerfDatabaseName is migrated."
+  Write-Info 'Run the ingestion benchmark with PERF_DATABASE_URL set to the scratch'
+  Write-Info 'database URL (password omitted here; copy it from DATABASE_URL in'
+  Write-Info 'apps/api/.env with only the database name replaced):'
+  Write-Host "  `$env:PERF_DATABASE_URL = '$(Format-MaskedUrl -Url $perfUrl)'"
+  Write-Host "  pnpm --filter @moshimoshi/api test:perf" -ForegroundColor White
+}
+
 # --- 1. Environment files ------------------------------------------------
 Initialize-EnvFile -Example $rootExample -Target $rootEnv
 Initialize-EnvFile -Example $apiExample -Target $apiEnv
@@ -216,3 +306,8 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup 'prisma generate failed.' }
 
 Write-Ok 'Local database is ready.'
 Write-Info 'Next: pnpm --filter @moshimoshi/api dev'
+
+# --- 3. Performance scratch database (optional) --------------------------
+if ($Perf) {
+  Initialize-PerfDatabase -PerfDatabaseName 'moshimoshi_perf'
+}

@@ -61,7 +61,12 @@ function makeUser(overrides: Partial<UserRow> = {}): UserRow {
     telnyx_number: null,
     is_active: true,
     is_verified: false,
-    created_at: new Date('2026-10-01T12:00:00Z'),
+    // Relative, not a fixed calendar date. RF-15 treats any account older than
+    // 24 hours as unavailable for verification, so a literal date here becomes a
+    // time bomb: the suite passed only while "now" happened to be within 24h of
+    // the day it was written, then failed 20 tests on every later run. Tests that
+    // genuinely need an expired account override this explicitly.
+    created_at: new Date(),
     ...overrides,
   };
 }
