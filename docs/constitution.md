@@ -1,0 +1,12 @@
+# Constitution — MoshiMoshi App
+
+Non-negotiable principles. Every spec, plan, and task must strictly comply with them.
+
+1. **Strict Contact & Blacklist Privacy:** User contact lists (Whitelist) and personal blacklists must reside exclusively within the local mobile `SQLite` database. Uploading contact lists or user-defined blacklists to the cloud or central backend is strictly prohibited.
+2. **Sub-5ms Interception Latency:** Local incoming call evaluation against contacts, local blacklists, and cached reputation data must complete in under 5ms. All phone number lookup columns (`phone_number`) must be explicitly indexed.
+3. **Resilience & Offline-First Fallback:** The mobile call screening engine must operate independently. If network coverage is lost or the central NestJS API is unreachable, call evaluation must safely default to local SQLite execution with zero crashes or call handling delays.
+4. **Zero-Trust Telephony & Secret Isolation:** The Master Telnyx API key must reside exclusively in backend environment variables (`.env` / AWS Secrets Manager). The mobile application must only receive short-lived ephemeral communication tokens issued by the backend.
+5. **Spec-Driven Development:** No feature or behavior is implemented unless explicitly defined in the active specification. If an architectural or business decision is missing, work must halt immediately to request clarification.
+6. **Tests as Gatekeepers:** Every task must end with unit and integration tests passing in green (backend services, DTO validation, and mobile database lookups). Advancing with failing tests is strictly forbidden.
+7. **Strict Phone Number Normalization:** All phone numbers must be validated and converted to strict E.164 format (e.g., `+51999999999`) before storage, caching, or string comparison in both SQLite and PostgreSQL.
+8. **Language Conventions:** All code, variables, DTOs, entity fields, database schemas, and git commit messages must be written in English. All repository documentation, including specifications (`docs/specs/`), plans, architecture records, and `AGENTS.md`, must be written in English. The only Spanish artifacts are user-facing UI text and client error messages shown to end users, plus thesis material authored outside this repository. This rule does not apply to files vendored under `.agents/skills/`, which keep their original upstream language.

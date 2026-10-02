@@ -1,0 +1,99 @@
+# Local development stack (AGENTS.md 4).
+#
+# Each service runs in its OWN container. They share a network and the database
+# data volume, never a filesystem. See "Why separate containers?" below.
+#
+# Start Postgres only:   docker compose up -d postgres
+# Start with the GUI:    docker compose up -d
+# Apply migrations:      docker compose exec api pnpm --filter @moshimoshi/api exec prisma migrate deploy
+# Stop and keep data:    docker compose down
+# Stop and DELETE data:  docker compose down -v      <- destroys the database
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: moshimoshi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-moshimoshi}
+      # Deterministic collation so ORDER BY does not change between machines.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      # Host port -> container port. Exposed so pgAdmin, Prisma Studio, and your
+      # editor can reach it from Windows. Drop this line to keep Postgres
+      # reachable only from the compose network.
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # The api service waits for this, so the first migration never races an
+      # uninitialised cluster.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-moshimoshi}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - moshi
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    container_name: moshimoshi-pgadmin
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@moshimoshi.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+    ports:
+      - "${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - moshi
+
+  # The `api` service is intentionally absent for now: local development runs the
+  # NestJS app on the host against a native PostgreSQL 16 install, so there is no
+  # second Postgres to share. Add the api service here when you want the
+  # containerised stack, and point DATABASE_URL at the `postgres` hostname.
+
+volumes:
+  postgres_data:
+  pgadmin_data:
+
+networks:
+  moshi:
+    driver: bridge
+
+# ---------------------------------------------------------------------------
+# Why separate containers?
+#
+#   postgres  - data. Must survive `docker compose down` and be restartable
+#               without losing accounts. Owns a named volume.
+#   api       - stateless application code. Safe to kill and recreate at any
+#               time; all state lives in Postgres. Scales horizontally later.
+#
+# Putting both in one container would mean the database dies with the app, the
+# app cannot be restarted independently during development, and a bad deploy can
+# take the database down with it. They communicate over the `moshi` network by
+# service name.
+#
+#   From inside the network, the database hostname is `postgres`, NOT
+#   `localhost`. Inside the api container, localhost is the api container itself.
+#
+# ---------------------------------------------------------------------------
+# Why the API bundles instead of requiring a build step per file
+#
+# @moshimoshi/shared points `main` at src/index.ts, which is TypeScript source.
+# Metro and tsc consume that fine, but `node dist/...` cannot: a plain tsc build
+# leaves require("@moshimoshi/shared") pointing back at a .ts file and fails with
+# ERR_MODULE_NOT_FOUND.
+#
+# AGENTS.md 12 requires shared to stay uncompiled, so apps/api/webpack.config.js
+# inlines it and emits a single self-contained dist/main.js. Prisma and argon2
+# stay external, since they load native binaries. That artifact is what an api
+# image would copy in, with `node dist/main.js` as its command.
+# ---------------------------------------------------------------------------

@@ -1,0 +1,22 @@
+{
+  "name": "@moshimoshi/shared",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Zero-dependency shared contracts, pure functions, and types for MoshiMoshi apps",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "jest",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/jest": "^29.5.12",
+    "eslint": "^9.39.5",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.5",
+    "typescript": "^5.5.4",
+    "typescript-eslint": "^8.71.0"
+  }
+}

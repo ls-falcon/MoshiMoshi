@@ -1,0 +1,326 @@
+# AGENTS.md — MoshiMoshi App
+
+This document sets forth the architecture, security, database design, technology stack, development workflow, and coding convention guidelines that **every AI agent must strictly follow** when generating, modifying, or refactoring code in this project.
+
+---
+
+## 1. Project Overview
+
+The system is a cloud-supported mobile solution designed for real-time **SPAM, scam, and telemarketing call interception, detection, and filtering**, integrated with a real-time **Virtual Assistant for Pre-screening (Screening)** using Speech-to-Text (STT) and Text-to-Speech (TTS).
+
+* **Telnyx Virtual Phone Numbers:** Users **do not** use their personal mobile numbers directly to receive calls. Instead, each user is assigned a virtual phone number provisioned through **Telnyx** to receive incoming calls, enabling cloud-based pre-screening, live AI interaction, and intelligent forwarding.
+* **Mobile App:** Android call screening service built with **Expo (prebuild + development client)**, using local database lookup for sub-5ms evaluation. Android is the only target: distribution is limited to the Play Store and direct APKs. iOS is explicitly out of scope (see §10).
+* **Backend:** REST API & WebSockets server built with **NestJS** and PostgreSQL (AWS RDS) behind an **AWS Application Load Balancer (ALB)**.
+* **Telephony & Voice:** Telnyx Call Control API, WebRTC/WebSockets audio streaming, STT and TTS services.
+* **Local Storage:** SQLite (`expo-sqlite`) on the mobile device for offline execution and zero-trust privacy.
+
+---
+
+## 2. Critical Architecture & Privacy Rules (CRITICAL)
+
+Any proposed or generated code must strictly respect these architectural boundaries:
+
+1. **Telnyx Provisioned Virtual Numbers:**
+   * Incoming calls are received on a dedicated **Telnyx virtual phone number** assigned to the user (`telnyx_number`), rather than their personal SIM mobile number.
+   * Telephony workflows, webhooks, and AI screening evaluate calls directed to this assigned Telnyx number before executing actions (allow, block, screen, or forward).
+
+2. **Contact Privacy (Whitelist):**
+   * **NEVER** upload the user's phone contact list or Whitelist to the Backend / RDS.
+   * The Whitelist resides **exclusively** in the local `SQLite` database of the mobile device.
+   * The device evaluates the Whitelist and reports only the *verdict* for the incoming number (allowed or not), never the list itself. The backend trusts that verdict to skip screening. This is the only permitted shape for the interaction: a per-call boolean, not a sync of the user's contacts.
+
+3. **Blacklist Storage:**
+   * Each user's **custom Blacklist** is saved **only on the mobile device** (`SQLite`). There is no individual blacklist table in the central RDS database to protect privacy and guarantee responses in < 5ms for incoming calls.
+
+4. **Secret Management and Telnyx API Keys:**
+   * The **Master Telnyx API Key** is stored exclusively in the Backend environment variables (`.env` / AWS Secrets Manager / `@nestjs/config`).
+   * **NEVER** hardcode or send the Master API Key to the mobile application.
+   * The mobile app requests short-lived **ephemeral communication tokens** from the Backend for WebRTC / SIP / WebSocket connections.
+
+5. **Authentication and Security:**
+   * The user password **must** hashed (Argon2id) in the `password_hash` column.
+   * The JWT token is used for authorization in HTTP REST API requests (`JwtAuthGuard`). Access Tokens must be short-lived and stored locally in secure device storage (`expo-secure-store`).
+   * Access Tokens are short-lived and renewed with a **rotating refresh token** persisted in `RefreshToken`. Only its hash is stored. Every renewal revokes the presented token and issues a new one, so a replayed token is detectable and logout is revocable server-side.
+
+6. **Phone Number Normalization:**
+   * Always normalize entered phone numbers (both Telnyx virtual numbers and destination personal numbers) to **E.164 format** (e.g., `+51999999999`) before any storage or string comparison in both SQLite and PostgreSQL.
+   * The canonical E.164 normalization helper lives in `@moshimoshi/shared` and must be the single implementation used by both the mobile app and the backend. Duplicating the logic in either app is a violation.
+
+7. **Shared Contract Package:**
+   * All cross-platform types, interfaces, enums, constants, and pure functions shared by the mobile app and the backend **must** live in `packages/shared` (`@moshimoshi/shared`).
+   * `@moshimoshi/shared` is consumed as **TypeScript source** (no build step). It must have zero dependencies on NestJS, React Native, or any framework, and must contain no database entity classes, no DTO decorators, and no side effects.
+   * Never define the same shared contract twice in `apps/mobile` and `apps/api`.
+
+---
+
+## 3. Technology Stack
+
+### Mobile Stack (Frontend / Mobile)
+
+| Tool | Purpose |
+|---|---|
+| Expo (prebuild + development client) | Android app shell, managed native build pipeline, custom native modules via Expo Modules API |
+| Kotlin (Expo Module) | System Call Interception (`CallScreeningService`) |
+| React Native / Native UI | Mobile user interface, call logs, virtual number settings, and screening transcript viewer |
+| `expo-sqlite` | Local database for zero-latency (<5ms) offline filtering and privacy |
+| `expo-secure-store` | Secure local token storage (`EncryptedSharedPreferences` equivalent) |
+| `@react-native-firebase/messaging` (FCM) | Push notifications: incoming-call alerts for whitelisted numbers (RF-23) and voicemail summaries (RF-34, RF-35). `google-services.json` is required in `apps/mobile` |
+| Telnyx Mobile SDK / WebRTC | WebRTC audio streaming for live AI screening interactions |
+| Axios | HTTP client for REST API communication |
+
+### Backend Stack (NestJS)
+
+| Tool | Purpose |
+|---|---|
+| NestJS (Node.js & TypeScript) | Modular REST API framework & WebSockets gateway |
+| Passport.js + JWT (`@nestjs/jwt`) | Stateless authentication & ephemeral token issuing |
+| Prisma | ORM for PostgreSQL database, end-to-end typed |
+| PostgreSQL 16 (AWS RDS) | Central database for intelligence, CDRs, and reputation scores |
+| Prisma Migrations | Versioned database schema migrations |
+| Class-validator & Class-transformer | Input validation & DTO transformations |
+| `@nestjs/schedule` | Cron jobs: temporary-exception restore (§7) and any periodic maintenance |
+| `@nestjs/swagger` | Auto-generated OpenAPI API documentation |
+| Telnyx Node SDK & WebSockets (`@nestjs/websockets`) | Telephony gateway, call forwarding, WebSockets audio stream, STT/TTS |
+
+### Monorepo Tooling
+
+| Tool | Purpose |
+|---|---|
+| pnpm workspaces | Workspace root resolving `apps/*` and `packages/*` |
+| `node-linker=hoisted` (`.npmrc`) | Required for React Native: Metro and Gradle autolinking do not resolve symlinked `node_modules` |
+| `expo/metro-config` (`getDefaultConfig`) | Wires Metro to watch the workspace root and resolve hoisted modules from `apps/mobile` |
+| Jest | Unit and integration tests in every package: `apps/api`, `apps/mobile`, `packages/shared` (§6 of `constitution.md`) |
+
+### Infrastructure
+
+| Component | Role |
+|---|---|
+| AWS ALB (Application Load Balancer) | Cloud reverse proxy, SSL termination (AWS ACM), WebSocket routing, and health checks |
+| AWS Certificate Manager (ACM) | Free, auto-renewed SSL/TLS certificates for HTTPS and WSS |
+| Docker Compose | MVP local development environment |
+| PostgreSQL 16 (RDS / Local) | Primary relational database |
+| pgAdmin (optional) | DB inspection & management |
+
+---
+
+## 4. Docker Compose Services
+
+- `api` — NestJS application (Node.js runtime), port `8080` (exposed directly for local testing)
+- `postgres` — PostgreSQL 16 database, port `5432`
+- `pgadmin` — Optional database GUI, port `5050`
+
+*(AWS ALB is used in cloud staging/production environments instead of a local proxy container).*
+
+---
+
+## 5. Central Database Schema (PostgreSQL / RDS)
+
+Backend tables and fields must strictly adhere to the names and types defined below:
+
+* **`User`**: `user_id` (PK, int), `telnyx_number` (UK, string - assigned virtual number), `destination_personal_number` (UK, string - personal device destination number), `email` (string), `password_hash` (string), `created_at` (datetime), `is_active` (boolean).
+* **`RefreshToken`**: `token_id` (PK, int), `user_id` (FK, int), `token_hash` (string), `expires_at` (datetime), `revoked_at` (datetime, nullable), `created_at` (datetime).
+
+  Only the hash of the refresh token is stored. Rotation: issuing a new access token also issues a new refresh token and revokes the presented one, so a replayed refresh token is detectable and logout is revocable server-side.
+* **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'WORK'`, `'MEETING'`, `'REST'`, `'AVAILABLE'`, `'CUSTOM'`), `silence_filter_active` (boolean), `temp_exception_active` (boolean), `exception_expires_at` (datetime), `profile_status_before` (ENUM, nullable), `silence_filter_before` (boolean, nullable).
+
+  The two `*_before` columns hold the snapshot of the configuration that the temporary exception overrode. They are written only while an exception is active and are cleared back to `NULL` when it is restored, so the restore is deterministic and never depends on external state.
+* **`BlockedPrefix`**: `prefix_id` (PK, int), `user_id` (FK, int, 1:N), `country_code` (string, ISO 3166-1 alpha-2, e.g. `PE`), `prefix` (string), `is_default` (boolean), `is_active` (boolean).
+
+  A prefix is always scoped to a country, so the UI must ask for the country and the prefix together, and the two together form the match key. Matching is a plain `startsWith` on the E.164 string after the country code, never a regular expression: `BlockedPrefix` declares `prefix` as a UK string, and a regex adds a ReDoS surface for no functional gain.
+* **`PhoneNumber`**: `phone_number_id` (PK, int), `phone_number` (UK, string), `category` (ENUM: `'SPAM'`, `'TELEMARKETING'`, `'DEBT_COLLECTION'`, `'PHISHING_SCAM'`, `'OFFICIAL_ENTITY'`, `'VERIFIED_SAFE'`, `'UNIDENTIFIED'`), `total_reports` (int), `risk_score` (int), `carrier` (string), `line_type` (string), `last_reported_at` (datetime).
+* **`Report`**: `report_id` (PK, int), `user_id` (FK, int), `phone_number_id` (FK, int), `reported_category` (string), `comment` (string), `reported_at` (datetime).
+* **`Call`**: `call_id` (PK, int), `user_id` (FK, int), `telnyx_call_control_id` (UK, string), `origin_number` (string), `started_at` (datetime), `duration_seconds` (int), `final_status` (string), `calculated_risk_level` (int).
+
+  `telnyx_call_control_id` is the Telnyx Call Control session identifier. Every Telnyx webhook (call events, STT frames, recording availability, transfer commands) carries it, so it is the only reliable join key between an inbound webhook and a `Call` row. Correlating by timestamp plus origin number is rejected.
+* **`Screening`**: `screening_id` (PK, int), `call_id` (FK, int, 1:1), `tts_user_response` (string), `full_transcript` (string).
+* **`Voicemail`**: `voicemail_id` (PK, int), `call_id` (FK, int, 1:1), `transcript_text` (string), `duration_seconds` (int), `download_status` (string), `recorded_at` (datetime).
+
+---
+
+## 6. Local Database Schema (SQLite / Mobile App)
+
+The local engine on the phone must be structured with the following entities. All tables are created and queried through `expo-sqlite`:
+
+* **`CONTACT_AGENDA`**: `contact_id` (PK), `phone_number` (UK, Indexed), `contact_name`, `is_favorite`, `synced_at`.
+* **`LOCAL_BLACKLIST`**: `block_id` (PK), `phone_number` (UK, Indexed), `block_reason`, `blocked_at`.
+* **`LOCAL_BLOCKED_PREFIX`**: `prefix_id` (PK), `country_code` (string, ISO 3166-1 alpha-2), `prefix` (UK, Indexed), `is_default`, `is_active`.
+
+  A prefix is always scoped to a country, matching the Postgres schema in §5. Match on the E.164 string after the country code, never with a regular expression.
+* **`CUSTOM_PROFILE`**: `profile_id` (PK), `profile_name`, `custom_tts_response`, `silence_filter`, `is_active`.
+
+  At most one profile has `is_active = true`. `profile_status = 'CUSTOM'` means "apply the active profile", so `CUSTOM_PROFILE.silence_filter` is the authority whenever the status is `CUSTOM`, and `FilteringConfig.silence_filter_active` is the authority otherwise. The two fields are never read together.
+* **`REPUTATION_CACHE`**: `cache_id` (PK), `phone_number` (UK, Indexed), `category`, `risk_score`, `expires_at`.
+* **`LOCAL_CALL_LOG`**: `log_id` (PK), `origin_number`, `created_at`, `action_taken` (ENUM: `'ALLOWED_CONTACT'`, `'BLOCKED_BLACKLIST'`, `'BLOCKED_PREFIX'`, `'SILENCED_PROFILE'`, `'FORWARDED_SCREENING'`, `'FORWARDED_VOICEMAIL'`), `cache_id` (FK).
+* **`LOCAL_FILTER_EXCEPTION`**: `exception_id` (PK), `profile_status_effective` (ENUM), `silence_filter_effective` (boolean), `profile_status_before` (ENUM), `silence_filter_before` (boolean), `exception_started_at` (datetime), `exception_expires_at` (datetime, Indexed), `synced_at`.
+
+  Carries both the relaxed values (`*_effective`, always `'AVAILABLE'` / `false`) and the snapshot of the normal configuration, so the device can evaluate the exception with no network coverage (§3 of `constitution.md`). The row is deleted when the exception is restored.
+
+---
+
+## 7. Temporary Exception Lifecycle
+
+A temporary exception allows calls to bypass filtering for a limited time (for example, to receive an expected important call). It relaxes the filtering configuration for a fixed duration (`exception_expires_at`) and automatically reverts to the previous (normal) configuration when that duration expires.
+
+**Postgres is the single source of truth. No Redis, cache, or in-memory TTL owns this lifecycle.** A Redis key expiry is silent and fires no callback, so it cannot revert a row on its own; an eviction under `maxmemory` could also end an exception early, which is the wrong failure direction for a call filter.
+
+**Start of exception** (`FilteringConfigService.activateException`): the exception always relaxes to the most permissive configuration, so it does not need per-user parameters.
+1. Read the current `FilteringConfig`.
+2. Snapshot `profile_status` into `profile_status_before` and `silence_filter_active` into `silence_filter_before`.
+3. Set `profile_status = 'AVAILABLE'` and `silence_filter_active = false`.
+4. Set `temp_exception_active = true` and `exception_expires_at` to the requested instant.
+5. Push `LOCAL_FILTER_EXCEPTION` to the device with the same values and a fresh `synced_at`.
+
+**Renewal:** activating an exception while one is already active re-snapshots the `*_before` columns from the current relaxed values, which would destroy the original snapshot. Re-activation while an exception is live must therefore only extend `exception_expires_at` and must leave both `*_before` columns untouched.
+
+**Restore** (cron, `@nestjs/schedule`, every 60 seconds): selects rows where `temp_exception_active = true AND exception_expires_at <= NOW()`, copies `profile_status_before` into `profile_status` and `silence_filter_before` into `silence_filter_active`, then sets `temp_exception_active = false`, clears `exception_expires_at`, and NULLs both `*_before` columns. It must run in a transaction and be idempotent, so a second run over the same row is a no-op. It then deletes `LOCAL_FILTER_EXCEPTION` on the affected devices.
+
+**Read paths must not trust the boolean alone.** `temp_exception_active = true` is only meaningful while `exception_expires_at > NOW()`. Any read that returns the effective configuration treats the exception as expired when the timestamp has passed, even if the cron has not yet run. This keeps behaviour correct for up to 60 seconds past expiry, and correct indefinitely if the cron is down.
+
+**Offline behaviour:** the device evaluates the exception from `LOCAL_FILTER_EXCEPTION`, using its own clock against `exception_expires_at`. It never contacts the API to check it.
+
+---
+
+## 8. Latency Budgets
+
+Two budgets govern the call pipeline, and they are measured over different spans. Conflating them produces impossible criteria.
+
+**Normative filter — 300 ms.** From inbound signalling to a decided routing action: prefix match, whitelist verdict, blacklist match, cached reputation. This stage is local-first (§11.12). It must complete in under 300 ms.
+
+**Voice Activity Detection — 2.5 s, a separate gate.** VAD cannot conclude before the silence window it measures has elapsed (HU-01). It is never counted against the 300 ms budget and never blocks the normative decision. A robocall-classification gate (§8 of the formal requirements) may follow it.
+
+**Live screening transcription — 1.5 s end-to-end.** From the caller beginning to speak to the text rendered on the user's screen. This is the single number for the STT → transport → render pipeline; the "2 seconds" figure appearing elsewhere in the formal requirements is superseded by this one.
+
+**Contact lookups — 5 ms.** Local SQLite evaluation of a single incoming number against the indexed local tables.
+
+---
+
+## 9. Development Order
+
+1. **NestJS Backend Setup:** Prisma migrations, PostgreSQL schema, DTOs with `class-validator`, global `ValidationPipe`, and Passport JWT authentication.
+2. **Telnyx Number Provisioning & Webhook Module:** NestJS controller/service to assign Telnyx virtual numbers, handle Call Control API webhooks, and issue ephemeral tokens.
+3. **Local Mobile Database Setup:** `expo-sqlite` schema creation with explicit indexes on `phone_number`.
+4. **Call Interception Engine:** Implement the native `CallScreeningService` (Android) as an Expo Module with sub-5ms local lookup.
+5. **Community Reputation API:** Implement `PhoneNumber` lookups and `Report` submission endpoints with risk score algorithms.
+6. **Live AI Screening Engine:** Implement `@nestjs/websockets` Gateway (configured for ALB WebSocket timeouts), Telnyx STT transcription stream handler, and Telnyx TTS response dispatch.
+7. **Local Cache & Sync Engine:** Reputation score caching with TTL, call history logging, and voicemail transcript fetching.
+8. **Mobile UI Implementation:** Call log history, screening transcript viewer, virtual number management, custom profiles, blacklist manager, and report dialogs.
+9. **Resilience & Offline Fallback:** Ensure zero crash/hang behavior when network is lost during incoming call evaluation.
+10. **Infrastructure & Cloud Deployment:** Configure AWS ALB target groups, ACM SSL certificates, Docker Compose local setup, and Swagger API docs via `@nestjs/swagger`.
+
+---
+
+## 10. Future Scaling Path
+
+- **iOS Support:** Play Store / Android APK only for the MVP. An iOS release would require a `CallDirectoryExtension`, `CoreData` or `GRDB` local storage, and App Store distribution. Out of scope.
+- **Redis:** Low-latency caching layer for central number reputation lookups and NestJS `@keyv/redis` / BullMQ queues. Explicitly not the owner of any state transition: see §7 for why a Redis TTL cannot revert the temporary exception.
+- **Kafka / BullMQ:** Asynchronous queue processing for incoming telephony webhooks and report risk scoring.
+- **PgBouncer:** PostgreSQL connection pooling for high-concurrency spikes.
+- **PostgreSQL Read Replicas:** Scale heavy analytics and query operations.
+- **Observability:** Centralized logging (Winston/Pino), Prometheus metrics (`nestjs-prometheus`), and OpenTelemetry tracing.
+- **Kubernetes (K8s):** Microservices orchestration and horizontal auto-scaling behind AWS ALB.
+
+*These are NOT part of the MVP. Keep infrastructure simple.*
+
+---
+
+## 11. Key Rules for AI Agents
+
+1. **Telnyx Virtual Number Routing:** Incoming calls are routed through the user's assigned Telnyx virtual number (`telnyx_number`), not directly through their personal mobile number.
+2. **Strict Contact Privacy:** Never upload user contacts (Whitelist) or local blacklists to the cloud.
+3. **Sub-5ms Latency:** Ensure that any query by `phone_number` in the mobile app uses explicit indexes (`UK`/`INDEX`) to guarantee latencies below 5ms.
+4. **Never Expose Master Telnyx Keys:** Keep keys in backend `.env` / AWS Secrets Manager; issue short-lived ephemeral tokens to client apps.
+5. **Error Handling and Resilience:** If the central API does not respond or there is no network coverage, the mobile engine **must fall back to safe local execution** using data in `SQLite` (`CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, `CUSTOM_PROFILE`, `REPUTATION_CACHE`, and `LOCAL_FILTER_EXCEPTION`).
+6. **Form and Input Validation:** Always validate NestJS DTOs using `class-validator` and `class-transformer` with a global `ValidationPipe`. Always normalize phone numbers to E.164 format (e.g., `+51999999999`).
+7. **Naming and Style Conventions:**
+   * Backend Entity / Module names: PascalCase (e.g., `FilteringConfig`, `BlockedPrefix`).
+   * Backend DB column names: `snake_case` (e.g., `password_hash`, `telnyx_number`).
+   * NestJS file names: kebab-case (e.g., `filtering-config.entity.ts`, `telephony-webhook.controller.ts`).
+   * SQLite table names: UPPER_SNAKE_CASE (e.g., `CONTACT_AGENDA`, `LOCAL_BLACKLIST`).
+8. **DTOs in Backend:** Always use strict DTOs in NestJS controllers, validate incoming requests, and return standard API response payloads (`{ statusCode, data, message }`).
+9. **MVP Infrastructure Only:** No Redis, BullMQ, Kafka, or K8s until explicitly requested.
+10. **Monorepo Discipline:** No additional build orchestrator (Nx, Turborepo) unless explicitly requested. The workspace root hosts only shared scripts, never application dependencies. Every package must expose the same script names (`dev`, `build`, `test`, `typecheck`, `lint`) so `pnpm -r` works as the only orchestration needed.
+11. **Android-Only Native Work:** The `CallScreeningService` is an Expo Module (Kotlin) under `apps/mobile`, autolinked. Do not hand-maintain a committed `android/` directory; regenerate it with `npx expo prebuild` from `app.json` and config plugins. FCM follows the same rule: `google-services.json` is wired through a config plugin, never hand-edited into the generated Gradle project.
+12. **Local-First Filter Precedence:** The mobile engine evaluates `CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, and `CUSTOM_PROFILE` locally and is authoritative on latency and offline behaviour (sub-5ms, constitution §2–§3). The backend re-evaluates the same rules against the Telnyx virtual number as the network-level authority, blocking at signalling. Neither overrides the other: the mobile verdict wins on the device, the backend verdict wins on the carrier leg, and both are required for a block to hold in every condition.
+13. **Two-Stage Call Filter:** the normative filter (prefix, whitelist, blacklist, cached reputation) must decide in under 300 ms. Voice Activity Detection is a *separate, later* gate that cannot conclude before its 2.5 s silence window has elapsed, and is never counted against the 300 ms budget. Treating VAD as part of the 300 ms gate is a contradiction.
+
+---
+
+## 12. Repository Structure
+
+The project is a **pnpm workspaces monorepo**. A polyrepo was rejected because a shared-contract change would require two commits, two PRs, and a temporary version skew between the mobile app and the API.
+
+```
+moshimoshi/
+├─ apps/
+│  ├─ mobile/          # Expo app (app.json, metro.config.js, modules/, src/)
+│  └─ api/             # NestJS app (src/, prisma/)
+├─ packages/
+│  └─ shared/          # @moshimoshi/shared, consumed as TypeScript source
+├─ pnpm-workspace.yaml # packages: apps/*, packages/*
+├─ .npmrc              # node-linker=hoisted
+└─ package.json        # orchestrator scripts only, no application deps
+```
+
+### Shared Package Contract
+
+`packages/shared/package.json` points `main` and `types` at `src/index.ts`. It is **not compiled**: Metro and `tsc` both consume the TypeScript sources directly, so a contract edit is reflected in both apps immediately with no watch task and no build ordering.
+
+Restrictions on `packages/shared`:
+* Zero framework dependencies (no NestJS, no React Native, no Expo).
+* No Prisma models, no `class-validator` decorators, no I/O, no side effects.
+* Exports only: types, interfaces, enums, constants, and pure functions (notably E.164 normalization and API response envelopes).
+
+Both apps resolve it through workspace linking: `apps/api/tsconfig.json` maps `@moshimoshi/shared` to `../../packages/shared/src/index.ts`; `apps/mobile/metro.config.js` sets `watchFolders` to the workspace root and adds the root `node_modules` to `resolver.nodeModulesPaths`.
+
+### CI/CD
+
+Two independent GitHub Actions workflows with path filters, no task-graph orchestrator:
+* `mobile.yml` — triggers on `apps/mobile/**` and `packages/shared/**`; runs `typecheck`, `test`, then an EAS Android build.
+* `api.yml` — triggers on `apps/api/**` and `packages/shared/**`; runs `lint`, `typecheck`, `test`, `build`.
+
+A PR that touches `packages/shared` intentionally triggers both pipelines. That is the concrete benefit of the monorepo here, and it requires no extra tooling.
+
+---
+
+## 13. Spec-Driven Workflow
+
+`constitution.md` §5 forbids implementing behaviour that is not defined in the *active specification*. The active specification is produced with the **spec-generator** skill (§14), which defines the template, the EARS notation, and the interview process.
+
+* Location and naming are fixed by the skill: `docs/specs/NNN-<name-in-kebab-case>/spec.md`, where `NNN` is the next available three-digit number.
+* **Language is English**, per `constitution.md` §8. The skill defaults to the language of the constitution, so no override is needed. Specs are English like every other repository document; Spanish is reserved for user-facing UI strings, client error messages, and thesis material authored outside this repository.
+* The spec describes **WHAT** and **WHY** only. Tech stack, architecture, filenames, data schemas, and algorithms belong to the implementation plan, not the spec.
+* Acceptance criteria are written in **EARS notation** and numbered `RF-1`, `RF-2`, …. They must be verifiable: if no test can prove it, it is not a requirement.
+* Every spec carries an **Out of Scope** section. Unknown decisions are flagged `[NEEDS CLARIFICATION]` rather than filled with an invented default.
+* A task is ready to implement only when its acceptance criteria are written and unambiguous, and the user has approved the spec.
+* If a required architectural or business decision is missing, stop and ask. Do not invent defaults to unblock the task.
+
+**Relationship to `AGENTS.md`.** `AGENTS.md` and `constitution.md` are constraints, not the active specification. When the two disagree with the spec, the spec is the newer decision and `AGENTS.md` must be updated in the same change.
+
+---
+
+## 14. Available Skills
+
+Skills are specialized instruction files located in `.agents/skills/`. Load the relevant skill(s) at the start of any task that matches its domain.
+
+| Skill | File | When to Load |
+|-------|------|---------------|
+| **nestjs-best-practices** | `.agents/skills/nestjs-best-practices/SKILL.md` | Any backend work: modules, controllers, services, DTOs, dependency injection, architecture and performance review |
+| **jwt-security** | `.agents/skills/jwt-security/SKILL.md` | Any auth work: Passport JWT strategies, guards, token issuance and validation, secure storage, security review |
+| **expo-module** | `.agents/skills/expo-module/SKILL.md` | Writing the native `CallScreeningService` in Kotlin, Expo Modules API, autolinking, config plugins, native views |
+| **expo-dev-client** | `.agents/skills/expo-dev-client/SKILL.md` | Building and distributing the development client, native build pipeline, EAS Android builds |
+| **vercel-react-native-skills** | `.agents/skills/vercel-react-native-skills/SKILL.md` | React Native / Expo UI: components, list performance (call log history), animations, native module consumption |
+| **spec-generator** | `.agents/skills/spec-generator/SKILL.md` | Creating, reviewing, or revising a sprint spec in `docs/specs/`: requirements interview, EARS notation, out-of-scope section |
+
+### Skill Usage Flow
+
+1. **Planning phase** — Load the relevant skill(s) before designing the plan. The skill's guidance may influence architectural decisions, naming conventions, and implementation patterns.
+2. **Implementation phase** — Keep the skill loaded during coding to reference patterns, validation rules, security constraints, and style guidance.
+3. **Review phase** — Cross-check the implementation against the skill's checklists (e.g., NestJS validation, security validation, query latency checklist).
+
+### Skill Integration Rules for AI Agents
+
+1. **Load before planning** — Always load the relevant skill(s) at the start of a new feature or domain task, before writing any code or plan.
+2. **One skill per domain** — Load only skills relevant to the current task. For full-stack work, load both frontend and backend skills as needed.
+3. **Follow > override** — Skill guidance takes precedence over generic patterns.
+4. **Respect existing conventions** — Maintain consistency with established project patterns and database schemas.
+5. **Reference in plans** — When presenting a plan, explicitly note which skills were consulted.

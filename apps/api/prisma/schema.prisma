@@ -1,0 +1,73 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  user_id                     Int                       @id @default(autoincrement())
+  telnyx_number               String?                   @unique
+  destination_personal_number String                    @unique
+  email                       String                    @unique
+  password_hash               String
+  created_at                  DateTime                  @default(now())
+  is_active                   Boolean                   @default(true)
+  is_verified                 Boolean                   @default(false)
+  /// Spec 002 RF-12: consecutive failed sign-in attempts since the last success.
+  failed_sign_in_attempts     Int                       @default(0)
+  /// Spec 002 RF-12: instant until which sign-in is refused; null when not locked.
+  locked_until                DateTime?
+  delivery_logs               VerificationDeliveryLog[]
+  refresh_tokens              RefreshToken[]
+}
+
+/// Spec 002 RF-1, RF-2, RF-14: a persisted, rotating refresh session.
+///
+/// Only the SHA-256 hash of the opaque token is stored (RF-2), never the token
+/// itself, so a database leak cannot be replayed against the API. Rotation
+/// revokes the presented row and issues a new one (RF-14), which is what makes a
+/// replayed token detectable.
+model RefreshToken {
+  token_id   Int       @id @default(autoincrement())
+  user_id    Int
+  token_hash String
+  expires_at DateTime
+  revoked_at DateTime?
+  created_at DateTime  @default(now())
+  user       User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([token_hash])
+}
+
+/// Telnyx virtual numbers provisioned ahead of time and waiting to be assigned.
+///
+/// Spec 001 RF-11 and Spec 004 RF-1 require a number to be assigned atomically on
+/// verification, drawn from a pre-allocated pool. Provisioning and purchasing
+/// those numbers is explicitly Out of Scope in Spec 004, so this table only
+/// records which numbers exist and which have been handed out. Rows are
+/// populated out of band, not by the registration flow.
+model VirtualNumberPool {
+  number_id   Int       @id @default(autoincrement())
+  phone_number String   @unique
+  is_assigned Boolean   @default(false)
+  assigned_at DateTime?
+  created_at  DateTime  @default(now())
+
+  @@index([is_assigned])
+}
+
+model VerificationDeliveryLog {
+  log_id                 Int      @id @default(autoincrement())
+  user_id                Int
+  telnyx_verification_id String?
+  channel                String   @default("SMS")
+  status                 String
+  sent_at                DateTime @default(now())
+  user                   User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+}

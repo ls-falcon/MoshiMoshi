@@ -1,0 +1,33 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
+import { PrismaModule } from './prisma/prisma.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { TelephonyModule } from './modules/telephony/telephony.module';
+import { UserModule } from './modules/user/user.module';
+import { HealthModule } from './health/health.module';
+
+@Module({
+  imports: [
+    // Reads .env for DATABASE_URL, TELNYX_API_KEY, TELNYX_VERIFY_PROFILE_ID,
+    // and DEFAULT_COUNTRY_CODE. Secrets stay in the environment and are never
+    // bundled into the build (AGENTS.md 2.4).
+    //
+    // envFilePath is explicit on purpose. The default is ['.env'] resolved
+    // against process.cwd(), and `pnpm --filter @moshimoshi/api` runs with cwd
+    // set to apps/api — so a .env at the monorepo root is silently NOT read.
+    // Prisma resolves it the same way. Keeping the file here makes one location
+    // authoritative for both the CLI and the runtime.
+    ConfigModule.forRoot({ isGlobal: true, cache: true, envFilePath: ['.env'] }),
+    // Enables the @Cron jobs, currently only the RF-15 unverified-account
+    // cleanup. Registered before AuthModule so the job's provider is discovered
+    // on bootstrap; without it the decorator is inert and the job never runs.
+    ScheduleModule.forRoot(),
+    PrismaModule,
+    AuthModule,
+    TelephonyModule,
+    UserModule,
+    HealthModule,
+  ],
+})
+export class AppModule {}
