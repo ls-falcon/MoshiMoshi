@@ -33,6 +33,12 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     controller = new TelephonyWebhookController(
       parser as unknown as CallEventParserService,
       inbound as unknown as InboundCallService,
+      // Spec 005: the controller also answers/streams on initiate and releases
+      // the session on hangup. No-op so the Spec 004 assertions stay focused.
+      {
+        answerAndStream: jest.fn().mockResolvedValue(false),
+        endSession: jest.fn().mockResolvedValue(undefined),
+      } as never,
     );
   });
 

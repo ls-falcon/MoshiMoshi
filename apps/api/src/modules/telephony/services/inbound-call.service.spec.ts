@@ -18,6 +18,8 @@ type CallRow = {
   duration_seconds: number;
   final_status: string;
   calculated_risk_level: number;
+  /** Spec 006 RF-4. */
+  robocall_confidence: number | null;
 };
 
 class FakePrisma {
@@ -47,6 +49,7 @@ class FakePrisma {
       duration_seconds: 0,
       final_status: INITIAL_CALL_STATUS,
       calculated_risk_level: 0,
+      robocall_confidence: null,
       ...overrides,
     };
     this.calls.push(call);
@@ -87,6 +90,7 @@ class FakePrisma {
         duration_seconds: 0,
         final_status: args.data.final_status as string,
         calculated_risk_level: 0,
+        robocall_confidence: null,
       };
       this.calls.push(row);
       return row;
@@ -252,6 +256,47 @@ describe('InboundCallService', () => {
 
       expect(result?.final_status).toBe('BLOCKED_PREFIX');
       expect(result?.ended_at).toBeInstanceOf(Date);
+    });
+
+    // Spec 005 RF-4, RF-8: Telnyx also reports a hangup for a call the silence
+    // gate terminated, and for one the far end abandoned. Without these in the
+    // terminal set both would be rewritten to COMPLETED and the history would
+    // lose the reason the call ended.
+    it('preserves a Spec 005 silence-gate verdict over a generic hangup', async () => {
+      prisma.seedCall({
+        telnyx_call_control_id: 'v3:phantom',
+        final_status: 'PHANTOM_SILENCE',
+      });
+
+      const result = await service.handleHangupCall(event({ callControlId: 'v3:phantom' }));
+
+      expect(result?.final_status).toBe('PHANTOM_SILENCE');
+    });
+
+    it('preserves a Spec 005 caller-abandoned verdict over a generic hangup', async () => {
+      prisma.seedCall({
+        telnyx_call_control_id: 'v3:abandoned',
+        final_status: 'CALLER_ABANDONED',
+      });
+
+      const result = await service.handleHangupCall(event({ callControlId: 'v3:abandoned' }));
+
+      expect(result?.final_status).toBe('CALLER_ABANDONED');
+    });
+
+    // Spec 006 RF-4: a robocall hangup must keep both its verdict and the
+    // confidence that justified it, or the history loses the reason.
+    it('preserves a Spec 006 robocall verdict and its confidence (RF-4)', async () => {
+      prisma.seedCall({
+        telnyx_call_control_id: 'v3:robocall',
+        final_status: 'ROBOCALL_BLOCKED',
+        robocall_confidence: 0.91,
+      });
+
+      const result = await service.handleHangupCall(event({ callControlId: 'v3:robocall' }));
+
+      expect(result?.final_status).toBe('ROBOCALL_BLOCKED');
+      expect(result?.robocall_confidence).toBeCloseTo(0.91, 5);
     });
 
     it('leaves an already-finalised call untouched on a duplicate hangup', async () => {

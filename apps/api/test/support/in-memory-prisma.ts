@@ -64,6 +64,8 @@ export interface CallRow {
   duration_seconds: number;
   final_status: string;
   calculated_risk_level: number;
+  /** Spec 006 RF-4: null means the call was never acoustically scored. */
+  robocall_confidence: number | null;
 }
 
 export interface TelephonyTokenLogRow {
@@ -187,6 +189,7 @@ export class InMemoryPrisma {
       duration_seconds: 0,
       final_status: 'RINGING',
       calculated_risk_level: 0,
+      robocall_confidence: null,
       ...overrides,
     };
     this.calls.push(row);
@@ -388,6 +391,7 @@ export class InMemoryPrisma {
         duration_seconds: (args.data.duration_seconds as number) ?? 0,
         final_status: args.data.final_status as string,
         calculated_risk_level: (args.data.calculated_risk_level as number) ?? 0,
+        robocall_confidence: (args.data.robocall_confidence as number | null) ?? null,
       };
       this.calls.push(row);
       return row;

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './prisma/prisma.module';
+import { AudioModule } from './modules/audio/audio.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { TelephonyModule } from './modules/telephony/telephony.module';
 import { UserModule } from './modules/user/user.module';
@@ -26,6 +27,9 @@ import { HealthModule } from './health/health.module';
     PrismaModule,
     AuthModule,
     TelephonyModule,
+    // Spec 005. Imports TelephonyModule itself, so it must come after it to make
+    // the one-way dependency explicit.
+    AudioModule,
     UserModule,
     HealthModule,
   ],

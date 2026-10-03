@@ -119,6 +119,10 @@ model Call {
   duration_seconds       Int       @default(0)
   final_status           String
   calculated_risk_level  Int       @default(0)
+  /// Spec 006 RF-4: confidence that the call was pre-recorded, 0.0-1.0.
+  /// Null means "never scored" (a caller hangup or a phantom-silence hangup),
+  /// which is deliberately distinct from a scored call that cleared as human.
+  robocall_confidence   Float?
   user                   User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
 
   @@index([user_id])

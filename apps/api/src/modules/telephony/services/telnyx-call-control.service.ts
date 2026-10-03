@@ -5,12 +5,13 @@ import { ConfigService } from '@nestjs/config';
 export type RejectCause = 'USER_BUSY' | 'CALL_REJECTED';
 
 /**
- * Spec 004 RF-8, RF-11: the outbound half of call control.
+ * Spec 004 RF-8, RF-11 and Spec 005 RF-1, RF-3: the outbound half of call control.
  *
- * Rejecting is best-effort and never throws. The caller is a webhook handler that
- * must still answer Telnyx with HTTP 200 (RF-16), and a failed reject is a
- * diagnostic, not a reason to make Telnyx retry the whole event. The master key
- * is only ever placed in the `Authorization` header (AGENTS.md 2.4).
+ * Every command here is best-effort and never throws. The caller is a webhook
+ * handler that must still answer Telnyx with HTTP 200 (RF-16), and a failed
+ * command is a diagnostic, not a reason to make Telnyx retry the whole event.
+ * The master key is only ever placed in the `Authorization` header
+ * (AGENTS.md 2.4).
  */
 @Injectable()
 export class TelnyxCallControlService {
@@ -32,7 +33,58 @@ export class TelnyxCallControlService {
     callControlId: string,
     cause: RejectCause = 'CALL_REJECTED',
   ): Promise<boolean> {
-    const url = `${this.baseUrl}/${encodeURIComponent(callControlId)}/actions/reject`;
+    return this.postAction(callControlId, 'reject', { cause });
+  }
+
+  /**
+   * Spec 005 RF-1: `POST /v2/calls/{call_control_id}/actions/answer`.
+   *
+   * Answering is what opens the audio path the silence gate needs. It is
+   * best-effort like reject, for the same reason: the caller must still
+   * acknowledge the webhook with HTTP 200.
+   *
+   * @returns true when Telnyx accepted the command, false on any failure.
+   */
+  async answerCall(callControlId: string): Promise<boolean> {
+    return this.postAction(callControlId, 'answer', {});
+  }
+
+  /**
+   * Spec 005 RF-1: `POST /v2/calls/{call_control_id}/actions/streaming_start`.
+   *
+   * Telnyx connects back to `streamUrl` over WebSocket and pushes media there,
+   * so the URL must be reachable from the public internet and must not carry a
+   * credential (AGENTS.md 2.4); the stream is authenticated by the call control
+   * id itself.
+   *
+   * @returns true when Telnyx accepted the command, false on any failure.
+   */
+  async startStreaming(callControlId: string, streamUrl: string): Promise<boolean> {
+    return this.postAction(callControlId, 'streaming_start', {
+      stream_url: streamUrl,
+      // Bidirectional is required: the stream carries media towards Telnyx as
+      // well, which is how an accepted call is actually kept alive.
+      stream_track: 'both_tracks',
+      stream_bidirectional: 'inbound',
+    });
+  }
+
+  /**
+   * Spec 005 RF-3: `POST /v2/calls/{call_control_id}/actions/hangup`.
+   *
+   * @returns true when Telnyx accepted the command, false on any failure.
+   */
+  async hangupCall(callControlId: string): Promise<boolean> {
+    return this.postAction(callControlId, 'hangup', {});
+  }
+
+  /** Shared transport for the simple command actions above. */
+  private async postAction(
+    callControlId: string,
+    action: string,
+    body: Record<string, unknown>,
+  ): Promise<boolean> {
+    const url = `${this.baseUrl}/${encodeURIComponent(callControlId)}/actions/${action}`;
 
     try {
       const response = await fetch(url, {
@@ -41,13 +93,13 @@ export class TelnyxCallControlService {
           Authorization: `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ cause }),
+        body: JSON.stringify(body),
       });
 
       if (!response.ok) {
         const detail = await this.readProviderDetail(response);
         this.logger.error(
-          `Telnyx reject for ${callControlId} failed: HTTP ${response.status}${
+          `Telnyx ${action} for ${callControlId} failed: HTTP ${response.status}${
             detail ? ` - ${detail}` : ''
           }`,
         );
@@ -57,7 +109,7 @@ export class TelnyxCallControlService {
       return true;
     } catch (error) {
       this.logger.error(
-        `Telnyx reject for ${callControlId} failed: ${(error as Error).message}`,
+        `Telnyx ${action} for ${callControlId} failed: ${(error as Error).message}`,
       );
       return false;
     }

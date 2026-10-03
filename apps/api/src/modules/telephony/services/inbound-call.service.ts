@@ -13,9 +13,14 @@ export const INITIAL_CALL_STATUS = 'RINGING';
 export const COMPLETED_CALL_STATUS = 'COMPLETED';
 
 /**
- * Spec 004 RF-10: a status the rest of the system may have set as a deliberate
- * verdict. A later, generic hangup must never clobber one of these, or the call
- * history would forget that a call was blocked.
+ * Spec 004 RF-10, extended by Spec 005 RF-4, RF-8: a status the rest of the
+ * system may have set as a deliberate verdict. A later, generic hangup must
+ * never clobber one of these, or the call history would forget why a call ended.
+ *
+ * The Spec 005 entries matter especially: Telnyx delivers `call.hangup` for a
+ * phantom-silence hangup too, and without them every silent dial would be
+ * relabelled `COMPLETED` and the user would lose the distinction between "we
+ * hung up on a robot" and "we talked".
  */
 export const TERMINAL_CALL_STATUSES: ReadonlySet<string> = new Set([
   COMPLETED_CALL_STATUS,
@@ -27,6 +32,8 @@ export const TERMINAL_CALL_STATUSES: ReadonlySet<string> = new Set([
   'FORWARDED_SCREENING',
   'REJECTED',
   'MISSED',
+  'PHANTOM_SILENCE',
+  'CALLER_ABANDONED',
 ]);
 
 /** RF-5: the call was accepted and a ringing record now exists. */

@@ -15,11 +15,18 @@ export const CALL_STATUS_LABELS: Readonly<Record<string, string>> = Object.freez
   BLOCKED_PREFIX: 'Prefijo bloqueado',
   BLOCKED_BLACKLIST: 'Número bloqueado',
   SILENCED_PROFILE: 'Llamada silenciosa',
-  ROBOCALL_BLOCKED: 'Robocall bloqueado',
+  // Spec 004 reserved this status as a placeholder; Spec 006 RF-4, RF-14 is the
+  // stage that actually sets it and fixes the label the user sees.
+  ROBOCALL_BLOCKED: 'Llamada automática / Grabación bloqueada',
   FORWARDED_VOICEMAIL: 'Enviada a buzón de voz',
   FORWARDED_SCREENING: 'Derivada a detección',
   REJECTED: 'Rechazada',
   MISSED: 'Perdida',
+  // Spec 005 RF-4: the silence gate terminated the call before anyone spoke.
+  PHANTOM_SILENCE: 'Llamada silenciosa / fantasma',
+  // Spec 005 RF-8: the far end hung up before speaking, which is a different
+  // event from a silent dial and must read differently to the user.
+  CALLER_ABANDONED: 'Llamada abandonada',
 });
 
 /** Spanish label for a status, falling back to a neutral label for unknowns. */

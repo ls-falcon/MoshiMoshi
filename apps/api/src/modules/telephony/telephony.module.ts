@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CallController } from './call.controller';
 import { CallEventParserService } from './services/call-event-parser.service';
 import { CallHistoryService } from './services/call-history.service';
+import { CallStreamingService } from './services/call-streaming.service';
 import { InboundCallService } from './services/inbound-call.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
 import { TelephonyRateLimiterService } from './services/telephony-rate-limiter.service';
@@ -38,6 +39,7 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     CallEventParserService,
     InboundCallService,
     CallHistoryService,
+    CallStreamingService,
     JwtAuthGuard,
   ],
   exports: [
@@ -45,6 +47,10 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     TelnyxWebRtcService,
     TelephonyService,
     VirtualNumberService,
+    // Spec 005: the audio module drives the silence gate from this service's
+    // stream events, so it must be importable from outside.
+    CallStreamingService,
+    TelnyxCallControlService,
   ],
 })
 export class TelephonyModule {}

@@ -24,3 +24,8 @@ process.env.TELNYX_CONNECTION_ID = process.env.TELNYX_CONNECTION_ID || 'e2e-conn
 // signatures in those tests verify; it only has to be present and well-formed.
 process.env.TELNYX_PUBLIC_KEY =
   process.env.TELNYX_PUBLIC_KEY || 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+
+// Spec 005 RF-1: the public WebSocket URL Telnyx streams media back to. The e2e
+// suite replaces the transport, but the service reads this at answer time.
+process.env.MEDIA_STREAM_URL =
+  process.env.MEDIA_STREAM_URL || 'wss://localhost:8080/telephony/media';

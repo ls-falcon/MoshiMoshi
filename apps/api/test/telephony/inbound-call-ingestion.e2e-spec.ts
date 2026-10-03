@@ -41,9 +41,27 @@ const CONTROL_ID = 'v3:e2e-call-1';
 
 class FakeTelnyxCallControl {
   rejections: Array<{ callControlId: string; cause: string }> = [];
+  answers: string[] = [];
 
-  async rejectCall(callControlId: string, cause: string): Promise<void> {
+  async rejectCall(callControlId: string, cause: string): Promise<boolean> {
     this.rejections.push({ callControlId, cause });
+    return true;
+  }
+
+  // Spec 005 RF-1: `call.initiated` now answers the call, so these must exist.
+  // Without them the controller would call `undefined` and answer the webhook
+  // with outcome "error" instead of "processed".
+  async answerCall(callControlId: string): Promise<boolean> {
+    this.answers.push(callControlId);
+    return true;
+  }
+
+  async startStreaming(): Promise<boolean> {
+    return true;
+  }
+
+  async hangupCall(): Promise<boolean> {
+    return true;
   }
 }
 

@@ -4,6 +4,7 @@ import type { ApiResponse } from '@moshimoshi/shared';
 
 import { TelnyxWebhookGuard } from './guards/telnyx-webhook.guard';
 import { CallEventParserService } from './services/call-event-parser.service';
+import { CallStreamingService } from './services/call-streaming.service';
 import { InboundCallService } from './services/inbound-call.service';
 
 export interface CallControlAcknowledgement {
@@ -29,6 +30,7 @@ export class TelephonyWebhookController {
   constructor(
     private readonly parser: CallEventParserService,
     private readonly inboundCallService: InboundCallService,
+    private readonly callStreaming: CallStreamingService,
   ) {}
 
   @Post('call-control')
@@ -45,13 +47,31 @@ export class TelephonyWebhookController {
 
     try {
       switch (event.eventType) {
-        case 'call.initiated':
-          await this.inboundCallService.handleInitiatedCall(event);
+        case 'call.initiated': {
+          const ingested = await this.inboundCallService.handleInitiatedCall(event);
+          // Spec 005 RF-1: an ingested call is answered and streamed so the
+          // post-answer silence gate can observe it. RF-11 keeps this off the
+          // normative pre-answer path.
+          //
+          // Answering is conditional on ingestion having succeeded. A call to an
+          // unassigned or suspended number was already rejected at signalling
+          // (Spec 004 RF-8); answering it as well would ring a phone for a
+          // destination the platform does not own.
+          if (!('rejected' in ingested)) {
+            await this.callStreaming.answerAndStream(event.callControlId, undefined, {
+              userId: ingested.call.user_id,
+              callId: ingested.call.call_id,
+            });
+          }
           break;
+        }
         case 'call.answered':
           await this.inboundCallService.handleAnsweredCall(event);
           break;
         case 'call.hangup':
+          // Released first so the silence gate sees the end of the stream and can
+          // classify an early disconnect (Spec 005 RF-8).
+          await this.callStreaming.endSession(event.callControlId, 'hangup');
           await this.inboundCallService.handleHangupCall(event);
           break;
         default:
