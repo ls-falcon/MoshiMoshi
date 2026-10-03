@@ -6,6 +6,10 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint"
+    "lint": "pnpm -r lint",
+    "lint:workflows": "node scripts/lint-workflows.mjs"
+  },
+  "devDependencies": {
+    "actionlint": "^2.0.6"
   }
 }

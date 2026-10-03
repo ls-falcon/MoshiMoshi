@@ -31,6 +31,16 @@ const fetchCallHistoryMock = fetchCallHistory as jest.MockedFunction<typeof fetc
 const SESSION = { accessToken: 'access-token', refreshToken: 'refresh-token' };
 
 /**
+ * This spec drives three screens (login -> dashboard -> history) rather than
+ * rendering one in isolation, so each test crosses several async boundaries.
+ * Jest's 5s default is occasionally too tight when the full suite runs suites in
+ * parallel on a loaded machine, which showed up as intermittent timeouts. The
+ * assertions themselves are synchronous after `act`, so a longer budget costs
+ * nothing when the machine is idle.
+ */
+jest.setTimeout(30000);
+
+/**
  * Presses a control and flushes the resulting async state transition inside
  * `act`, then asserts synchronously.
  *

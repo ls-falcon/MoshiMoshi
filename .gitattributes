@@ -1,0 +1,25 @@
+# Normalize line endings in the repository so a Windows checkout and a Linux CI
+# runner produce identical bytes. Without this, `core.autocrlf=true` rewrites LF
+# to CRLF on checkout and git warns on every add, which invites accidental
+# whole-file diffs when a Windows contributor touches a file.
+#
+# `text=auto` lets git decide per file; `eol=lf` forces LF in the working tree.
+* text=auto eol=lf
+
+# Binary assets must never be translated, or git will corrupt them.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.apk binary
+*.aab binary
+*.jar binary
+*.aar binary
+*.keystore binary
+*.jks binary
+
+# Lockfiles and generated migrations are diff-sensitive; keep them LF explicitly.
+pnpm-lock.yaml text eol=lf
+*.sql text eol=lf

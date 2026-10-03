@@ -60,6 +60,12 @@ jobs:
       - name: Build
         run: pnpm --filter @moshimoshi/api build
 
+      # Cheap (well under a second) and it validates every workflow file, so a
+      # broken expression cannot reach the runner unnoticed. Both pipelines run
+      # it, which means whichever one a change triggers will catch it.
+      - name: Lint GitHub Actions workflows
+        run: pnpm lint:workflows
+
   perf:
     name: Ingestion benchmark (Spec 004 RF-6, RF-14)
     runs-on: ubuntu-latest
@@ -73,6 +79,9 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
+          # Throwaway credentials for this job's container only. It is created
+          # fresh, holds benchmark fixtures, and is destroyed when the job ends,
+          # so there is no secret to protect here and nothing to rotate.
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: moshimoshi_perf
         ports:
