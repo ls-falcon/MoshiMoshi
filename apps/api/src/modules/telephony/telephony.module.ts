@@ -7,9 +7,27 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CallController } from './call.controller';
 import { CallEventParserService } from './services/call-event-parser.service';
 import { CallHistoryService } from './services/call-history.service';
+import { ActiveCallService } from './services/active-call.service';
+import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallStreamingService } from './services/call-streaming.service';
+import {
+  ConfiguredSipAddressService,
+  LoggingTakeoverPushService,
+  LoggingTakeoverSignalService,
+  ShapeOnlyEphemeralTokenGuard,
+} from './telephony-default-ports';
+import {
+  TAKEOVER_PUSH_PORT as TAKEOVER_PUSH,
+  TAKEOVER_SIGNAL_PORT as TAKEOVER_SIGNAL,
+} from './services/takeover-notification.service';
+import {
+  EPHEMERAL_TOKEN_GUARD as TOKEN_GUARD,
+  VOICE_SIP_ADDRESS_PORT as SIP_ADDRESS,
+} from './services/voice-bridge.service';
 import { InboundCallService } from './services/inbound-call.service';
+import { TakeoverNotificationService } from './services/takeover-notification.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
+import { VoiceBridgeService } from './services/voice-bridge.service';
 import { TelephonyRateLimiterService } from './services/telephony-rate-limiter.service';
 import { TelephonyService } from './services/telephony.service';
 import { TelnyxVerifyService } from './services/telnyx-verify.service';
@@ -27,11 +45,6 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
  * which would close a cycle: `AuthModule` already imports this module for
  * `TelnyxVerifyService`. The guard only needs the `jwt` strategy, which
  * `AuthModule` registers once for the whole application.
- *
- * `FilteringModule` is imported one-way so the webhook controller can run the
- * normative pre-answer prefix decision. That module does not import this one back:
- * the filter decides and this module's transport acts, which is what keeps the
- * dependency acyclic (arch-avoid-circular-deps).
  */
 @Module({
   imports: [ConfigModule, FilteringModule],
@@ -47,6 +60,18 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     InboundCallService,
     CallHistoryService,
     CallStreamingService,
+    CallComfortAudioService,
+    ActiveCallService,
+    VoiceBridgeService,
+    TakeoverNotificationService,
+    LoggingTakeoverSignalService,
+    LoggingTakeoverPushService,
+    ConfiguredSipAddressService,
+    ShapeOnlyEphemeralTokenGuard,
+    { provide: TAKEOVER_SIGNAL, useExisting: LoggingTakeoverSignalService },
+    { provide: TAKEOVER_PUSH, useExisting: LoggingTakeoverPushService },
+    { provide: SIP_ADDRESS, useExisting: ConfiguredSipAddressService },
+    { provide: TOKEN_GUARD, useExisting: ShapeOnlyEphemeralTokenGuard },
     JwtAuthGuard,
   ],
   exports: [

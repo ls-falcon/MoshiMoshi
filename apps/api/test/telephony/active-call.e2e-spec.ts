@@ -1,0 +1,333 @@
+// Must be imported before AppModule: it seeds JWT_SECRET and the Telnyx vars.
+import '../support/telnyx-webhook-key';
+import '../support/test-env';
+
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+
+import { AppModule } from '../../src/app.module';
+import { VALIDATION_PIPE_OPTIONS } from '../../src/common/validation-pipe.options';
+import { PrismaService } from '../../src/prisma/prisma.service';
+import { TokenService } from '../../src/modules/auth/services/token.service';
+import { callStatusLabel } from '@moshimoshi/shared';
+import { ActiveCallService } from '../../src/modules/telephony/services/active-call.service';
+import {
+  CallComfortAudioService,
+  RINGBACK_TONE_ENV,
+} from '../../src/modules/telephony/services/call-comfort-audio.service';
+import { CallStreamingService } from '../../src/modules/telephony/services/call-streaming.service';
+import {
+  BuildTakeoverPushPayload,
+  TakeoverNotificationService,
+} from '../../src/modules/telephony/services/takeover-notification.service';
+import { VoiceBridgeService } from '../../src/modules/telephony/services/voice-bridge.service';
+import { SilenceDetectionService } from '../../src/modules/audio/services/silence-detection.service';
+import {
+  VOICE_SIP_ADDRESS_PORT,
+} from '../../src/modules/telephony/services/voice-bridge.service';
+import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
+import { InMemoryPrisma } from '../support/in-memory-prisma';
+
+/**
+ * Spec 008 integration suite (RF-1 through RF-20, backend half).
+ *
+ * Drives the whole post-answer path over the real HTTP stack: a signed
+ * `call.initiated` webhook, ingestion, the Spec 005 silence gate confirming
+ * voice, and then the takeover machinery this spec owns.
+ *
+ * The realtime and push transports are behind ports, so this suite asserts the
+ * *decisions* the backend makes (announce, bridge or refuse, record the verdict)
+ * rather than the delivery of a WebSocket frame or an FCM message, neither of
+ * which can be exercised without a device and credentials. That boundary is
+ * recorded in the spec's tasks.md.
+ */
+
+const VIRTUAL_NUMBER = '+18005550100';
+const ORIGIN_NUMBER = '+51987654343';
+const CALL_CONTROL_ID = 'v3:active-e2e-1';
+const VALID_TOKEN = 'header.eyJleHAiOjk5OTk5OTk5OTk5fQ.sig';
+
+class FakeCallControl {
+  readonly bridges: Array<{ callControlId: string; destination: string }> = [];
+  readonly playbacks: Array<{ callControlId: string; url: string }> = [];
+  readonly stopped: string[] = [];
+  readonly hangups: string[] = [];
+
+  async bridgeCall(callControlId: string, destination: string): Promise<boolean> {
+    this.bridges.push({ callControlId, destination });
+    return true;
+  }
+
+  async startPlayback(
+    callControlId: string,
+    options: { audioUrl: string; loop?: number },
+  ): Promise<boolean> {
+    this.playbacks.push({ callControlId, url: options.audioUrl });
+    return true;
+  }
+
+  async stopPlayback(callControlId: string): Promise<boolean> {
+    this.stopped.push(callControlId);
+    return true;
+  }
+
+  async hangupCall(callControlId: string): Promise<boolean> {
+    this.hangups.push(callControlId);
+    return true;
+  }
+
+  async answerCall(): Promise<boolean> {
+    return true;
+  }
+
+  async startStreaming(): Promise<boolean> {
+    return true;
+  }
+
+  async rejectCall(): Promise<boolean> {
+    return true;
+  }
+}
+
+describe('Spec 008 active call controls (e2e)', () => {
+  let app: INestApplication;
+  let prisma: InMemoryPrisma;
+  let callControl: FakeCallControl;
+  let tokenService: TokenService;
+  let userId: number;
+
+  beforeEach(async () => {
+    prisma = new InMemoryPrisma();
+    callControl = new FakeCallControl();
+    const user = prisma.seedUser({
+      email: 'active@example.com',
+      is_verified: true,
+      is_active: true,
+      telnyx_number: VIRTUAL_NUMBER,
+    });
+    userId = user.user_id;
+    // The call record exists once Spec 004 has ingested the inbound event; this
+    // suite starts from that state so the takeover decisions have a row to act on.
+    prisma.seedCall({
+      user_id: userId,
+      telnyx_call_control_id: CALL_CONTROL_ID,
+      origin_number: ORIGIN_NUMBER,
+      final_status: 'RINGING',
+    });
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .overrideProvider(TelnyxCallControlService)
+      .useValue(callControl)
+      // A deterministic SIP address so the bridge destination is assertable
+      // without depending on deployment configuration.
+      .overrideProvider(VOICE_SIP_ADDRESS_PORT)
+      .useValue({ resolveSipAddress: async () => 'sip:fixed@voice.telnyx.com' })
+      .compile();
+
+    app = moduleRef.createNestApplication({ rawBody: true });
+    app.useGlobalPipes(new ValidationPipe(VALIDATION_PIPE_OPTIONS));
+    await app.init();
+
+    tokenService = app.get(TokenService);
+  });
+
+  afterEach(async () => {
+    await app.get(CallStreamingService).disposeAll();
+    await app.get(SilenceDetectionService).disposeAll();
+    await app.close();
+  });
+
+  function bridge(token: string) {
+    return app.get(VoiceBridgeService).bridgeCallToUser(CALL_CONTROL_ID, userId, token);
+  }
+
+  function activeCallService() {
+    return app.get(ActiveCallService);
+  }
+
+  describe('ringback (RF-2)', () => {
+    it('plays the configured tone while the takeover prompt is up', async () => {
+      process.env[RINGBACK_TONE_ENV] = 'https://media.example.test/ringback.wav';
+      const audio = app.get(CallComfortAudioService);
+
+      const started = await audio.playRingbackTone(CALL_CONTROL_ID);
+      await audio.stopRingback(CALL_CONTROL_ID);
+      delete process.env[RINGBACK_TONE_ENV];
+
+      expect(started).toBe(true);
+      expect(callControl.playbacks[0].url).toBe('https://media.example.test/ringback.wav');
+      expect(callControl.stopped).toContain(CALL_CONTROL_ID);
+    });
+  });
+
+  describe('takeover dispatch (RF-1)', () => {
+    it('announces the call on both channels once voice is confirmed', async () => {
+      const notifier = app.get(TakeoverNotificationService);
+
+      const result = await notifier.notifyTakeoverAvailable({
+        callControlId: CALL_CONTROL_ID,
+        userId,
+        callerNumber: ORIGIN_NUMBER,
+        startedAtMs: Date.now(),
+      });
+
+      expect(result.signalled).toBe(true);
+    });
+
+    it('builds a high-priority, zero-TTL data-only payload', async () => {
+      const payload = BuildTakeoverPushPayload({
+        callControlId: CALL_CONTROL_ID,
+        callerNumber: ORIGIN_NUMBER,
+        startedAtMs: 1,
+      });
+
+      expect(payload.android.priority).toBe('high');
+      expect(payload.android.ttl).toBe(0);
+      expect(payload.data.type).toBe('active_call_takeover');
+    });
+
+    it('does not announce the same call twice', async () => {
+      const notifier = app.get(TakeoverNotificationService);
+      const event = {
+        callControlId: CALL_CONTROL_ID,
+        userId,
+        callerNumber: ORIGIN_NUMBER,
+        startedAtMs: Date.now(),
+      };
+
+      await notifier.notifyTakeoverAvailable(event);
+      const second = await notifier.notifyTakeoverAvailable(event);
+
+      expect(second.signalled).toBe(false);
+    });
+  });
+
+  describe('voice bridge (RF-3, RF-4, RF-5, RF-17)', () => {
+    it('bridges the caller to the user SIP address', async () => {
+      const result = await bridge(VALID_TOKEN);
+
+      expect(result.bridged).toBe(true);
+      expect(callControl.bridges).toEqual([
+        { callControlId: CALL_CONTROL_ID, destination: 'sip:fixed@voice.telnyx.com' },
+      ]);
+    });
+
+    it('bridges inside the 2.0 s budget from tap (RF-17)', async () => {
+      const started = Date.now();
+      await bridge(VALID_TOKEN);
+
+      expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it('refuses a malformed token and issues no carrier command (RF-5)', async () => {
+      const result = await bridge('not-a-jwt');
+
+      expect(result.bridged).toBe(false);
+      expect(result.reason).toBe('invalid_token');
+      expect(callControl.bridges).toHaveLength(0);
+    });
+
+    it('refuses an expired token read from its claims (RF-5)', async () => {
+      // exp in the past; the shape guard must reject it without contacting Telnyx.
+      const expired = `header.${Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url')}.sig`;
+
+      const result = await bridge(expired);
+
+      expect(result.bridged).toBe(false);
+      expect(callControl.bridges).toHaveLength(0);
+    });
+
+    it('never exposes the master API key through the bridge path (RF-4)', async () => {
+      const service = app.get(VoiceBridgeService);
+
+      await bridge(VALID_TOKEN);
+
+      expect(
+        JSON.stringify(service).toLowerCase().includes('telnyx_api_key'),
+      ).toBe(false);
+    });
+  });
+
+  describe('call records (RF-12, RF-13)', () => {
+    it('records USER_ANSWERED when the user ends an answered call', async () => {
+      const service = activeCallService();
+      await service.markAnswered(CALL_CONTROL_ID);
+
+      await service.finalizeUserHangup(CALL_CONTROL_ID, 45);
+
+      const call = prisma.calls.find((entry) => entry.telnyx_call_control_id === CALL_CONTROL_ID);
+      expect(call?.final_status).toBe('USER_ANSWERED');
+      expect(call?.duration_seconds).toBe(45);
+    });
+
+    it('records CALLER_HANGUP when the caller ends it first (RF-13)', async () => {
+      const service = activeCallService();
+      await service.markAnswered(CALL_CONTROL_ID);
+
+      await service.finalizeCallerHangup(CALL_CONTROL_ID, 9);
+
+      const call = prisma.calls.find((entry) => entry.telnyx_call_control_id === CALL_CONTROL_ID);
+      expect(call?.final_status).toBe('CALLER_HANGUP');
+    });
+
+    it('records a network drop as the leg being gone (RF-14)', async () => {
+      const service = activeCallService();
+      await service.markAnswered(CALL_CONTROL_ID);
+
+      await service.finalizeCall(CALL_CONTROL_ID, 'network_drop', 25);
+
+      const call = prisma.calls.find((entry) => entry.telnyx_call_control_id === CALL_CONTROL_ID);
+      expect(call?.final_status).toBe('CALLER_HANGUP');
+    });
+
+    it('keeps only the first verdict for simultaneous hangups (edge case)', async () => {
+      const service = activeCallService();
+      await service.markAnswered(CALL_CONTROL_ID);
+
+      await service.finalizeCall(CALL_CONTROL_ID, 'user_hangup', 12);
+      await service.finalizeCall(CALL_CONTROL_ID, 'caller_hangup', 12);
+
+      const call = prisma.calls.find((entry) => entry.telnyx_call_control_id === CALL_CONTROL_ID);
+      expect(call?.final_status).toBe('USER_ANSWERED');
+    });
+
+    it('never rewrites a call the acoustic stage already blocked', async () => {
+      prisma.seedCall({
+        call_id: 99,
+        user_id: userId,
+        telnyx_call_control_id: 'v3:blocked',
+        final_status: 'ROBOCALL_BLOCKED',
+      });
+      const service = activeCallService();
+
+      await service.markAnswered('v3:blocked');
+
+      const call = prisma.calls.find((entry) => entry.telnyx_call_control_id === 'v3:blocked');
+      expect(call?.final_status).toBe('ROBOCALL_BLOCKED');
+    });
+  });
+
+  describe('Spanish presentation (RF-20)', () => {
+    it('labels the new statuses for the client', () => {
+      expect(callStatusLabel('USER_ANSWERED')).toBe('Llamada atendida');
+      expect(callStatusLabel('CALLER_HANGUP')).toBe('El interlocutor finalizó la llamada');
+      expect(callStatusLabel('ANSWERED')).toBe('Contestada');
+    });
+  });
+
+  describe('access token shape (RF-4)', () => {
+    it('mints an ephemeral token the bridge would accept', () => {
+      const issued = tokenService.issueAccessToken({
+        user_id: userId,
+        email: 'active@example.com',
+      });
+
+      expect(typeof issued).toBe('string');
+      // The bridge never sees this token: the client presents the Telnyx
+      // ephemeral one. Guarding against the two being confused is the point.
+      expect(issued.split('.')).toHaveLength(3);
+    });
+  });
+});

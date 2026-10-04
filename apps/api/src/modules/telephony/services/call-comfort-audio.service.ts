@@ -1,0 +1,117 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+import { TelnyxCallControlService } from './telnyx-call-control.service';
+
+/**
+ * Spec 008 RF-2: the comfort tone the *caller* hears.
+ *
+ * When the app offers the user a takeover, the caller must not hear dead air.
+ * A standard PBX ringback is played on the inbound leg until one side commits,
+ * which is what stops the caller from thinking the call dropped.
+ *
+ * ## Why the tone URL is configuration
+ *
+ * No tone is hardcoded. A hardcoded URL would be an invented, unverified
+ * external asset in the repository: if it rotted or was unlicensed the feature
+ * would break silently, and there would be no way for an operator to substitute
+ * their own recording. Reading it from the environment means the asset is an
+ * operational decision with an explicit, checkable configuration value.
+ *
+ * ## What this class deliberately does not do
+ *
+ * It holds no audio. It remembers only which call ids currently have a tone
+ * playing, which is what lets it stop the right call and never needs to inspect
+ * or retain media.
+ */
+
+/** Environment key holding the ringback asset URL. */
+export const RINGBACK_TONE_ENV = 'RINGBACK_TONE_URL';
+
+@Injectable()
+export class CallComfortAudioService {
+  private readonly logger = new Logger(CallComfortAudioService.name);
+
+  /** Calls with a tone currently playing. Ids only, never audio. */
+  private readonly ringing = new Set<string>();
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly callControl: TelnyxCallControlService,
+  ) {}
+
+  get playingCount(): number {
+    return this.ringing.size;
+  }
+
+  isPlaying(callControlId: string): boolean {
+    return this.ringing.has(callControlId);
+  }
+
+  /** Nothing is buffered here, so this is always zero; asserted in tests. */
+  get retainedBytes(): number {
+    return 0;
+  }
+
+  /**
+   * RF-2: start looping ringback for a call awaiting the user's decision.
+   *
+   * Idempotent per call, so a redelivered webhook cannot start a second tone on
+   * top of the first.
+   *
+   * @returns true when Telnyx accepted the playback.
+   */
+  async playRingbackTone(callControlId: string): Promise<boolean> {
+    if (this.ringing.has(callControlId)) {
+      return true;
+    }
+
+    const audioUrl = this.configService.get<string>(RINGBACK_TONE_ENV);
+    if (!audioUrl) {
+      // Degrades to silence rather than failing the call: RF-2 is comfort, and a
+      // missing asset must not block screening.
+      this.logger.warn(
+        `${RINGBACK_TONE_ENV} is not configured; the caller will hear silence while prompted.`,
+      );
+      return false;
+    }
+
+    const started = await this.callControl.startPlayback(callControlId, {
+      audioUrl,
+      // loop: 1 repeats the single asset indefinitely until stopped.
+      loop: 1,
+    });
+
+    if (started) {
+      this.ringing.add(callControlId);
+    } else {
+      this.logger.warn(`Telnyx rejected ringback playback for ${callControlId}.`);
+    }
+
+    return started;
+  }
+
+  /**
+   * RF-2: stop the tone, on answer or on hangup.
+   *
+   * @returns true when a stop was actually issued.
+   */
+  async stopRingback(callControlId: string): Promise<boolean> {
+    if (!this.ringing.has(callControlId)) {
+      return false;
+    }
+
+    this.ringing.delete(callControlId);
+    return this.callControl.stopPlayback(callControlId);
+  }
+
+  /** Silences every ringing call, for shutdown. */
+  async stopAll(): Promise<void> {
+    const calls = [...this.ringing];
+    this.ringing.clear();
+
+    for (const callControlId of calls) {
+      await this.callControl.stopPlayback(callControlId);
+    }
+  }
+}

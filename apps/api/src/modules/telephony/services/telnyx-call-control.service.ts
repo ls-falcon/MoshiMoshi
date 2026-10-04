@@ -78,6 +78,42 @@ export class TelnyxCallControlService {
     return this.postAction(callControlId, 'hangup', {});
   }
 
+  /**
+   * Spec 008 RF-2: `POST /v2/calls/{call_control_id}/actions/playback_start`.
+   *
+   * Plays an asset to the caller, which is how the ringback comfort tone is
+   * delivered while the user decides whether to take the call.
+   */
+  async startPlayback(
+    callControlId: string,
+    options: { audioUrl: string; loop?: number },
+  ): Promise<boolean> {
+    return this.postAction(callControlId, 'playback_start', {
+      audio_url: options.audioUrl,
+      loop: options.loop ?? 1,
+    });
+  }
+
+  /** Spec 008 RF-2: `POST /v2/calls/{call_control_id}/actions/playback_stop`. */
+  async stopPlayback(callControlId: string): Promise<boolean> {
+    return this.postAction(callControlId, 'playback_stop', {});
+  }
+
+  /**
+   * Spec 008 RF-3: `POST /v2/calls/{call_control_id}/actions/bridge`.
+   *
+   * Links the inbound caller leg with the user's WebRTC SIP leg. The destination
+   * is the user's own SIP address derived from the connection, never a credential.
+   */
+  async bridgeCall(
+    callControlId: string,
+    destination: string,
+  ): Promise<boolean> {
+    return this.postAction(callControlId, 'bridge', {
+      call_control_id: destination,
+    });
+  }
+
   /** Shared transport for the simple command actions above. */
   private async postAction(
     callControlId: string,

@@ -34,6 +34,12 @@ export const TERMINAL_CALL_STATUSES: ReadonlySet<string> = new Set([
   'MISSED',
   'PHANTOM_SILENCE',
   'CALLER_ABANDONED',
+  // Spec 008 RF-12, RF-13: a call the user actually took, and one the caller
+  // dropped during the takeover prompt. Both are deliberate verdicts that a
+  // generic hangup must not rewrite to COMPLETED, or the history would claim the
+  // user spoke on calls they never answered.
+  'USER_ANSWERED',
+  'CALLER_HANGUP',
 ]);
 
 /** RF-5: the call was accepted and a ringing record now exists. */

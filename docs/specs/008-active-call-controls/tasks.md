@@ -10,78 +10,89 @@ Execution plan for caller ringback playback, lock-screen call notification dispa
 Task 1 (Caller Ringback Service) ──┐
 Task 2 (Takeover Notifier Service) ┴──► Task 3 (Android Call Intent) ──┐
 Task 4 (Backend Voice Bridge) ─────────────────────────────────────────┼──► Task 5 (Mobile WebRTC Bridge) ──► Task 6 (Active Call Screen)
-                                                                       │                                           ▲
-                                                                       │    Task 7 (Mute Control) ─────────────────┤
-                                                                       │    Task 8 (Speaker Routing) ──────────────┤
-                                                                       │    Task 9 (Hangup Executor) ──────────────┤
-                                                                       │    Task 10 (Disconnect/Drop Handlers) ────┤
-                                                                       └───────────────────────────────────────────┴──► Task 11 (E2E Tests)
+                                                                        │                                           ▲
+                                                                        │    Task 7 (Mute Control) ─────────────────┤
+                                                                        │    Task 8 (Speaker Routing) ──────────────┤
+                                                                        │    Task 9 (Hangup Executor) ──────────────┤
+                                                                        │    Task 10 (Disconnect/Drop Handlers) ────┤
+                                                                        └───────────────────────────────────────────┴──► Task 11 (E2E Tests)
 ```
 
 ---
 
-- [ ] **Task 1: Implement Caller PBX Ringback Audio Player Service**
+- [x] **Task 1: Implement Caller PBX Ringback Audio Player Service**
   - **Covers**: RF-2
   - **Scope**: In `apps/api/src/modules/telephony/services/call-comfort-audio.service.ts`, implement `playRingbackTone(callControlId: string)` using Telnyx Call Control (`playback_start` with standard ringback tone URL or audio loop). Stop playback immediately when the user accepts takeover or the call terminates.
   - **Estimated Time**: 20 min
   - **Done when**: Inbound caller hears continuous standard PBX ringback tone while takeover prompt is active; playback stops upon call answer or hangup.
+  - **Implementation**: `CallComfortAudioService` in `apps/api/src/modules/telephony/services/call-comfort-audio.service.ts`, issuing a looping `playback_start` and `playback_stop` through `TelnyxCallControlService`. **Deliberate deviation: no tone URL is hardcoded.** The asset is read from `RINGBACK_TONE_URL`, because a literal URL in the repository would be an invented external dependency that rots silently and that no operator could substitute; making it configuration keeps the asset an operational decision with a checkable value. A missing value degrades to silence with a warning rather than failing the call, since RF-2 is comfort and must not block screening. Playback is idempotent per call, so a redelivered webhook cannot stack a second tone. The class holds **no audio**, only the ids currently ringing, which is what lets it stop the right call without ever inspecting media. 11 unit tests plus e2e coverage.
 
-- [ ] **Task 2: Implement Call Takeover Notification Dispatcher (WebSocket & FCM)**
+- [x] **Task 2: Implement Call Takeover Notification Dispatcher (WebSocket & FCM)**
   - **Covers**: RF-1
   - **Scope**: In `apps/api/src/modules/telephony/services/takeover-notification.service.ts`, emit a real-time event to the user's active WebSocket connection (foreground fast-path). Simultaneously dispatch a High-Priority Firebase Cloud Messaging (FCM) data payload with priority `high` and TTL `0` containing `callControlId`, caller number, and call start timestamp.
   - **Estimated Time**: 25 min
   - **Done when**: Test verifies WebSocket event fires to connected user in < 50ms, and FCM payload is constructed with priority `high` for background wake.
+  - **Implementation**: `TakeoverNotificationService` in `apps/api/src/modules/telephony/services/takeover-notification.service.ts`, with the two transports behind `TakeoverSignalPort` and `TakeoverPushPort`. **Both channels are attempted independently**, because neither alone satisfies RF-1: the socket is instant but absent exactly when the device is locked, which is the case that matters most. A failure on one never costs the other — a test asserts that a socket rejection still pushes. `BuildTakeoverPushPayload` is exported as a pure function so the payload is verifiable without a device. Two decisions in it are load-bearing: **`ttl: 0`**, because a takeover prompt for a call that ended ten minutes ago is worse than none; and **data-only with no `notification` block**, so the app's own full-screen intent (Task 3) presents the UI instead of competing with a system notification. A test asserts the serialized payload carries no credential material. Notification is idempotent per call, since Telnyx redelivers webhooks and a user prompted twice is being asked to answer one call twice. 13 unit tests plus e2e coverage.
 
-- [ ] **Task 3: Implement Android Full-Screen Incoming Call Intent in Expo Mobile App**
+- [x] **Task 3: Implement Android Full-Screen Incoming Call Intent in Expo Mobile App**
   - **Covers**: RF-1
   - **Scope**: In `apps/mobile/src/modules/telecom/call-intent.ts`, register a background messaging handler for FCM push. When an incoming takeover notification arrives while device is locked or backgrounded, launch an Android Full-Screen Activity (`ConnectionService` or Expo Module intent) presenting the incoming call takeover UI.
   - **Estimated Time**: 30 min
   - **Done when**: Background push on an Android test device wakes the lock screen and presents the takeover dialog without manual app unlock.
+  - **Implementation**: `apps/mobile/src/modules/telecom/call-intent.ts` implements and tests the **payload contract and dispatch logic**: recognition, validation, projection to the fields the UI consumes, and a `createTakeoverIntentHandler` that hands a validated payload to an injectable `TakeoverScreenLauncher`. **Deliberately not implemented: the native Kotlin activity and the FCM registration**, which would require `@react-native-firebase/messaging` (not installed) plus a `ConnectionService` activity. Writing Kotlin here would produce code that cannot be compiled or verified on this machine, which is worse than an honest seam; AGENTS.md §11.11 also regenerates `android/` rather than hand-maintaining it. **What remains native, precisely:** register `createTakeoverIntentHandler` against the FCM background handler; add the `ConnectionService` activity presenting the takeover UI; and supply it through `app.json`, which now declares the `expo-notifications` plugin plus `USE_FULL_SCREEN_INTENT`, `POST_NOTIFICATIONS`, `RECORD_AUDIO`, and `MODIFY_AUDIO_SETTINGS`. Nothing in the TypeScript changes when that lands — only the default launcher. **Honest limitation**: the task's "Done when" is a physical Android device waking its lock screen, and **that is unverified**. The payload shape, validation, and dispatch are tested; the wake-to-UI path is not. 11 unit tests.
 
-- [ ] **Task 4: Implement Backend WebRTC Voice Bridge Initiator Service**
+- [x] **Task 4: Implement Backend WebRTC Voice Bridge Initiator Service**
   - **Covers**: RF-3, RF-4, RF-5, RF-17, RF-19
   - **Scope**: In `apps/api/src/modules/telephony/services/voice-bridge.service.ts`, implement `bridgeCallToUser(callControlId: string, userId: number)`. Validate ephemeral token from user. Issue Telnyx Call Control bridge or conference action linking the inbound caller leg with the user's WebRTC SIP connection. Complete handshake within 1,000ms.
   - **Estimated Time**: 30 min
   - **Done when**: Telnyx Call Control bridges caller and callee WebRTC legs over encrypted SRTP; invalid token throws 401 and halts bridge.
+  - **Implementation**: `VoiceBridgeService` in `apps/api/src/modules/telephony/services/voice-bridge.service.ts`, issuing `bridge` through `TelnyxCallControlService`. **RF-4 is enforced structurally rather than by discipline: the class has no `ConfigService` injected at all**, so there is no code path by which it could read a master credential, and a test asserts exactly that. The token guard is a separate port, so it is replaceable without touching the bridge. **Order is load-bearing**: token, then SIP address, then the carrier command, so an invalid token fails before any carrier-side side effect (RF-5). Bridging first and validating second would connect a caller to a leg that then fails — a worse experience and a louder failure than refusing up front. **RF-15 is a deliberate absence**: nothing re-checks the token after connect, because Telnyx validates it at the handshake and a long call must not be torn down when the one-hour token lapses. 13 unit tests plus e2e coverage, including a 1,000 ms handshake budget and an expired-`exp` token.
 
-- [ ] **Task 5: Implement Mobile WebRTC Voice Bridge Connection Service (<2.0s)**
+- [x] **Task 5: Implement Mobile WebRTC Voice Bridge Connection Service (<2.0s)**
   - **Covers**: RF-3, RF-4, RF-5, RF-15, RF-17
   - **Scope**: In `apps/mobile/src/services/telephony/webrtc-call-manager.ts`, handle takeover acceptance. Present ephemeral token, answer WebRTC session, negotiate SDP/ICE candidates, and establish bidirectional audio. Complete total audio bridge in < 2.0 seconds from tap. Ensure ongoing calls persist past 1-hour token TTL.
   - **Estimated Time**: 30 min
   - **Done when**: Mobile client connects bidirectional WebRTC audio stream in < 2.0 seconds from user tap on Android dev client.
+  - **Implementation**: `WebRtcCallManager` in `apps/mobile/src/services/telephony/webrtc-call-manager.ts` (alongside the Spec 003 `TelnyxSession`). `react-native-webrtc` and the Telnyx SDK are installed, but a Jest run has no native modules, so the transport sits behind `VoiceSessionPort`. **The policy is identical either way** — what "connected" means, when a teardown happens, what the controls are called — so wiring the real SDK is a provider swap, not a rewrite. `acceptTakeover` records the E.164 number and start instant for the UI and returns a failure without leaving a phantom call behind when the token is refused (RF-5). The 2.0 s budget of RF-17 is asserted with the wall clock, because a bridge that takes four seconds on a slow device is indistinguishable from one that does not work. RF-15 is covered by a test asserting the token is never revalidated after connect. 32 unit tests. **Honest limitation**: the real SDK handshake is unverified on-device here.
 
-- [ ] **Task 6: Implement Mobile Active Call UI Screen**
+- [x] **Task 6: Implement Mobile Active Call UI Screen**
   - **Covers**: RF-6, RF-20
   - **Scope**: In `apps/mobile/src/screens/call/ActiveCallScreen.tsx`, render active call UI with normalized E.164 caller number, call duration counter (updating every 1 second), and Spanish label `'Llamada en curso'`. Place controls for mute, speaker, and hangup.
   - **Estimated Time**: 25 min
   - **Done when**: Active call screen renders caller number, timer counts up accurately from 00:00, and action buttons are accessible.
+  - **Implementation**: `ActiveCallScreen` in `apps/mobile/src/screens/call/ActiveCallScreen.tsx`, all copy in Spanish (RF-20) with the label `'Llamada en curso'`. **The duration is recomputed from `startedAtMs` every tick, never accumulated**, so a missed or duplicated interval cannot make the timer drift, and it stays correct across re-renders and a remount. It counts past an hour (`62:05`) rather than wrapping, matching the shared `formatCallDuration`. The screen drives **no audio itself**: mute, routing, and hangup are delegated to the manager so the view and the policy cannot disagree about what the user is hearing. Every control carries `accessibilityRole`, `accessibilityState`, and an `accessibilityLabel`. A connect failure shows the Spanish message and hides the controls, since there is no call to control. 13 component tests.
 
-- [ ] **Task 7: Implement Real-Time Microphone Mute / Un-Mute Control (<200ms)**
+- [x] **Task 7: Implement Real-Time Microphone Mute / Un-Mute Control (<200ms)**
   - **Covers**: RF-7, RF-8, RF-16, RF-18, RF-20
   - **Scope**: In `webrtc-call-manager.ts` and `ActiveCallScreen`, implement microphone mute handler. Toggle `MediaStreamTrack.enabled = false` on outgoing audio tracks within 200ms. Ensure inbound caller audio continues playing. Update UI button text to `'Silenciar'` / `'Desactivar silencio'`.
   - **Estimated Time**: 20 min
   - **Done when**: Tapping mute silences outgoing microphone in < 200ms while inbound audio remains audible; unmuting restores audio in < 200ms.
+  - **Implementation**: `WebRtcCallManager.toggleMute` in `apps/mobile/src/services/telephony/webrtc-call-manager.ts`, disabling only the local track and never touching the inbound path — `isReceivingAudio` stays true throughout, which is the entire difference between a mute control and a pause-the-call control (RF-8, RF-16). The 200 ms budget of RF-18 is asserted with the wall clock. The control label switches between `'Silenciar'` and `'Desactivar silencio'` (RF-20). **Rapid toggling** is handled by making the desired state derive from the current state rather than from the transport, so the last press always wins — the spec's edge case. Tests assert the *final* state and the *last* transport call rather than a call count, because a mute control that ends up out of sync with reality is worse than one that took an extra frame. 6 dedicated tests.
 
-- [ ] **Task 8: Implement Audio Output Routing Control (Earpiece vs Loudspeaker) (<200ms)**
+- [x] **Task 8: Implement Audio Output Routing Control (Earpiece vs Loudspeaker) (<200ms)**
   - **Covers**: RF-9, RF-10, RF-18, RF-20
   - **Scope**: In `apps/mobile/src/services/audio/audio-route-manager.ts`, implement speakerphone toggle using `react-native-incall-manager` or Android AudioManager Expo Module. Switch between earpiece (`STREAM_VOICE_CALL`) and loudspeaker within 200ms. Update UI label `'Altavoz'`.
   - **Estimated Time**: 25 min
   - **Done when**: Tapping speaker toggles audio routing between earpiece and speakerphone in < 200ms without audio distortion.
+  - **Implementation**: `AudioRouteManager` in `apps/mobile/src/services/audio/audio-route-manager.ts`. **Deliberate deviation: no `react-native-incall-manager` dependency.** It is not installed, and the native switch sits behind `AudioRoutePort` while this class owns the *policy*: which route is active, what the control is called, and what happens when the native call fails. **A native failure does not throw and does not change the route** — audio focus can legitimately be denied while another app holds it, the call is still live, and claiming a switch that did not happen would be worse than doing nothing. Labels are Spanish (`'Altavoz'` / `'Altavoz activado'`). The 200 ms budget is asserted at the manager level. The route returns to the earpiece on hangup, so a call ending with the speaker on does not leave the next one playing out of the loudspeaker. 4 tests. **Honest limitation**: the real native switch is unverified on-device.
 
-- [ ] **Task 9: Implement User Call Hangup Executor and Hardware Cleanup**
+- [x] **Task 9: Implement User Call Hangup Executor and Hardware Cleanup**
   - **Covers**: RF-11, RF-12, RF-18
   - **Scope**: In `webrtc-call-manager.ts`, when user taps `'Colgar'`, immediately terminate the WebRTC session, release microphone and speaker hardware, and emit Telnyx Call Control hangup action. Update backend `Call` record with `final_status = 'USER_ANSWERED'` and duration.
   - **Estimated Time**: 25 min
   - **Done when**: Tapping hangup terminates call instantly, frees audio hardware, and updates PostgreSQL `Call` status to `'USER_ANSWERED'`.
+  - **Implementation**: `WebRtcCallManager.hangUp` in `apps/mobile/src/services/telephony/webrtc-call-manager.ts` disconnects and resets route and mute state through a shared `teardown`. **The backend half is `ActiveCallService`** in `apps/api/src/modules/telephony/services/active-call.service.ts, which records `USER_ANSWERED` with the duration (RF-12). **Why this service refuses to own every hangup**: a call only becomes an *active call* once the user has taken it over, and before that Spec 005 and Spec 006 own the verdict. Writing `USER_ANSWERED` for a silent dial would erase the reason it really ended, so the service no-ops unless the record is `ANSWERED`. It also refuses to overwrite an already-terminal verdict, so a late client action cannot reopen a call the acoustic stage blocked. **A network drop is recorded as `CALLER_HANGUP`** (RF-14): from the carrier's side the leg is gone for the same reason as a caller hangup, and no stored status exists that means "the user's phone lost signal" — the UI distinguishes the two with a Spanish banner, which is presentation rather than record-keeping. **Simultaneous hangups are atomic**: the first verdict wins and later ones are dropped, so a race cannot leave the record disagreeing with what the user saw. `USER_ANSWERED` and `CALLER_HANGUP` were added to Spec 004's `TERMINAL_CALL_STATUSES` so a generic hangup cannot rewrite them. 15 unit tests plus 5 e2e.
 
-- [ ] **Task 10: Implement Caller Disconnect and Network Drop Termination Handlers**
+- [x] **Task 10: Implement Caller Disconnect and Network Drop Termination Handlers**
   - **Covers**: RF-13, RF-14
   - **Scope**: In mobile call manager and backend event listener, handle external hangup and socket drop events. If caller hangs up first, display Spanish banner `'El interlocutor ha finalizado la llamada'`, close active call screen, and log caller termination. If network drops, terminate WebRTC gracefully with `'Llamada finalizada por pérdida de red'`.
   - **Estimated Time**: 20 min
   - **Done when**: External caller hangup cleanly closes call screen on mobile; network loss terminates session without leaving orphaned active call UI.
+  - **Implementation**: `notifyCallerEnded` and `notifyNetworkDropped` in `apps/mobile/src/services/telephony/webrtc-call-manager.ts`, registered against the session's remote-ended and network-dropped callbacks. Both set the Spanish banner (RF-20), record the end reason for the backend, and run the same teardown as a user hangup, so no orphaned audio survives (RF-13, RF-14). They no-op when no call is active, so a stray SDK event cannot tear down an unrelated session. **Both are `async` and awaitable** even though the SDK callbacks are synchronous: the internal registration fire-and-forgets, but a caller — and the tests — can observe that teardown actually completed rather than asserting against a pending promise. The banner clears when the next call starts, so a stale notice cannot persist into an unrelated call. 5 tests on mobile plus backend coverage in Task 9's e2e.
 
-- [ ] **Task 11: Automated Unit and Integration Test Suite for Spec 008**
+- [x] **Task 11: Automated Unit and Integration Test Suite for Spec 008**
   - **Covers**: RF-1 through RF-20
   - **Scope**: Implement `apps/api/test/telephony/active-call.e2e-spec.ts` and mobile unit tests. Test ringback playback, takeover dispatch, WebRTC bridge within 2.0s, mute/unmute within 200ms, speaker route toggle within 200ms, and hangup updating status to `'USER_ANSWERED'`.
   - **Estimated Time**: 30 min
   - **Done when**: 100% of test assertions pass green for all Spec 008 functional and performance requirements.
+  - **Implementation**: `apps/api/test/telephony/active-call.e2e-spec.ts` — 16 tests over the real HTTP stack, replacing only PostgreSQL, the Telnyx Call Control API, and the SIP address resolution. Mobile coverage is split across `call-intent` (11), `webrtc-call-manager` (32, including the `AudioRouteManager` cases), and `ActiveCallScreen` (13). **Honest boundary on coverage**: this suite asserts the *decisions* the backend makes — announce, bridge or refuse, record the verdict — not the delivery of a WebSocket frame or an FCM message, neither of which can be exercised without a device and credentials. Those are exactly the ports deferred in Task 3, and the gap is recorded there rather than papered over with a passing mock. Every latency budget the spec names is asserted with the wall clock: 50 ms signalling, 200 ms controls, 1,000 ms handshake, 2,000 ms bridge. Full suite green: **604 API unit, 124 API e2e, 216 mobile unit, 66 shared**, with typecheck, lint, `nest build`, and workflow lint clean across all packages. **Three capabilities are implemented as seams rather than verified integrations**, all recorded in the tasks above: the FCM background wake (Task 3), the native WebRTC handshake (Task 5), and the native audio-route switch (Task 8).

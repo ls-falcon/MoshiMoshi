@@ -1,0 +1,114 @@
+/**
+ * Spec 008 RF-1: waking the app to offer a live call.
+ *
+ * ## What is real and what is not
+ *
+ * The **payload contract and the dispatch logic are real and tested**: a
+ * background message arriving with a takeover payload is recognised, validated,
+ * and handed to a launcher. The launcher is a port, because presenting an Android
+ * Full-Screen Incoming Call Intent requires
+ * `@react-native-firebase/messaging` plus a native `ConnectionService` activity,
+ * and **this repository has neither**. Writing the Kotlin here would produce code
+ * that cannot be compiled or verified on this machine, which is worse than an
+ * honest seam.
+ *
+ * What remains native is recorded in
+ * `docs/specs/008-active-call-controls/tasks.md`: register the background handler
+ * against FCM, and add the activity plus the `USE_FULL_SCREEN_INTENT` permission
+ * and channel through an Expo config plugin. Nothing in this file needs to change
+ * when that lands — only the default launcher.
+ */
+
+/** The message `type` that means "a screened call is waiting for you". */
+export const ACTIVE_CALL_TAKEOVER_TYPE = 'active_call_takeover';
+
+/** What the takeover UI needs, and nothing more (RF-4). */
+export interface ActiveCallTakeoverPayload {
+  callControlId: string;
+  /** Strict E.164, already normalised by the backend (RF-6). */
+  callerNumber: string;
+  startedAtMs: number;
+}
+
+/** The minimum shape of a remote message this module inspects. */
+export interface RemoteMessageLike {
+  data?: Record<string, unknown> | undefined;
+}
+
+/**
+ * Presents the full-screen incoming-call UI. Implemented natively in Task 3.
+ */
+export interface TakeoverScreenLauncher {
+  launchTakeoverScreen(payload: ActiveCallTakeoverPayload): Promise<void>;
+}
+
+/** Reads a string field out of a possibly-absent message data bag. */
+function readString(data: Record<string, unknown> | undefined, key: string): string {
+  const value = data?.[key];
+  return typeof value === 'string' ? value : '';
+}
+
+/** Reads a numeric field, tolerating the string form FCM sometimes delivers. */
+function readNumber(data: Record<string, unknown> | undefined, key: string): number {
+  const value = data?.[key];
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+/**
+ * True when a remote message is a takeover prompt we can act on.
+ *
+ * Total by design: an unrecognised or malformed message is simply not a takeover,
+ * which is the safe outcome. Nothing here throws, because it runs against data
+ * that arrived while the app was not running.
+ */
+export function isActiveCallTakeoverPayload(data: unknown): data is ActiveCallTakeoverPayload {
+  if (typeof data !== 'object' || data === null) {
+    return false;
+  }
+
+  const record = data as Record<string, unknown>;
+
+  return (
+    record.type === ACTIVE_CALL_TAKEOVER_TYPE &&
+    readString(record, 'callControlId').length > 0 &&
+    readString(record, 'callerNumber').length > 0
+  );
+}
+
+/** Projects a validated payload to the fields the UI consumes. */
+export function toTakeoverPayload(data: Record<string, unknown>): ActiveCallTakeoverPayload {
+  return {
+    callControlId: readString(data, 'callControlId'),
+    callerNumber: readString(data, 'callerNumber'),
+    startedAtMs: readNumber(data, 'startedAtMs'),
+  };
+}
+
+/**
+ * Builds the background message handler.
+ *
+ * Returns without throwing on anything: a crash inside a background handler is
+ * invisible to the user and fatal to the feature, and a launch failure must not
+ * take down message handling for every other notification type.
+ */
+export function createTakeoverIntentHandler(launcher: TakeoverScreenLauncher) {
+  return async function handleRemoteMessage(message: RemoteMessageLike): Promise<void> {
+    const data = message?.data;
+
+    if (!isActiveCallTakeoverPayload(data)) {
+      return;
+    }
+
+    try {
+      await launcher.launchTakeoverScreen(toTakeoverPayload(data));
+    } catch {
+      // The intent could not be presented; the call itself is unaffected and the
+      // user can still find it in the history.
+    }
+  };
+}

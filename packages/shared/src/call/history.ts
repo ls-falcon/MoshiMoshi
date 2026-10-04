@@ -27,6 +27,10 @@ export const CALL_STATUS_LABELS: Readonly<Record<string, string>> = Object.freez
   // Spec 005 RF-8: the far end hung up before speaking, which is a different
   // event from a silent dial and must read differently to the user.
   CALLER_ABANDONED: 'Llamada abandonada',
+  // Spec 008 RF-12: the user took the call over and spoke, then it concluded.
+  USER_ANSWERED: 'Llamada atendida',
+  // Spec 008 RF-13: the caller hung up while the takeover prompt was still up.
+  CALLER_HANGUP: 'El interlocutor finalizó la llamada',
 });
 
 /** Spanish label for a status, falling back to a neutral label for unknowns. */
