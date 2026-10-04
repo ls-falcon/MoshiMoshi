@@ -52,6 +52,21 @@ export interface VirtualNumberRow {
   assigned_at: Date | null;
   /** Spec 004 RF-2: the owning user, unique across the pool. */
   assigned_to_user_id: number | null;
+
+  // --- Spec 007 BlockedPrefix columns, sharing this table ---
+  /** BlockedPrefix primary key. Same value as number_id in this double. */
+  prefix_id: number;
+  /** ISO 3166-1 alpha-2 the prefix is scoped to. */
+  country_code: string;
+  /** Owner of the rule; null on a bare Spec 001 inventory row. */
+  user_id: number | null;
+  /** Digits after the country calling code. */
+  prefix: string;
+  /** Seeded by the platform rather than the user. */
+  is_default: boolean;
+  /** Distinct from is_assigned: an unassigned pool row is still an active rule. */
+  is_active: boolean;
+  created_at: Date;
 }
 
 export interface CallRow {
@@ -66,6 +81,8 @@ export interface CallRow {
   calculated_risk_level: number;
   /** Spec 006 RF-4: null means the call was never acoustically scored. */
   robocall_confidence: number | null;
+  /** Spec 007 RF-11: which prefix rule rejected the call, when one did. */
+  blocked_prefix_id: number | null;
 }
 
 export interface TelephonyTokenLogRow {
@@ -167,12 +184,20 @@ export class InMemoryPrisma {
   }
 
   addPoolNumber(phoneNumber: string): VirtualNumberRow {
+    const nextId = this.nextPoolId++;
     const row: VirtualNumberRow = {
-      number_id: this.nextPoolId++,
+      number_id: nextId,
+      prefix_id: nextId,
       phone_number: phoneNumber,
       is_assigned: false,
       assigned_at: null,
       assigned_to_user_id: null,
+      country_code: '',
+      user_id: null,
+      prefix: phoneNumber,
+      is_default: false,
+      is_active: false,
+      created_at: new Date(),
     };
     this.pool.push(row);
     return row;
@@ -190,6 +215,7 @@ export class InMemoryPrisma {
       final_status: 'RINGING',
       calculated_risk_level: 0,
       robocall_confidence: null,
+      blocked_prefix_id: null,
       ...overrides,
     };
     this.calls.push(row);
@@ -339,6 +365,60 @@ export class InMemoryPrisma {
     },
   };
 
+  /**
+   * Spec 007 BlockedPrefix, served from the same pool array.
+   *
+   * Supports the exact query shapes `BlockedPrefixService` issues: an active
+   * lookup by owner, and `prefix_id: { in: [...] }` for deactivating the rows a
+   * broader prefix subsumes.
+   */
+  blockedPrefix = {
+    findMany: jest.fn(async (args: { where: Record<string, unknown> }) =>
+      this.pool.filter((row) =>
+        Object.entries(args.where).every(([key, value]) =>
+          key === 'user_id' ? row.user_id === value : row.is_active === value,
+        ),
+      ),
+    ),
+    create: jest.fn(async (args: { data: Record<string, unknown> }) => {
+      const row = this.addPoolNumber(String(args.data.prefix));
+      row.user_id = Number(args.data.user_id);
+      row.country_code = String(args.data.country_code);
+      row.prefix = String(args.data.prefix);
+      row.is_active = true;
+      row.is_default = (args.data.is_default as boolean) ?? false;
+      row.created_at = new Date();
+      return row;
+    }),
+    updateMany: jest.fn(
+      async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        const matches = (row: VirtualNumberRow): boolean =>
+          Object.entries(args.where).every(([key, value]) => {
+            if (key === 'prefix_id') {
+              if (Array.isArray(value)) {
+                return value.includes(row.prefix_id);
+              }
+              if (value !== null && typeof value === 'object') {
+                const list = (value as { in?: unknown[] }).in;
+                return Array.isArray(list) && list.includes(row.prefix_id);
+              }
+              return row.prefix_id === value;
+            }
+            if (key === 'user_id') {
+              return row.user_id === value;
+            }
+            return row.is_active === value;
+          });
+
+        const matched = this.pool.filter(matches);
+        for (const row of matched) {
+          row.is_active = false;
+        }
+        return { count: matched.length };
+      },
+    ),
+  };
+
   call = {
     findUnique: async (args: {
       where: { telnyx_call_control_id?: string; call_id?: number };
@@ -392,6 +472,7 @@ export class InMemoryPrisma {
         final_status: args.data.final_status as string,
         calculated_risk_level: (args.data.calculated_risk_level as number) ?? 0,
         robocall_confidence: (args.data.robocall_confidence as number | null) ?? null,
+        blocked_prefix_id: (args.data.blocked_prefix_id as number | null) ?? null,
       };
       this.calls.push(row);
       return row;

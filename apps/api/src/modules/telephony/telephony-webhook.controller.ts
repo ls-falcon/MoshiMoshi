@@ -2,10 +2,12 @@ import { Body, Controller, HttpCode, HttpStatus, Logger, Post, UseGuards } from 
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { ApiResponse } from '@moshimoshi/shared';
 
+import { SignalingPrefixFilterService } from '../filtering/services/signaling-prefix-filter.service';
 import { TelnyxWebhookGuard } from './guards/telnyx-webhook.guard';
 import { CallEventParserService } from './services/call-event-parser.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import { InboundCallService } from './services/inbound-call.service';
+import { TelnyxCallControlService } from './services/telnyx-call-control.service';
 
 export interface CallControlAcknowledgement {
   received: boolean;
@@ -31,6 +33,8 @@ export class TelephonyWebhookController {
     private readonly parser: CallEventParserService,
     private readonly inboundCallService: InboundCallService,
     private readonly callStreaming: CallStreamingService,
+    private readonly prefixFilter: SignalingPrefixFilterService,
+    private readonly callControl: TelnyxCallControlService,
   ) {}
 
   @Post('call-control')
@@ -49,20 +53,38 @@ export class TelephonyWebhookController {
       switch (event.eventType) {
         case 'call.initiated': {
           const ingested = await this.inboundCallService.handleInitiatedCall(event);
-          // Spec 005 RF-1: an ingested call is answered and streamed so the
-          // post-answer silence gate can observe it. RF-11 keeps this off the
-          // normative pre-answer path.
-          //
-          // Answering is conditional on ingestion having succeeded. A call to an
-          // unassigned or suspended number was already rejected at signalling
-          // (Spec 004 RF-8); answering it as well would ring a phone for a
+
+          // Spec 004 RF-8: an unassigned or suspended destination was already
+          // rejected at signalling. Answering it as well would ring a phone for a
           // destination the platform does not own.
-          if (!('rejected' in ingested)) {
-            await this.callStreaming.answerAndStream(event.callControlId, undefined, {
-              userId: ingested.call.user_id,
-              callId: ingested.call.call_id,
-            });
+          if ('rejected' in ingested) {
+            break;
           }
+
+          // Spec 007 RF-9, RF-10: the normative pre-answer decision. This runs
+          // before answering and before media streaming, inside the 300 ms budget
+          // of AGENTS.md §8, so a blocked range never reaches the handset.
+          //
+          // The filter decides and the transport acts: it holds no Telnyx client,
+          // which is what lets TelephonyModule import FilteringModule without an
+          // import cycle.
+          const decision = await this.prefixFilter.evaluate(
+            ingested.call.user_id,
+            event.originNumber,
+          );
+
+          if (decision.blocked) {
+            await this.callControl.rejectCall(event.callControlId, 'CALL_REJECTED');
+            await this.prefixFilter.record(ingested.call.call_id, decision);
+            break;
+          }
+
+          // Spec 005 RF-1: an ingested call is answered and streamed so the
+          // post-answer silence gate can observe it.
+          await this.callStreaming.answerAndStream(event.callControlId, undefined, {
+            userId: ingested.call.user_id,
+            callId: ingested.call.call_id,
+          });
           break;
         }
         case 'call.answered':

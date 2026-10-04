@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+
+import { FilteringModule } from '../filtering/filtering.module';
 import { ConfigModule } from '@nestjs/config';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -25,9 +27,14 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
  * which would close a cycle: `AuthModule` already imports this module for
  * `TelnyxVerifyService`. The guard only needs the `jwt` strategy, which
  * `AuthModule` registers once for the whole application.
+ *
+ * `FilteringModule` is imported one-way so the webhook controller can run the
+ * normative pre-answer prefix decision. That module does not import this one back:
+ * the filter decides and this module's transport acts, which is what keeps the
+ * dependency acyclic (arch-avoid-circular-deps).
  */
 @Module({
-  imports: [ConfigModule],
+  imports: [ConfigModule, FilteringModule],
   controllers: [TelephonyController, TelephonyWebhookController, CallController],
   providers: [
     TelnyxVerifyService,

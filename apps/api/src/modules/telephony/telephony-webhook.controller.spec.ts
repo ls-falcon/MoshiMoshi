@@ -39,6 +39,18 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
         answerAndStream: jest.fn().mockResolvedValue(false),
         endSession: jest.fn().mockResolvedValue(undefined),
       } as never,
+      // Spec 007: no prefix rules in this suite, so every call is allowed
+      // through and the Spec 004 assertions are unaffected.
+      {
+        evaluate: jest.fn().mockResolvedValue({
+          blocked: false,
+          prefixId: null,
+          countryCode: null,
+          blockedNumber: null,
+        }),
+        record: jest.fn().mockResolvedValue(undefined),
+      } as never,
+      { rejectCall: jest.fn().mockResolvedValue(true) } as never,
     );
   });
 

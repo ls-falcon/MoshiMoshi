@@ -27,6 +27,41 @@ model User {
   assigned_virtual_number     VirtualNumberPool?
   /// Spec 004 RF-5, RF-9: inbound call sessions attributed to this user.
   calls                       Call[]
+  /// Spec 007 RF-1: the prefix blocklist this user maintains.
+  blocked_prefixes            BlockedPrefix[]
+}
+
+/// Spec 007 RF-1, RF-13, RF-19: a user-defined country prefix blocklist entry.
+///
+/// A prefix is always scoped to a country because the country calling code is
+/// part of the evaluation key (RF-5): digits `14` means something entirely
+/// different in Peru and in the United States, so the two columns together are
+/// what matching uses, never `prefix` alone.
+///
+/// `prefix` stores only the digits *after* the country calling code, which is
+/// why RF-2 can require at least one of them: a row with no digits would be a
+/// blanket country block. Matching is a plain `startsWith` on the composed
+/// `+{callingCode}{prefix}` string. It is deliberately never a regular
+/// expression: a user-supplied pattern is a ReDoS surface with no functional
+/// gain, since a prefix is by definition a leading-digit run.
+model BlockedPrefix {
+  prefix_id    Int      @id @default(autoincrement())
+  user_id      Int
+  /// ISO 3166-1 alpha-2, e.g. `PE`. Uppercase by convention.
+  country_code String
+  /// Leading digits after the country calling code, stored without separators.
+  prefix       String
+  /// Reserved for platform-seeded entries that the user did not create.
+  is_default   Boolean  @default(false)
+  is_active    Boolean  @default(true)
+  created_at   DateTime @default(now())
+  user         User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  /// RF-6: an identical country+prefix pair cannot be registered twice.
+  @@unique([user_id, country_code, prefix])
+  /// RF-19: the signaling filter looks up "this user's active prefixes for this
+  /// country", which this composite index serves directly.
+  @@index([user_id, country_code, is_active])
 }
 
 /// Spec 002 RF-1, RF-2, RF-14: a persisted, rotating refresh session.
@@ -123,6 +158,10 @@ model Call {
   /// Null means "never scored" (a caller hangup or a phantom-silence hangup),
   /// which is deliberately distinct from a scored call that cleared as human.
   robocall_confidence   Float?
+  /// Spec 007 RF-11, US-3: which of the user's prefixes caused the rejection, so
+  /// the history can answer "why was this call filtered". Null for every other
+  /// outcome, which keeps "blocked by prefix" distinct from "blocked elsewhere".
+  blocked_prefix_id      Int?
   user                   User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
 
   @@index([user_id])

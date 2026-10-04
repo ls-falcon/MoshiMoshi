@@ -20,3 +20,47 @@ export async function fetchCallHistory(accessToken: string): Promise<CallHistory
 
   return response.data.data;
 }
+/** A prefix rule as the backend presents it (Spec 007 RF-15). */
+export interface BlockedPrefix {
+  prefixId: number;
+  countryCode: string;
+  prefix: string;
+  /** Composed `+{callingCode}{prefix}`; stored locally so both sides compare identically. */
+  blockedNumber: string;
+  isDefault: boolean;
+  createdAt?: string;
+}
+
+/** Spec 007 RF-13, RF-14: the user's prefix blocklist. */
+export async function fetchBlockedPrefixes(accessToken: string): Promise<BlockedPrefix[]> {
+  const response = await apiClient.get<ApiResponse<BlockedPrefix[]>>('/prefixes', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  return response.data.data;
+}
+
+/** Spec 007 RF-1: registers a prefix. Rejections surface the API's Spanish message. */
+export async function createBlockedPrefix(
+  accessToken: string,
+  countryCode: string,
+  prefix: string,
+): Promise<BlockedPrefix> {
+  const response = await apiClient.post<ApiResponse<{ prefix: BlockedPrefix }>>(
+    '/prefixes',
+    { countryCode, prefix },
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+
+  return response.data.data.prefix;
+}
+
+/** Spec 007 RF-14, RF-17: removes a prefix immediately. */
+export async function deleteBlockedPrefix(
+  accessToken: string,
+  prefixId: number,
+): Promise<void> {
+  await apiClient.delete(`/prefixes/${prefixId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+}
