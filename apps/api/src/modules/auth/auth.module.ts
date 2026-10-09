@@ -8,7 +8,10 @@ import { AuthService } from './services/auth.service';
 import { PasswordHasherService } from './services/password-hasher.service';
 import { RegistrationService } from './services/registration.service';
 import { TokenService } from './services/token.service';
-import { UnverifiedAccountCleanupService } from './services/unverified-account-cleanup.service';
+import {
+  REGISTRATION_RATE_LIMITER,
+  RegistrationRateLimiterService,
+} from './services/registration-rate-limiter.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { TelephonyModule } from '../telephony/telephony.module';
@@ -25,7 +28,10 @@ import { TelephonyModule } from '../telephony/telephony.module';
     PasswordHasherService,
     RegistrationService,
     TokenService,
-    UnverifiedAccountCleanupService,
+    // Per-IP throttle. Verification used to make registration expensive enough
+    // to throttle abuse for free; removing it removed that brake.
+    RegistrationRateLimiterService,
+    { provide: REGISTRATION_RATE_LIMITER, useExisting: RegistrationRateLimiterService },
     JwtStrategy,
     JwtAuthGuard,
   ],

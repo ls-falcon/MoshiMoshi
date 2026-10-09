@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 
 import { registerAccount } from '../../api/auth';
 import { RegisterScreen } from './RegisterScreen';
+import { saveSession } from '../../auth/session';
+
+jest.mock('../../auth/session', () => ({ saveSession: jest.fn() }));
 
 jest.mock('../../api/auth', () => ({
   registerAccount: jest.fn(),
@@ -13,6 +16,25 @@ jest.mock('../../api/auth', () => ({
 }));
 
 const registerAccountMock = registerAccount as jest.MockedFunction<typeof registerAccount>;
+const saveSessionMock = saveSession as jest.MockedFunction<typeof saveSession>;
+
+/** What the server returns for a successful registration since 2026-10-05. */
+function sessionResponse() {
+  return {
+    statusCode: 201,
+    data: {
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      user: {
+        userId: 1,
+        email: VALID_EMAIL,
+        telnyxNumber: '+18005550100',
+        isVerified: true as const,
+      },
+    },
+    message: 'Tu cuenta fue creada correctamente.',
+  };
+}
 
 const VALID_EMAIL = 'user@example.com';
 const VALID_PASSWORD = 'supersecret';
@@ -41,6 +63,16 @@ describe('RegisterScreen', () => {
 
     expect(screen.getByTestId('register-country-PE').props.accessibilityState.selected).toBe(true);
     expect(screen.getByText('+51')).toBeTruthy();
+  });
+
+  it('never promises an SMS code, since none is sent (RF-20)', () => {
+    renderScreen();
+
+    // The screen shipped copy promising "un código de verificación por SMS"
+    // after SMS verification was removed. No test asserted the subtitle, so the
+    // lie survived; this pins the wording that is actually true.
+    expect(screen.queryByText(/SMS/i)).toBeNull();
+    expect(screen.getByText(/número virtual/i)).toBeTruthy();
   });
 
   it('shows the Spanish required-field errors and does not call the API (RF-20, RF-26)', () => {
@@ -74,37 +106,46 @@ describe('RegisterScreen', () => {
     expect(registerAccountMock).not.toHaveBeenCalled();
   });
 
-  it('submits the E.164 number and advances to verification (RF-3, RF-5)', async () => {
-    registerAccountMock.mockResolvedValue({
-      statusCode: 201,
-      data: { email: VALID_EMAIL },
-      message: 'Si la información es válida, recibirás un código de verificación por SMS.',
-    });
+  it('submits the E.164 number, persists the session, and reports it', async () => {
+    registerAccountMock.mockResolvedValue(sessionResponse());
+    saveSessionMock.mockResolvedValue(undefined);
     const { onRegistered } = renderScreen();
 
     fillValidForm();
     fireEvent.press(screen.getByTestId('register-submit-button'));
 
-    await waitFor(() =>
-      expect(onRegistered).toHaveBeenCalledWith({
-        email: VALID_EMAIL,
-        telephoneNumber: NORMALIZED_PE_PHONE,
-      }),
-    );
+    await waitFor(() => expect(onRegistered).toHaveBeenCalled());
     expect(registerAccountMock).toHaveBeenCalledWith({
       email: VALID_EMAIL,
       password: VALID_PASSWORD,
       countryCode: 'PE',
       telephoneNumber: NORMALIZED_PE_PHONE,
     });
+    // Session is stored before the app advances, so a cold start is signed in.
+    expect(saveSessionMock).toHaveBeenCalledWith({
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+    });
+  });
+
+  it('explains a duplicate email in Spanish and does not advance', async () => {
+    registerAccountMock.mockResolvedValue({ statusCode: 201, data: null, message: 'ack' });
+    const { onRegistered } = renderScreen();
+
+    fillValidForm();
+    fireEvent.press(screen.getByTestId('register-submit-button'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('register-submit-error').props.children).toMatch(
+        /ya est[aá] registrado/i,
+      ),
+    );
+    expect(onRegistered).not.toHaveBeenCalled();
+    expect(saveSessionMock).not.toHaveBeenCalled();
   });
 
   it('re-normalizes the number when the country changes (RF-3)', async () => {
-    registerAccountMock.mockResolvedValue({
-      statusCode: 201,
-      data: { email: VALID_EMAIL },
-      message: 'ack',
-    });
+    registerAccountMock.mockResolvedValue(sessionResponse());
     renderScreen();
 
     fireEvent.press(screen.getByTestId('register-country-US'));
@@ -166,7 +207,7 @@ describe('RegisterScreen', () => {
     expect(screen.getByTestId('register-submit-spinner')).toBeTruthy();
 
     await act(async () => {
-      resolveRequest({ statusCode: 201, data: { email: VALID_EMAIL }, message: 'ack' });
+      resolveRequest(sessionResponse());
     });
 
     expect(screen.queryByTestId('register-submit-spinner')).toBeNull();

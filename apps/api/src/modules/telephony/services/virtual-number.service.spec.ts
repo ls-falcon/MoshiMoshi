@@ -73,17 +73,26 @@ class FakePrisma {
     }),
     updateMany: jest.fn(
       async (args: {
-        where: { number_id: number; is_assigned?: boolean };
+        where: { number_id?: number; is_assigned?: boolean; assigned_to_user_id?: number | null };
         data: Partial<PoolRow>;
       }) => {
-        const target = this.pool.find((row) => row.number_id === args.where.number_id);
+        const { where } = args;
+        // Matches the predicates the service actually issues: the allocator
+        // compares-and-sets on `number_id`, and the release path selects by owner.
+        const target = this.pool.find((row) => {
+          if (where.number_id !== undefined && row.number_id !== where.number_id) return false;
+          if (where.is_assigned !== undefined && row.is_assigned !== where.is_assigned) {
+            return false;
+          }
+          if (
+            where.assigned_to_user_id !== undefined &&
+            row.assigned_to_user_id !== where.assigned_to_user_id
+          ) {
+            return false;
+          }
+          return true;
+        });
         if (!target) return { count: 0 };
-        if (
-          args.where.is_assigned !== undefined &&
-          target.is_assigned !== args.where.is_assigned
-        ) {
-          return { count: 0 };
-        }
         Object.assign(target, args.data);
         return { count: 1 };
       },
@@ -220,5 +229,51 @@ describe('VirtualNumberService.assignVirtualNumberToUser (Spec 004 RF-1, RF-2)',
     // The default Prisma connection must stay untouched when a store is passed.
     expect(prisma.user.findFirst).not.toHaveBeenCalled();
     expect(prisma.virtualNumberPool.findFirst).not.toHaveBeenCalled();
+  });
+
+  describe('releaseNumberForUser (pool integrity)', () => {
+    it('clears assignment so the number can be handed out again', async () => {
+      const user = prisma.seedUser();
+      prisma.addPoolNumber('+18005550100');
+      await service.assignVirtualNumberToUser(user.user_id);
+      expect(prisma.pool[0].is_assigned).toBe(true);
+
+      const released = await service.releaseNumberForUser(user.user_id);
+
+      expect(released).toBe(true);
+      expect(prisma.pool[0].is_assigned).toBe(false);
+      expect(prisma.pool[0].assigned_to_user_id).toBeNull();
+      expect(prisma.pool[0].assigned_at).toBeNull();
+    });
+
+    it('lets the released number be claimed by someone else', async () => {
+      const first = prisma.seedUser();
+      prisma.addPoolNumber('+18005550100');
+      await service.assignVirtualNumberToUser(first.user_id);
+      await service.releaseNumberForUser(first.user_id);
+
+      const second = prisma.seedUser();
+      const reassigned = await service.assignVirtualNumberToUser(second.user_id);
+
+      expect(reassigned).toBe('+18005550100');
+      expect(second.telnyx_number).toBe('+18005550100');
+    });
+
+    it('reports false when the user held no number', async () => {
+      const user = prisma.seedUser();
+
+      expect(await service.releaseNumberForUser(user.user_id)).toBe(false);
+    });
+
+    it('cannot free a number that belongs to somebody else', async () => {
+      const owner = prisma.seedUser();
+      const other = prisma.seedUser();
+      prisma.addPoolNumber('+18005550100');
+      await service.assignVirtualNumberToUser(owner.user_id);
+
+      await service.releaseNumberForUser(other.user_id);
+
+      expect(prisma.pool[0].is_assigned).toBe(true);
+    });
   });
 });

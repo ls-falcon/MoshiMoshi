@@ -102,15 +102,14 @@ export class TelnyxCallControlService {
   /**
    * Spec 008 RF-3: `POST /v2/calls/{call_control_id}/actions/bridge`.
    *
-   * Links the inbound caller leg with the user's WebRTC SIP leg. The destination
-   * is the user's own SIP address derived from the connection, never a credential.
+   * Bridges two existing legs. The path parameter is the leg bridged **into**; the
+   * body names the other leg. Both are `call_control_id` values — Telnyx does not
+   * take a SIP address here, so `otherLegId` is the WebRTC leg id the device
+   * reported, not a configured destination.
    */
-  async bridgeCall(
-    callControlId: string,
-    destination: string,
-  ): Promise<boolean> {
+  async bridgeCall(callControlId: string, otherLegId: string): Promise<boolean> {
     return this.postAction(callControlId, 'bridge', {
-      call_control_id: destination,
+      call_control_id: otherLegId,
     });
   }
 

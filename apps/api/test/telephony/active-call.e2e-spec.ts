@@ -23,7 +23,6 @@ import {
 import { VoiceBridgeService } from '../../src/modules/telephony/services/voice-bridge.service';
 import { SilenceDetectionService } from '../../src/modules/audio/services/silence-detection.service';
 import {
-  VOICE_SIP_ADDRESS_PORT,
 } from '../../src/modules/telephony/services/voice-bridge.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
@@ -46,6 +45,8 @@ const VIRTUAL_NUMBER = '+18005550100';
 const ORIGIN_NUMBER = '+51987654343';
 const CALL_CONTROL_ID = 'v3:active-e2e-1';
 const VALID_TOKEN = 'header.eyJleHAiOjk5OTk5OTk5OTk5fQ.sig';
+/** The WebRTC leg the device reported; runtime state, never configuration. */
+const USER_LEG_ID = 'v3:user-leg-1';
 
 class FakeCallControl {
   readonly bridges: Array<{ callControlId: string; destination: string }> = [];
@@ -120,10 +121,6 @@ describe('Spec 008 active call controls (e2e)', () => {
       .useValue(prisma)
       .overrideProvider(TelnyxCallControlService)
       .useValue(callControl)
-      // A deterministic SIP address so the bridge destination is assertable
-      // without depending on deployment configuration.
-      .overrideProvider(VOICE_SIP_ADDRESS_PORT)
-      .useValue({ resolveSipAddress: async () => 'sip:fixed@voice.telnyx.com' })
       .compile();
 
     app = moduleRef.createNestApplication({ rawBody: true });
@@ -140,7 +137,7 @@ describe('Spec 008 active call controls (e2e)', () => {
   });
 
   function bridge(token: string) {
-    return app.get(VoiceBridgeService).bridgeCallToUser(CALL_CONTROL_ID, userId, token);
+    return app.get(VoiceBridgeService).bridgeCallToUser(CALL_CONTROL_ID, USER_LEG_ID, token);
   }
 
   function activeCallService() {
@@ -210,7 +207,7 @@ describe('Spec 008 active call controls (e2e)', () => {
 
       expect(result.bridged).toBe(true);
       expect(callControl.bridges).toEqual([
-        { callControlId: CALL_CONTROL_ID, destination: 'sip:fixed@voice.telnyx.com' },
+        { callControlId: CALL_CONTROL_ID, destination: USER_LEG_ID },
       ]);
     });
 

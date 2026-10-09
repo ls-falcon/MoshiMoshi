@@ -48,6 +48,14 @@ failure surfaces in production rather than in CI.
 Three capabilities are implemented as seams with faithful fakes. The logic is
 tested; the native behaviour is not.
 
+- [ ] **No control channel exists for Spec 008's takeover bridge.** Telnyx bridges
+      two *existing* legs rather than dialing the user, so the app must place a
+      call and report its `call_control_id` upward. None of that exists: there is
+      no `client.newCall()`, no channel to the backend, no endpoint accepting a leg
+      id, and no code releasing both legs on hangup. The backend half is done and
+      correctly refuses with `missing_user_leg` meanwhile. **Spec 008 cannot be
+      tested end to end until this is built** — do not budget device time for it
+      first.
 - [ ] **FCM background wake (Task 3, RF-1).** The task's own "Done when" is a
       locked device waking to the full-screen intent. **Unverified.** Needs
       `@react-native-firebase/messaging` installed — a code change, not just
@@ -94,7 +102,14 @@ tested; the native behaviour is not.
 
 Each is documented in the relevant `tasks.md` and was reversible at the time.
 
-- [ ] **Spec 009-style: a network drop is recorded as `CALLER_HANGUP`** (RF-14).
+- [ ] **Spec 008's bridge was originally wrong and has been corrected.** It
+      resolved a `WEBRTC_CONNECTION_ID` setting and dialled
+      `sip:{connectionId}@voice.telnyx.com`. Telnyx bridges two existing legs and
+      documents the SIP URI as `username@sip.telnyx.com`, so both the variable and
+      the URI shape were invented. The variable has been deleted and the bridge
+      now takes both leg ids, with the user's leg coming from the device. **The
+      follow-on work this exposed is listed under "Blocked" above.**
+- [ ] **A network drop is recorded as `CALLER_HANGUP`** (RF-14).
       No stored status means "the user's phone lost signal"; the UI distinguishes
       it with a Spanish banner. A dedicated status would be more honest in the
       record and costs one migration.

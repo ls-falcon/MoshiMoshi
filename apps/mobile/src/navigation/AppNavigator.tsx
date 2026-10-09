@@ -2,11 +2,10 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { AuthenticatedSession } from '../api/auth';
+import type { RegistrationSession } from '../api/auth';
 import { CallHistoryScreen } from '../screens/call/CallHistoryScreen';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
-import type { RegistrationSuccess } from '../screens/auth/RegisterScreen';
-import { VerifyCodeScreen } from '../screens/auth/VerifyCodeScreen';
 
 /**
  * Minimal state-based auth flow (no navigation dependency, per the mobile stack
@@ -16,15 +15,17 @@ import { VerifyCodeScreen } from '../screens/auth/VerifyCodeScreen';
  * `history` is reachable from the dashboard rather than replacing it: the
  * dashboard is still the RF-22 landing point pending its own specification, so
  * the call log hangs off it instead of displacing it.
+ *
+ * Registration lands directly on the dashboard. Since 2026-10-05 there is no SMS
+ * verification step, so the session comes back with the registration response.
  */
 
-/** A signed-in session plus the virtual number when verification produced it. */
+/** A signed-in session plus the virtual number assigned at registration. */
 type DashboardSession = AuthenticatedSession & { telnyxNumber?: string };
 
 type Route =
   | { name: 'login' }
   | { name: 'register' }
-  | { name: 'verify'; registration: RegistrationSuccess }
   | { name: 'dashboard'; session: DashboardSession }
   | { name: 'history'; session: DashboardSession };
 
@@ -33,16 +34,13 @@ export function AppNavigator() {
 
   if (route.name === 'register') {
     return (
-      <RegisterScreen onRegistered={(registration) => setRoute({ name: 'verify', registration })} />
-    );
-  }
-
-  if (route.name === 'verify') {
-    return (
-      <VerifyCodeScreen
-        email={route.registration.email}
-        telephoneNumber={route.registration.telephoneNumber}
-        onVerified={(session) =>
+      <RegisterScreen
+        onRegistered={(session: RegistrationSession | null) => {
+          if (session === null) {
+            // Generic acknowledgement for an already-registered email: no session
+            // was issued, so the screen keeps the user here with its explanation.
+            return;
+          }
           setRoute({
             name: 'dashboard',
             session: {
@@ -50,9 +48,8 @@ export function AppNavigator() {
               refreshToken: session.refreshToken,
               telnyxNumber: session.user.telnyxNumber,
             },
-          })
-        }
-        onChangeNumber={() => setRoute({ name: 'register' })}
+          });
+        }}
       />
     );
   }

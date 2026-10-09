@@ -11,7 +11,6 @@ import { ActiveCallService } from './services/active-call.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import {
-  ConfiguredSipAddressService,
   LoggingTakeoverPushService,
   LoggingTakeoverSignalService,
   ShapeOnlyEphemeralTokenGuard,
@@ -20,17 +19,13 @@ import {
   TAKEOVER_PUSH_PORT as TAKEOVER_PUSH,
   TAKEOVER_SIGNAL_PORT as TAKEOVER_SIGNAL,
 } from './services/takeover-notification.service';
-import {
-  EPHEMERAL_TOKEN_GUARD as TOKEN_GUARD,
-  VOICE_SIP_ADDRESS_PORT as SIP_ADDRESS,
-} from './services/voice-bridge.service';
+import { EPHEMERAL_TOKEN_GUARD as TOKEN_GUARD } from './services/voice-bridge.service';
 import { InboundCallService } from './services/inbound-call.service';
 import { TakeoverNotificationService } from './services/takeover-notification.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
 import { VoiceBridgeService } from './services/voice-bridge.service';
 import { TelephonyRateLimiterService } from './services/telephony-rate-limiter.service';
 import { TelephonyService } from './services/telephony.service';
-import { TelnyxVerifyService } from './services/telnyx-verify.service';
 import { TelnyxWebRtcService } from './services/telnyx-webrtc.service';
 import { VirtualNumberService } from './services/virtual-number.service';
 import { TelephonyController } from './telephony.controller';
@@ -42,15 +37,14 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
  * RF-2, RF-13).
  *
  * `JwtAuthGuard` is provided here directly rather than importing `AuthModule`,
- * which would close a cycle: `AuthModule` already imports this module for
- * `TelnyxVerifyService`. The guard only needs the `jwt` strategy, which
- * `AuthModule` registers once for the whole application.
+ * which would close a cycle: `AuthModule` already imports this module for its
+ * number pool and call control services. The guard only needs the `jwt` strategy,
+ * which `AuthModule` registers once for the whole application.
  */
 @Module({
   imports: [ConfigModule, FilteringModule],
   controllers: [TelephonyController, TelephonyWebhookController, CallController],
   providers: [
-    TelnyxVerifyService,
     TelnyxWebRtcService,
     TelephonyRateLimiterService,
     TelephonyService,
@@ -66,16 +60,13 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     TakeoverNotificationService,
     LoggingTakeoverSignalService,
     LoggingTakeoverPushService,
-    ConfiguredSipAddressService,
-    ShapeOnlyEphemeralTokenGuard,
+      ShapeOnlyEphemeralTokenGuard,
     { provide: TAKEOVER_SIGNAL, useExisting: LoggingTakeoverSignalService },
     { provide: TAKEOVER_PUSH, useExisting: LoggingTakeoverPushService },
-    { provide: SIP_ADDRESS, useExisting: ConfiguredSipAddressService },
     { provide: TOKEN_GUARD, useExisting: ShapeOnlyEphemeralTokenGuard },
     JwtAuthGuard,
   ],
   exports: [
-    TelnyxVerifyService,
     TelnyxWebRtcService,
     TelephonyService,
     VirtualNumberService,

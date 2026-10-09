@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 
 import { extractApiErrorMessage, registerAccount } from '../../api/auth';
+import type { RegistrationSession } from '../../api/auth';
+import { saveSession } from '../../auth/session';
 import {
   COUNTRY_OPTIONS,
   DEFAULT_COUNTRY_CODE,
@@ -22,22 +24,27 @@ import type { RegistrationErrors, RegistrationInput } from './registerValidation
  *
  * The screen is intentionally thin: every rule lives in `registerValidation`
  * (pure and unit-tested) and every request in `api/auth`. It validates before
- * submitting, shows Spanish field errors, and hands the normalized context to
- * the verification screen through `onRegistered`.
+ * submitting, shows Spanish field errors, and hands the session straight to the
+ * app through `onRegistered` — since 2026-10-05 there is no verification step,
+ * so the user lands on the dashboard already signed in.
  */
 
-export interface RegistrationSuccess {
-  email: string;
-  telephoneNumber: string;
-}
-
 export interface RegisterScreenProps {
-  onRegistered: (registration: RegistrationSuccess) => void;
+  /**
+   * Receives the session on success.
+   *
+   * `null` means the server answered with its generic acknowledgement because the
+   * email was already registered. That is indistinguishable from success on the
+   * wire, so the screen shows an explanatory message rather than signing anyone in.
+   */
+  onRegistered: (session: RegistrationSession | null) => void;
 }
 
 type Field = 'email' | 'password' | 'telephoneNumber';
 
 const SUBMIT_FALLBACK = 'No pudimos completar el registro. Inténtalo de nuevo.';
+const DUPLICATE_EMAIL_MESSAGE =
+  'Ese correo ya está registrado. Si ya tienes una cuenta, inicia sesión.';
 
 export function RegisterScreen({ onRegistered }: RegisterScreenProps) {
   const [email, setEmail] = useState('');
@@ -87,14 +94,21 @@ export function RegisterScreen({ onRegistered }: RegisterScreenProps) {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      // The API answers every registration with the same generic acknowledgement
-      // (RF-5), so a 201 always advances to verification regardless of whether
-      // the account already existed.
-      await registerAccount(result.payload);
-      onRegistered({
-        email: result.payload.email,
-        telephoneNumber: result.payload.telephoneNumber,
+      const response = await registerAccount(result.payload);
+
+      if (response.data === null) {
+        // The server withheld a session because the email is already registered.
+        // It deliberately cannot say more than that, so the screen explains it and
+        // points at sign-in rather than silently appearing to succeed.
+        setSubmitError(DUPLICATE_EMAIL_MESSAGE);
+        return;
+      }
+
+      await saveSession({
+        accessToken: response.data.accessToken,
+        refreshToken: response.data.refreshToken,
       });
+      onRegistered(response.data);
     } catch (error) {
       setSubmitError(extractApiErrorMessage(error, SUBMIT_FALLBACK));
     } finally {
@@ -110,7 +124,7 @@ export function RegisterScreen({ onRegistered }: RegisterScreenProps) {
     >
       <Text style={styles.title}>Crear cuenta</Text>
       <Text style={styles.subtitle}>
-        Ingresa tus datos para recibir un código de verificación por SMS.
+        Ingresa tus datos para crear tu cuenta y recibir tu número virtual.
       </Text>
 
       <Text style={styles.label}>Correo electrónico</Text>

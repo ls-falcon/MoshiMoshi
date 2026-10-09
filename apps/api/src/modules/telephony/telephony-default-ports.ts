@@ -1,12 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 
 import { BuildTakeoverPushPayload } from './services/takeover-notification.service';
 import type {
   TakeoverPushPayload,
   TakeoverSignal,
 } from './services/takeover-notification.service';
-import type { EphemeralTokenGuard, VoiceSipAddressPort } from './services/voice-bridge.service';
+import type { EphemeralTokenGuard } from './services/voice-bridge.service';
 
 /**
  * Default ports for the Spec 008 integrations whose native and network
@@ -56,34 +55,6 @@ export class LoggingTakeoverPushService {
       `(FCM not bound) high-priority takeover push: ${JSON.stringify(payload)}`,
     );
     return false;
-  }
-}
-
-/**
- * Resolves the user's WebRTC SIP address.
- *
- * Derives it from the Telnyx connection configured for the deployment
- * (`WEBRTC_CONNECTION_ID`), which is the address the Spec 003 ephemeral token is
- * scoped to.
- */
-@Injectable()
-export class ConfiguredSipAddressService implements VoiceSipAddressPort {
-  private readonly logger = new Logger(ConfiguredSipAddressService.name);
-
-  // ConfigService is imported as a value, not a structural type: a structural
-  // parameter type resolves to bare `Object` in `design:paramtypes` and Nest then
-  // reports an unresolvable `Object` dependency.
-  constructor(private readonly configService: ConfigService) {}
-
-  async resolveSipAddress(): Promise<string> {
-    const connectionId = this.configService.get('WEBRTC_CONNECTION_ID');
-    if (!connectionId) {
-      this.logger.error(
-        'WEBRTC_CONNECTION_ID is not configured; the user cannot be bridged.',
-      );
-      return '';
-    }
-    return `sip:${connectionId}@voice.telnyx.com`;
   }
 }
 

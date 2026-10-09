@@ -1,14 +1,15 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpStatus, Ip, Post } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { ApiResponse as ApiEnvelope } from '@moshimoshi/shared';
 
 import { AuthService, SessionTokens } from './services/auth.service';
-import { RegistrationService, PhoneVerificationResultDto } from './services/registration.service';
+import {
+  RegistrationService,
+  RegistrationResultDto,
+} from './services/registration.service';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
-import { ResendCodeDto } from './dto/resend-code.dto';
 import { SignInDto } from './dto/sign-in.dto';
-import { VerifyCodeDto } from './dto/verify-code.dto';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -18,30 +19,26 @@ export class AuthController {
     private readonly authService: AuthService,
   ) {}
 
+  /**
+   * Registration is one request since 2026-10-05: it provisions the virtual
+   * number and returns the session, so there is no verification step to follow.
+   *
+   * `data` is `null` on the generic acknowledgement, which is what an already
+   * registered *email* returns. A registered *phone* is reported as a 400 instead.
+   *
+   * The client IP is threaded through for the per-IP registration throttle.
+   */
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Registra una cuenta y solicita el código de verificación (RF-1)' })
-  @ApiResponse({ status: 201, description: 'Solicitud aceptada. El envío depende de la validación.' })
-  async register(@Body() dto: RegisterUserDto): Promise<ApiEnvelope<{ email: string }>> {
-    return this.registrationService.register(dto);
-  }
-
-  @Post('verify-phone')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Verifica el código SMS y entrega la sesión inicial (RF-10, RF-11)' })
-  @ApiResponse({ status: 200, description: 'Número verificado y número virtual asignado.' })
-  @ApiResponse({ status: 400, description: 'Código incorrecto, expirado, o sin intentos disponibles.' })
-  async verifyPhone(@Body() dto: VerifyCodeDto): Promise<ApiEnvelope<PhoneVerificationResultDto>> {
-    return this.registrationService.verifyCode(dto);
-  }
-
-  @Post('resend-code')
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Reenvía el código de verificación (RF-14)' })
-  @ApiResponse({ status: 201, description: 'Solicitud aceptada.' })
-  @ApiResponse({ status: 429, description: 'Se alcanzó el límite de 3 envíos por hora.' })
-  async resendCode(@Body() dto: ResendCodeDto): Promise<ApiEnvelope<{ email: string }>> {
-    return this.registrationService.resendVerificationCode(dto);
+  @ApiOperation({ summary: 'Registra una cuenta y entrega la sesión inicial' })
+  @ApiResponse({ status: 201, description: 'Cuenta creada y sesión emitida.' })
+  @ApiResponse({ status: 400, description: 'Ese número de teléfono ya está registrado.' })
+  @ApiResponse({ status: 429, description: 'Demasiados registros desde esta dirección.' })
+  async register(
+    @Body() dto: RegisterUserDto,
+    @Ip() clientIp: string,
+  ): Promise<ApiEnvelope<RegistrationResultDto | null>> {
+    return this.registrationService.register(dto, clientIp);
   }
 
   /**

@@ -3,11 +3,13 @@ import type { ApiResponse } from '@moshimoshi/shared';
 import { apiClient } from './client';
 
 /**
- * Registration and verification calls used by the mobile auth screens.
+ * Authentication calls used by the mobile screens.
  *
- * Every function returns the shared envelope (`{ statusCode, data, message }`)
- * unmodified, so the screens read the same `message` the API produces instead
- * of re-deriving Spanish copy (RF-26).
+ * Registration is one request since 2026-10-05: it provisions the virtual
+ * number server-side and returns the session, so there is no code entry step.
+ * data is null when the email was already registered, which the server reports
+ * with the same acknowledgement a new account gets so it cannot be used to probe
+ * for registered addresses. A phone that is already taken is a 400 instead.
  */
 
 export interface RegistrationRequest {
@@ -18,23 +20,6 @@ export interface RegistrationRequest {
 }
 
 /** Shape the API returns for both register and resend (RF-5). */
-export interface RegistrationAcknowledgement {
-  email: string;
-}
-
-export interface VerifiedUser {
-  userId: number;
-  email: string;
-  telnyxNumber: string;
-  isVerified: true;
-}
-
-export interface VerifiedSession {
-  accessToken: string;
-  refreshToken: string;
-  user: VerifiedUser;
-}
-
 /** Credentials the sign-in screen submits to `POST /auth/login` (RF-15). */
 export interface SignInRequest {
   email: string;
@@ -47,40 +32,41 @@ export interface AuthenticatedSession {
   refreshToken: string;
 }
 
+/** The account as registration returns it, already provisioned with a number. */
+export interface RegisteredUser {
+  userId: number;
+  email: string;
+  telnyxNumber: string;
+  isVerified: true;
+}
+
+/** What a successful registration carries. */
+export interface RegistrationSession {
+  accessToken: string;
+  refreshToken: string;
+  user: RegisteredUser;
+}
+
+/**
+ * Registers and signs in.
+ *
+ * `data` is null when the email was already registered: the server answers
+ * identically to a fresh success so the endpoint cannot be used to discover which
+ * addresses exist. A phone already in use surfaces as a 400 with a Spanish
+ * message, which the caller shows.
+ */
 export async function registerAccount(
   payload: RegistrationRequest,
-): Promise<ApiResponse<RegistrationAcknowledgement>> {
-  const response = await apiClient.post<ApiResponse<RegistrationAcknowledgement>>(
+): Promise<ApiResponse<RegistrationSession | null>> {
+  const response = await apiClient.post<ApiResponse<RegistrationSession | null>>(
     '/auth/register',
     payload,
   );
   return response.data;
 }
 
-export async function verifyPhoneCode(request: {
-  email: string;
-  code: string;
-}): Promise<ApiResponse<VerifiedSession>> {
-  const response = await apiClient.post<ApiResponse<VerifiedSession>>(
-    '/auth/verify-phone',
-    request,
-  );
-  return response.data;
-}
-
-export async function resendVerificationCode(
-  email: string,
-): Promise<ApiResponse<RegistrationAcknowledgement>> {
-  const response = await apiClient.post<ApiResponse<RegistrationAcknowledgement>>(
-    '/auth/resend-code',
-    { email },
-  );
-  return response.data;
-}
-
 export async function loginAccount(
-  payload: SignInRequest,
-): Promise<ApiResponse<AuthenticatedSession>> {
+  payload: SignInRequest): Promise<ApiResponse<AuthenticatedSession>> {
   const response = await apiClient.post<ApiResponse<AuthenticatedSession>>('/auth/login', payload);
   return response.data;
 }

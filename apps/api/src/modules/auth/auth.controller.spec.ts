@@ -8,17 +8,14 @@ import { RegistrationService } from './services/registration.service';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { SignInDto } from './dto/sign-in.dto';
-import { VerifyCodeDto } from './dto/verify-code.dto';
 import { TooManyRequestsException } from '../../common/exceptions/too-many-requests.exception';
 import { VALIDATION_PIPE_OPTIONS } from '../../common/validation-pipe.options';
 
+const IP = '203.0.113.9';
+
 describe('AuthController', () => {
   let controller: AuthController;
-  let registration: {
-    register: jest.Mock;
-    resendVerificationCode: jest.Mock;
-    verifyCode: jest.Mock;
-  };
+  let registration: { register: jest.Mock };
   let auth: {
     signIn: jest.Mock;
     refreshSession: jest.Mock;
@@ -27,13 +24,7 @@ describe('AuthController', () => {
 
   beforeEach(async () => {
     registration = {
-      register: jest.fn().mockResolvedValue({ statusCode: 201, data: { email: 'u@e.com' }, message: 'ok' }),
-      resendVerificationCode: jest.fn().mockResolvedValue({ statusCode: 201, data: {}, message: 'ok' }),
-      verifyCode: jest.fn().mockResolvedValue({
-        statusCode: 200,
-        data: { accessToken: 'a', refreshToken: 'r', user: { telnyxNumber: '+18005550100' } },
-        message: 'ok',
-      }),
+      register: jest.fn().mockResolvedValue({ statusCode: 201, data: null, message: 'ok' }),
     };
 
     auth = {
@@ -96,7 +87,7 @@ describe('AuthController', () => {
     });
 
     it('returns the standard envelope shape', async () => {
-      const result = await controller.register({ email: 'u@e.com' } as never);
+      const result = await controller.register({ email: 'u@e.com' } as never, IP);
 
       expect(result).toEqual(
         expect.objectContaining({ statusCode: expect.any(Number), message: expect.any(String) }),
@@ -144,78 +135,15 @@ describe('AuthController', () => {
     });
 
     it('forwards a valid payload to the service', async () => {
-      await controller.register({ email: 'u@e.com', password: '12345678', telephoneNumber: '+51999999999' } as never);
+      await controller.register(
+      { email: 'u@e.com', password: '12345678', telephoneNumber: '+51999999999' } as never,
+      IP,
+    );
 
       expect(registration.register).toHaveBeenCalledTimes(1);
     });
   });
 
-  describe('POST /auth/verify-phone (RF-10, RF-11)', () => {
-    it('exposes the verify route', () => {
-      expect(typeof controller.verifyPhone).toBe('function');
-    });
-
-    it('returns the tokens and assigned number in the envelope', async () => {
-      const result = await controller.verifyPhone({ email: 'u@e.com', code: '123456' } as never);
-
-      expect(result.data).toEqual(
-        expect.objectContaining({
-          accessToken: 'a',
-          refreshToken: 'r',
-          user: { telnyxNumber: '+18005550100' },
-        }),
-      );
-    });
-
-    it('surfaces a service validation error unchanged (RF-12)', async () => {
-      registration.verifyCode.mockRejectedValue(new BadRequestException('El código es inválido'));
-
-      await expect(controller.verifyPhone({ email: 'u@e.com', code: '000000' } as never)).rejects.toThrow(
-        BadRequestException,
-      );
-    });
-
-    it('rejects a code that is not exactly 6 digits (RF-4, RF-25)', async () => {
-      const dto = plainToInstance(VerifyCodeDto, { email: 'u@e.com', code: '12345' });
-
-      await expectValidationError(
-        () => pipe().transform(dto, { type: 'body', metatype: VerifyCodeDto }),
-        /6 dígitos/i,
-      );
-    });
-
-    it('rejects a code containing letters before any outbound call is made', async () => {
-      const dto = plainToInstance(VerifyCodeDto, { email: 'u@e.com', code: 'abcdef' });
-
-      await expectValidationError(
-        () => pipe().transform(dto, { type: 'body', metatype: VerifyCodeDto }),
-        /6 dígitos/i,
-      );
-      expect(registration.verifyCode).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('POST /auth/resend-code (RF-14)', () => {
-    it('exposes the resend route', () => {
-      expect(typeof controller.resendCode).toBe('function');
-    });
-
-    it('lets the service rate-limit error propagate as 429', async () => {
-      registration.resendVerificationCode.mockRejectedValue(new TooManyRequestsException('demasiados'));
-
-      await expect(controller.resendCode({ email: 'u@e.com' } as never)).rejects.toThrow(
-        TooManyRequestsException,
-      );
-    });
-
-    it('responds with HTTP 429 so the client can distinguish it from a bad request', async () => {
-      registration.resendVerificationCode.mockRejectedValue(new TooManyRequestsException('demasiados'));
-
-      await expect(controller.resendCode({ email: 'u@e.com' } as never)).rejects.toMatchObject({
-        status: HttpStatus.TOO_MANY_REQUESTS,
-      });
-    });
-  });
 
   describe('POST /auth/login (Task 10: RF-1, RF-8)', () => {
     it('exposes the login route', () => {

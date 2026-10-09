@@ -1,13 +1,7 @@
-import { CODE_VALIDITY_SECONDS, formatCountdown, secondsRemaining } from './countdown';
-
-describe('CODE_VALIDITY_SECONDS', () => {
-  it('is the ten-minute validity window owned by the Telnyx profile (RF-9)', () => {
-    expect(CODE_VALIDITY_SECONDS).toBe(600);
-  });
-});
+import { formatCountdown } from './countdown';
 
 describe('formatCountdown', () => {
-  it('formats the full window as 10:00', () => {
+  it('formats a ten-minute span as 10:00', () => {
     expect(formatCountdown(600)).toBe('10:00');
   });
 
@@ -20,21 +14,13 @@ describe('formatCountdown', () => {
     expect(formatCountdown(1)).toBe('00:01');
   });
 
-  it('never renders a negative clock', () => {
+  it('never renders a negative or non-finite clock', () => {
     expect(formatCountdown(0)).toBe('00:00');
     expect(formatCountdown(-5)).toBe('00:00');
-  });
-});
-
-describe('secondsRemaining', () => {
-  it('rounds up so the timer reads 10:00 for the whole first second', () => {
-    expect(secondsRemaining(60_000, 0)).toBe(60);
-    expect(secondsRemaining(60_000, 1)).toBe(60);
-    expect(secondsRemaining(60_000, 1_000)).toBe(59);
+    expect(formatCountdown(Number.NaN)).toBe('00:00');
   });
 
-  it('returns zero once the deadline has passed', () => {
-    expect(secondsRemaining(1_000, 1_000)).toBe(0);
-    expect(secondsRemaining(1_000, 5_000)).toBe(0);
+  it('does not roll over an hour, so a long lockout still reads correctly', () => {
+    expect(formatCountdown(3725)).toBe('62:05');
   });
 });

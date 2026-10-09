@@ -20,9 +20,10 @@ import { HealthModule } from './health/health.module';
     // Prisma resolves it the same way. Keeping the file here makes one location
     // authoritative for both the CLI and the runtime.
     ConfigModule.forRoot({ isGlobal: true, cache: true, envFilePath: ['.env'] }),
-    // Enables the @Cron jobs, currently only the RF-15 unverified-account
-    // cleanup. Registered before AuthModule so the job's provider is discovered
-    // on bootstrap; without it the decorator is inert and the job never runs.
+    // Enables the @Cron jobs. Registered before AuthModule so a job's provider is
+    // discovered on bootstrap; without it the decorator is inert and the job never
+    // runs. The unverified-account cleanup that used to live here was removed with
+    // SMS verification (2026-10-05) — registration now provisions the number inline.
     ScheduleModule.forRoot(),
     PrismaModule,
     AuthModule,

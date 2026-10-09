@@ -10,11 +10,6 @@ import * as request from 'supertest';
 import { AppModule } from '../../src/app.module';
 import { VALIDATION_PIPE_OPTIONS } from '../../src/common/validation-pipe.options';
 import { PrismaService } from '../../src/prisma/prisma.service';
-import { TelnyxVerifyService } from '../../src/modules/telephony/services/telnyx-verify.service';
-import type {
-  TelnyxVerifyCodeResult,
-  TelnyxSendVerificationResult,
-} from '../../src/modules/telephony/services/telnyx-verify.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 
 /**
@@ -43,16 +38,6 @@ const INVALID_REFRESH_TOKEN = 'El token de actualización es inválido o expiró
 const UNVERIFIED = 'La verificación de número telefónico está incompleta';
 const INACTIVE = 'Tu cuenta está desactivada. Contacta con soporte para reactivarla.';
 const SIGN_OUT_SUCCESS = 'Sesión cerrada correctamente.';
-
-class FakeTelnyxVerify {
-  async sendVerificationCode(): Promise<TelnyxSendVerificationResult> {
-    return { verificationId: 'vrf_auth_e2e', status: 'pending' };
-  }
-
-  async verifyCode(): Promise<TelnyxVerifyCodeResult> {
-    return { status: 'accepted', outcome: 'accepted' };
-  }
-}
 
 /** Reads a JWT payload without a crypto dependency; the signature is not the point here. */
 function decodeJwtPayload(token: string): Record<string, unknown> {
@@ -84,8 +69,6 @@ describe('Spec 002 authentication (e2e)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(prisma)
-      .overrideProvider(TelnyxVerifyService)
-      .useValue(new FakeTelnyxVerify())
       .compile();
 
     app = moduleRef.createNestApplication();

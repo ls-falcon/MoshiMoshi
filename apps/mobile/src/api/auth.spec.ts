@@ -4,8 +4,6 @@ import {
   extractApiStatus,
   loginAccount,
   registerAccount,
-  resendVerificationCode,
-  verifyPhoneCode,
 } from './auth';
 
 jest.mock('./client', () => ({ apiClient: { post: jest.fn() } }));
@@ -36,43 +34,7 @@ describe('auth API client', () => {
     expect(mockPost).toHaveBeenCalledWith('/auth/register', payload);
   });
 
-  it('posts the verification code and returns the session (RF-10, RF-11)', async () => {
-    const envelope = {
-      statusCode: 200,
-      data: {
-        accessToken: 'access.jwt',
-        refreshToken: 'refresh.jwt',
-        user: {
-          userId: 1,
-          email: 'user@example.com',
-          telnyxNumber: '+18005550100',
-          isVerified: true,
-        },
-      },
-      message: 'Tu número de teléfono fue verificado correctamente.',
-    };
-    mockPost.mockResolvedValue({ data: envelope });
 
-    await expect(verifyPhoneCode({ email: 'user@example.com', code: '123456' })).resolves.toEqual(
-      envelope,
-    );
-    expect(mockPost).toHaveBeenCalledWith('/auth/verify-phone', {
-      email: 'user@example.com',
-      code: '123456',
-    });
-  });
-
-  it('posts the resend request (RF-14)', async () => {
-    const envelope = {
-      statusCode: 201,
-      data: { email: 'user@example.com' },
-      message: 'Solicitud aceptada.',
-    };
-    mockPost.mockResolvedValue({ data: envelope });
-
-    await expect(resendVerificationCode('user@example.com')).resolves.toEqual(envelope);
-    expect(mockPost).toHaveBeenCalledWith('/auth/resend-code', { email: 'user@example.com' });
-  });
 
   it('posts the sign-in credentials and returns the session pair (RF-15, RF-17)', async () => {
     const envelope = {

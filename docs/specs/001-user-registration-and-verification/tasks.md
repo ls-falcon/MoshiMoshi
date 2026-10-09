@@ -4,6 +4,43 @@ Execution plan for implementing user registration, phone normalization, Telnyx V
 
 ---
 
+## ⚠️ SMS verification removed 2026-10-05 — this spec is superseded in part
+
+Telnyx Verify charged **$0.24 per message** and every registration cost one. Registration is
+now a single request that provisions the virtual number, marks the account verified, and
+returns the session, so the user lands signed in with no code entry step.
+
+**Removed:** the `verify-phone` and `resend-code` endpoints, `TelnyxVerifyService` and its
+tests, the `VerifyCodeDto`/`ResendCodeDto`, `UnverifiedAccountCleanupService` and its cron,
+the mobile `VerifyCodeScreen`, and the code-validity half of `countdown.ts`.
+
+**What replaced them:** `RegistrationRateLimiterService` (5 per IP per hour). Verification
+used to make registration expensive enough to throttle abuse for free; removing it removed
+that brake *and* made every successful registration permanently claim a Telnyx number.
+The throttle restores it, and `VirtualNumberService.releaseNumberForUser` exists so the
+next feature that deletes an account cannot strand pool numbers.
+
+**RF-5 is now split by field, by decision.** A duplicate **email** still returns the generic
+acknowledgement with `data: null`, because telling the caller that an address is registered
+turns the endpoint into an enumeration oracle. A duplicate **phone** returns an explicit
+Spanish 400, because the user needs to know their number was taken to proceed. This is a
+deliberate relaxation of RF-5 for phone numbers only.
+
+**`is_verified` is kept and always `true`.** Login, the ephemeral-token gate, and telephony
+eligibility all read it; dropping the column would have been a much wider diff for no
+behavioural gain.
+
+**Left in place deliberately:** the `VerificationDeliveryLog` table and `User.delivery_logs`
+relation are now vestigial — nothing writes to them. The table is harmless and dropping it is
+a separate migration concern; the PR to delete it alongside any other unused columns.
+
+Note: while verifying this change, two **wrong Telnyx endpoints** were found in the old
+Verify service (`/v2/verifications/by_phone_number/sms` and
+`/v2/verifications/by_phone_number/actions/verify` both 404). They had been asserted by
+their own passing unit tests, so registration had never actually sent a code.
+
+---
+
 ### Task Dependency Graph
 
 ```

@@ -95,4 +95,30 @@ export class VirtualNumberService {
 
     return candidate.phone_number;
   }
+
+  /**
+   * Returns a user's number to the pool so it can be handed out again.
+   *
+   * The counterpart to {@link assignVirtualNumberToUser}, and a trap worth naming:
+   * `VirtualNumberPool.assigned_to_user_id` is declared `onDelete: SetNull`, so
+   * deleting a user row clears the *ownership* column but leaves `is_assigned`
+   * true. The number then looks taken forever while belonging to nobody, and the
+   * pool shrinks by one per deleted account with no way back.
+   *
+   * This stopped mattering on 2026-10-05, because the only deletion paths were
+   * the unverified-account cleanup and the registration overwrite, and both
+   * disappeared with SMS verification. The method still exists and is tested: the
+   * next feature that deletes an account will hit this, and finding it then would
+   * be far more expensive than having it ready.
+   *
+   * @returns true when a row was actually released.
+   */
+  async releaseNumberForUser(userId: number): Promise<boolean> {
+    const released = await this.prisma.virtualNumberPool.updateMany({
+      where: { assigned_to_user_id: userId, is_assigned: true },
+      data: { is_assigned: false, assigned_to_user_id: null, assigned_at: null },
+    });
+
+    return released.count > 0;
+  }
 }
