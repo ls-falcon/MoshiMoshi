@@ -4,6 +4,7 @@ import {
   onTokenRefresh,
   setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
+import { PermissionsAndroid, type Permission } from 'react-native';
 
 import {
   createTakeoverIntentHandler,
@@ -25,8 +26,30 @@ import type { FcmMessagingPort } from './device-token.service';
 
 const messaging = getMessaging();
 
+const POST_NOTIFICATIONS =
+  PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS as Permission;
+
+/**
+ * Requests the Android 13+ `POST_NOTIFICATIONS` runtime permission.
+ *
+ * `@react-native-firebase/messaging`'s own `requestPermission` is a no-op on
+ * Android API 32+ that always resolves successfully; the real prompt must be
+ * shown with `PermissionsAndroid`. Without this the manifest entry is declared
+ * but never granted, and every notification is silently dropped. Android-only
+ * by construction (AGENTS.md §10), so there is no iOS branch.
+ */
+async function requestNotificationPermission(): Promise<boolean> {
+  try {
+    const result = await PermissionsAndroid.request(POST_NOTIFICATIONS);
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    return false;
+  }
+}
+
 /** Real Firebase messaging, behind the port the policy depends on. */
 export const firebaseMessaging: FcmMessagingPort = {
+  requestPermission: requestNotificationPermission,
   getToken: () => getToken(messaging),
   onTokenRefresh: (listener) => onTokenRefresh(messaging, listener),
 };

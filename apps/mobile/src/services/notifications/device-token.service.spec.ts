@@ -11,6 +11,7 @@ function harness(options: { token?: string | null; rejectGet?: boolean } = {}) {
     options.token === undefined ? 'device-token-abc' : options.token;
 
   const messaging = {
+    requestPermission: jest.fn(async () => true),
     getToken: options.rejectGet === undefined
       ? jest.fn(async () => token)
       : jest.fn(async () => Promise.reject(new Error('no Play Services'))),
@@ -104,6 +105,7 @@ describe('DeviceTokenSync (Spec 009 RF-13, RF-16)', () => {
   it('ignores a late token that resolves after stop, so a signed-out device is not re-registered', async () => {
     let resolveToken: (value: string) => void = () => undefined;
     const messaging = {
+      requestPermission: jest.fn(async () => true),
       getToken: jest.fn(
         () => new Promise<string>((resolve) => {
           resolveToken = resolve;

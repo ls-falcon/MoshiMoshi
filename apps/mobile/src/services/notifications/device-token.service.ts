@@ -15,6 +15,16 @@
 
 /** The messaging operations this policy depends on. */
 export interface FcmMessagingPort {
+  /**
+   * Asks the OS for permission to display notifications (Android 13+
+   * `POST_NOTIFICATIONS`), resolving to whether it is granted.
+   *
+   * Declaring the permission in the manifest is not enough on API 33+: it must be
+   * requested at runtime or the user is never prompted and every notification is
+   * silently dropped. Best-effort — the caller treats any failure as "not
+   * granted", never as an error.
+   */
+  requestPermission(): Promise<boolean>;
   /** The current registration token, or `null` when Firebase cannot mint one. */
   getToken(): Promise<string | null>;
   /** Invokes `listener` whenever FCM rotates the token; returns an unsubscribe. */
@@ -77,6 +87,11 @@ export class DeviceTokenSync {
   }
 
   private async registerCurrentToken(): Promise<void> {
+    // Ask before reading the token: on Android 13+ the notification permission
+    // prompt must be shown while the user is present, and a granted permission is
+    // what lets the pushed offer actually appear.
+    await this.requestPermission();
+
     let token: string | null = null;
     try {
       token = await this.messaging.getToken();
@@ -101,6 +116,15 @@ export class DeviceTokenSync {
     this.unsubscribe = this.messaging.onTokenRefresh((next) => {
       void this.push(next);
     });
+  }
+
+  private async requestPermission(): Promise<void> {
+    try {
+      await this.messaging.requestPermission();
+    } catch {
+      // Best-effort: a denied or failed prompt only means no visible notification;
+      // a data-only push still wakes the app and runs the background handler.
+    }
   }
 
   private async push(token: string): Promise<void> {
