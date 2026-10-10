@@ -79,4 +79,33 @@ describe('UserService', () => {
       await expect(service.deactivateAccount(7)).resolves.toBeUndefined();
     });
   });
+
+  describe('registerDeviceToken (Task 13: RF-13, RF-16)', () => {
+    it('stores the FCM token scoped to the authenticated user', async () => {
+      await service.registerDeviceToken(7, 'device-token-abc');
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { user_id: 7 },
+        data: { fcm_token: 'device-token-abc' },
+      });
+    });
+
+    it('overwrites the previous token, because one user owns one device', async () => {
+      await service.registerDeviceToken(7, 'second-device');
+
+      expect(prisma.user.update).toHaveBeenCalledTimes(1);
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('clearDeviceToken (Task 13: RF-16)', () => {
+    it('nulls the token so the account is undeliverable again', async () => {
+      await service.clearDeviceToken(7);
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { user_id: 7 },
+        data: { fcm_token: null },
+      });
+    });
+  });
 });

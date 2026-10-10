@@ -1,0 +1,113 @@
+import {
+  BadGatewayException,
+  ConflictException,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Param,
+  Post,
+  Req,
+  Body,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { ApiResponse as ApiEnvelope } from '@moshimoshi/shared';
+
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
+import { AnswerCallDto } from './dto/answer-call.dto';
+import type { AnswerActionResult } from './services/answer-offer.service';
+import { AnswerOfferService } from './services/answer-offer.service';
+
+/** `request.user` once `JwtAuthGuard` has admitted the request. */
+interface AuthenticatedRequest {
+  user: AuthenticatedUser;
+}
+
+/** The acknowledgement returned for a settled Answer or Decline. */
+export interface CallActionAcknowledgement {
+  outcome: 'answered' | 'declined';
+}
+
+/**
+ * Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27: the Answer and Decline actions.
+ *
+ * A separate controller from `CallController` because only these two routes are
+ * actions on a live call; keeping them apart leaves the history endpoint a pure
+ * read. Both routes are guarded by `JwtAuthGuard` and derive the acting user from
+ * the verified token, never from the path or body (RF-27).
+ *
+ * Errors are surfaced as HTTP status codes rather than a 200 envelope, so a
+ * client cannot mistake a rejection for a success:
+ *   - 404 the call is unknown, or belongs to another user (deliberately
+ *     indistinguishable, so the route does not confirm the existence of a call
+ *     the caller does not own — RF-27).
+ *   - 409 the offer is already final, so a second Answer or Decline is a
+ *     conflict, not a retry (RF-11).
+ *   - 502 the bridge to the carrier failed; the call is not active.
+ */
+@ApiTags('calls')
+@ApiBearerAuth()
+@Controller('calls')
+export class CallActionController {
+  constructor(private readonly answerOffer: AnswerOfferService) {}
+
+  @Post(':callControlId/answer')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Contesta la llamada ofrecida y conecta al usuario (RF-5)' })
+  @ApiParam({ name: 'callControlId', description: 'Identificador de la llamada de Telnyx.' })
+  @ApiResponse({ status: 200, description: 'La llamada fue contestada y conectada.' })
+  @ApiResponse({ status: 404, description: 'La llamada no existe o no pertenece al usuario.' })
+  @ApiResponse({ status: 409, description: 'La oferta ya fue resuelta.' })
+  @ApiResponse({ status: 502, description: 'No se pudo conectar la llamada.' })
+  async answer(
+    @Param('callControlId') callControlId: string,
+    @Body() dto: AnswerCallDto,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<CallActionAcknowledgement>> {
+    const result = await this.answerOffer.answer(
+      callControlId,
+      request.user.user_id,
+      dto.userLegId,
+      dto.ephemeralToken,
+    );
+
+    return this.acknowledge(result, 'Llamada contestada.');
+  }
+
+  @Post(':callControlId/decline')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rechaza la llamada ofrecida (RF-6)' })
+  @ApiParam({ name: 'callControlId', description: 'Identificador de la llamada de Telnyx.' })
+  @ApiResponse({ status: 200, description: 'La llamada fue rechazada.' })
+  @ApiResponse({ status: 404, description: 'La llamada no existe o no pertenece al usuario.' })
+  @ApiResponse({ status: 409, description: 'La oferta ya fue resuelta.' })
+  async decline(
+    @Param('callControlId') callControlId: string,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<CallActionAcknowledgement>> {
+    const result = await this.answerOffer.decline(callControlId, request.user.user_id);
+
+    return this.acknowledge(result, 'Llamada rechazada.');
+  }
+
+  private acknowledge(
+    result: AnswerActionResult,
+    message: string,
+  ): ApiEnvelope<CallActionAcknowledgement> {
+    switch (result.outcome) {
+      case 'answered':
+      case 'declined':
+        return { statusCode: 200, data: { outcome: result.outcome }, message };
+      case 'not_found':
+        throw new NotFoundException('La llamada no existe o no está disponible.');
+      case 'already_final':
+        throw new ConflictException('La llamada ya fue resuelta.');
+      case 'bridge_failed':
+        throw new BadGatewayException('No se pudo conectar la llamada.');
+    }
+  }
+}

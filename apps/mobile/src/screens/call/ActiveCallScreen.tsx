@@ -5,10 +5,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { WebRtcCallManager } from '../../services/telephony/webrtc-call-manager';
 
 /**
- * Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20: the live call interface.
+ * Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20 and Spec 009 RF-21, RF-22: the
+ * live call interface.
  *
  * All copy is Spanish because the user reads it (RF-20); stored statuses stay
  * English.
+ *
+ * ## The call is not shown as active until it actually is (Spec 009 RF-22)
+ *
+ * `acceptTakeover` resolves only once the native session reports `connected`. The
+ * screen mirrors that: while the connection is being established it renders the
+ * connecting state, and the in-call controls appear only after the manager has a
+ * live call. This is why the takeover effect owns a `status` rather than deriving
+ * "active" from the presence of a call object.
  *
  * ## The duration is measured from the call, not the render
  *
@@ -19,13 +28,14 @@ import type { WebRtcCallManager } from '../../services/telephony/webrtc-call-man
  *
  * ## Why the screen drives no audio itself
  *
- * Mute, routing, and hangup are delegated to the manager, which owns the policy
- * and the latency budgets. The screen only reflects state, so the two cannot
- * disagree about what the user is hearing.
+ * Mute, routing, hangup, and the apology-on-failed-connect path are delegated to
+ * the manager, which owns the policy and the latency budgets. The screen only
+ * reflects state, so the two cannot disagree about what the user is hearing.
  */
 
 export const IN_CALL_LABEL = 'Llamada en curso';
 export const CLOSE_LABEL = 'Cerrar';
+export const CONNECTING_LABEL = 'Conectando…';
 
 export interface ActiveCallScreenProps {
   manager: WebRtcCallManager;
@@ -42,6 +52,8 @@ export function formatElapsed(totalSeconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+type CallScreenStatus = 'connecting' | 'active' | 'failed';
+
 export function ActiveCallScreen({
   manager,
   accessToken,
@@ -50,8 +62,8 @@ export function ActiveCallScreen({
   const insets = useSafeAreaInsets();
   const activeCall = manager.call;
   const [elapsed, setElapsed] = useState(0);
+  const [status, setStatus] = useState<CallScreenStatus>('connecting');
   const [connectError, setConnectError] = useState<string | null>(null);
-  const [connected, setConnected] = useState(activeCall !== null);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,8 +74,15 @@ export function ActiveCallScreen({
       activeCall?.callerNumber ?? '',
     ).then((result) => {
       if (cancelled) return;
-      setConnected(result.connected);
-      setConnectError(result.connected ? null : (result.message ?? null));
+      if (result.connected) {
+        setStatus('active');
+        setConnectError(null);
+      } else {
+        // RF-21: the manager asked the backend to apologise and hang up; the
+        // screen only reflects that the user's leg never came up.
+        setStatus('failed');
+        setConnectError(result.message ?? null);
+      }
     });
 
     return () => {
@@ -87,7 +106,7 @@ export function ActiveCallScreen({
     return () => clearInterval(timer);
   }, [activeCall]);
 
-  if (connectError) {
+  if (status === 'failed') {
     return (
       <View style={styles.centered}>
         <Text testID="active-call-error" style={styles.error}>
@@ -97,10 +116,14 @@ export function ActiveCallScreen({
     );
   }
 
-  if (!activeCall) {
+  // RF-22: never present an active call, or its controls, before the connection
+  // is established.
+  if (status === 'connecting' || !activeCall) {
     return (
       <View style={styles.centered}>
-        <ActivityPlaceholder />
+        <Text testID="active-call-connecting" style={styles.number}>
+          {CONNECTING_LABEL}
+        </Text>
       </View>
     );
   }
@@ -141,8 +164,6 @@ export function ActiveCallScreen({
           onPress={() => void manager.hangUp()}
         />
       </View>
-
-      {connected ? null : null}
 
       {onClose ? (
         <Pressable
@@ -190,10 +211,6 @@ function Control({
       </Text>
     </Pressable>
   );
-}
-
-function ActivityPlaceholder() {
-  return <Text style={styles.number}>Conectando…</Text>;
 }
 
 const styles = StyleSheet.create({

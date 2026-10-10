@@ -27,9 +27,23 @@ export type { ApiResponse } from './api/response';
 
 export type { EphemeralTelephonyToken } from './telephony/token';
 
+/** Spec 008 RF-1: the per-user realtime channel path, shared by both platforms. */
+export { REALTIME_PATH } from './telephony/realtime';
+
 export {
   CALL_STATUS_LABELS,
   callStatusLabel,
   formatCallDuration,
 } from './call/history';
 export type { CallHistoryItem } from './call/history';
+
+/** Spec 009: the answer-offer lifecycle shared by the API and the mobile client. */
+export {
+  ANSWER_ACTION_LABELS,
+  ANSWER_OFFER_DEADLINE_MS,
+} from './call/answer-offer';
+export type {
+  AnswerOffer,
+  AnswerOfferState,
+  AnswerAction,
+} from './call/answer-offer';

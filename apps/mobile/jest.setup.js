@@ -1,13 +1,20 @@
 /**
- * Global Jest mock for `react-native-safe-area-context`.
+ * Global Jest mocks.
  *
- * The screens read top insets with `useSafeAreaInsets` and the app mounts a
- * `SafeAreaProvider`. jest-expo's preset auto-mocks the library's *native*
- * TurboModules, but the JS hooks (`useSafeAreaInsets`) still read a React
- * context that only a provider supplies — without one they throw
+ * `react-native-safe-area-context`: the screens read top insets with
+ * `useSafeAreaInsets` and the app mounts a `SafeAreaProvider`. jest-expo's preset
+ * auto-mocks the library's *native* TurboModules, but the JS hooks still read a
+ * React context that only a provider supplies — without one they throw
  * `NO_INSETS_ERROR`. Specs render screens directly (no provider), so the module
  * is mocked here instead: values are fixture-constant and never trigger the
  * native path, keeping the render tests deterministic.
+ *
+ * `@react-native-firebase/messaging` (v26 modular API): a native module that
+ * jest-expo cannot load. The JS code calls the named functions (`getMessaging()`,
+ * `getToken()`, `onTokenRefresh()`, `setBackgroundMessageHandler()`), so the mock
+ * exposes those as inert jest.fn stubs: `getToken` resolves to `null` (no token
+ * to register) and the subscription setters return no-op unsubscribers. Specs
+ * that assert behaviour instrument these stubs or inject their own port.
  */
 const { jest } = require('@jest/globals');
 
@@ -30,3 +37,17 @@ jest.mock('react-native-safe-area-context', () => {
     initialWindowMetrics: { insets, frame },
   };
 });
+
+jest.mock('@react-native-firebase/messaging', () => ({
+  __esModule: true,
+  getMessaging: jest.fn(() => ({ __mockMessaging: true })),
+  getToken: jest.fn(async () => null),
+  onTokenRefresh: jest.fn(() => () => {}),
+  setBackgroundMessageHandler: jest.fn(),
+  onMessage: jest.fn(() => () => {}),
+}));
+
+jest.mock('@react-native-firebase/app', () => ({
+  __esModule: true,
+  getApp: jest.fn(() => ({ __mockApp: true })),
+}));

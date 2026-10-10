@@ -18,6 +18,9 @@ expo-env.d.ts
 *.key
 *.mobileprovision
 
+# Firebase config: per-project, supplied per environment (see docs/fcm-setup.md)
+google-services.json
+
 # Metro
 .metro-health-check*
 

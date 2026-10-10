@@ -4,6 +4,8 @@ import {
 } from '../../services/audio/audio-route-manager';
 import {
   WebRtcCallManager,
+  type ForegroundCallPort,
+  type TakeoverFailurePort,
   type VoiceSessionPort,
   type VoiceSessionState,
 } from './webrtc-call-manager';
@@ -43,15 +45,32 @@ function audioPort(): jest.Mocked<AudioRoutePort> {
   };
 }
 
+function failurePort(): jest.Mocked<TakeoverFailurePort> {
+  return {
+    apologyAndTerminate: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+function foregroundPort(): jest.Mocked<ForegroundCallPort> {
+  return {
+    start: jest.fn().mockResolvedValue(undefined),
+    stop: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
 function harness(options: {
   session?: jest.Mocked<VoiceSessionPort>;
   audio?: AudioRoutePort;
+  failure?: jest.Mocked<TakeoverFailurePort>;
+  foreground?: jest.Mocked<ForegroundCallPort>;
 } = {}) {
   // Typed as mocked so the tests can drive rejections and assert calls.
   const voice: jest.Mocked<VoiceSessionPort> = options.session ?? session();
   const audio = options.audio ?? audioPort();
-  const manager = new WebRtcCallManager(voice, audio);
-  return { manager, voice, audio };
+  const failure = options.failure ?? failurePort();
+  const foreground = options.foreground ?? foregroundPort();
+  const manager = new WebRtcCallManager(voice, audio, failure, foreground);
+  return { manager, voice, audio, failure, foreground };
 }
 
 describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-15)', () => {
@@ -339,6 +358,74 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
       expect(manager.isReceivingAudio).toBe(false);
     });
+  });
+});
+
+describe('WebRtcCallManager (Spec 009 RF-20, RF-21, RF-22)', () => {
+  it('records the call only once the session reports connected (RF-22)', async () => {
+    const voice = session();
+    // connect() resolves, but the media path never comes up.
+    voice.connect.mockImplementation(async () => undefined);
+    voice.getState.mockReturnValue({ connectionState: 'connecting', localTracksEnabled: false });
+    const { manager, failure } = harness({ session: voice });
+
+    const result = await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+
+    expect(result.connected).toBe(false);
+    expect(manager.call).toBeNull();
+    expect(failure.apologyAndTerminate).toHaveBeenCalledWith(CALL_ID, false);
+  });
+
+  it('asks the backend to apologise and hang up when the handshake fails (RF-21)', async () => {
+    const voice = session();
+    voice.connect.mockRejectedValue(new Error('handshake failed'));
+    const { manager, failure } = harness({ session: voice });
+
+    const result = await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+
+    expect(result.connected).toBe(false);
+    // No media path existed, so the termination carries no apology.
+    expect(failure.apologyAndTerminate).toHaveBeenCalledWith(CALL_ID, false);
+    expect(manager.call).toBeNull();
+  });
+
+  it('starts the foreground service for an answered call (RF-20)', async () => {
+    const { manager, foreground } = harness();
+
+    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+
+    expect(foreground.start).toHaveBeenCalledWith(
+      expect.objectContaining({ callControlId: CALL_ID, callerNumber: CALLER }),
+    );
+  });
+
+  it('releases the foreground service, route, and session together (RF-18, RF-20)', async () => {
+    const { manager, voice, audio, foreground } = harness();
+    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+
+    await manager.hangUp();
+
+    expect(foreground.stop).toHaveBeenCalledTimes(1);
+    expect(audio.setSpeakerEnabled).toHaveBeenLastCalledWith(false);
+    expect(voice.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the foreground service when the caller hangs up first (RF-13, RF-20)', async () => {
+    const { manager, foreground } = harness();
+    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+
+    await manager.notifyCallerEnded();
+
+    expect(foreground.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the foreground service when the network drops (RF-14, RF-20)', async () => {
+    const { manager, foreground } = harness();
+    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+
+    await manager.notifyNetworkDropped();
+
+    expect(foreground.stop).toHaveBeenCalledTimes(1);
   });
 });
 

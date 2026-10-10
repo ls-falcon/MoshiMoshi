@@ -5,7 +5,7 @@ const USER = 7;
 const CALLER = '+51987654343';
 
 function harness() {
-  const signalPort = { emitTakeoverAvailable: jest.fn().mockResolvedValue(undefined) };
+  const signalPort = { emitTakeoverAvailable: jest.fn().mockResolvedValue(true) };
   const pushPort = { dispatchHighPriority: jest.fn().mockResolvedValue(true) };
 
   const service = new TakeoverNotificationService(signalPort, pushPort);
@@ -30,6 +30,12 @@ describe('TakeoverNotificationService (Spec 008 RF-1)', () => {
         expect.objectContaining({ callControlId: CALL_ID, userId: USER, callerNumber: CALLER }),
       );
       expect(pushPort.dispatchHighPriority).toHaveBeenCalledTimes(1);
+      // The recipient is addressed by userId; the device token is server-side
+      // state (Spec 009 RF-16), so it is never part of the wire payload.
+      expect(pushPort.dispatchHighPriority).toHaveBeenCalledWith(
+        USER,
+        expect.objectContaining({ data: expect.objectContaining({ callControlId: CALL_ID }) }),
+      );
     });
 
     it('signals the connected client within 50 ms (task Done when)', async () => {
@@ -47,11 +53,27 @@ describe('TakeoverNotificationService (Spec 008 RF-1)', () => {
       expect(Date.now() - started).toBeLessThan(50);
     });
 
-    it('still pushes when the realtime channel has no connected client', async () => {
+    it('reports signalled=false when no client is connected', async () => {
       // The foreground fast path failing must not cost the background path; a
       // locked device has no socket, and that is exactly when push matters.
       const { service, signalPort, pushPort } = harness();
-      signalPort.emitTakeoverAvailable.mockRejectedValue(new Error('no socket'));
+      signalPort.emitTakeoverAvailable.mockResolvedValue(false);
+
+      const result = await service.notifyTakeoverAvailable({
+        callControlId: CALL_ID,
+        userId: USER,
+        callerNumber: CALLER,
+        startedAtMs: Date.now(),
+      });
+
+      expect(result.signalled).toBe(false);
+      expect(result.pushed).toBe(true);
+      expect(pushPort.dispatchHighPriority).toHaveBeenCalled();
+    });
+
+    it('reports signalled=false and still pushes when the channel throws', async () => {
+      const { service, signalPort, pushPort } = harness();
+      signalPort.emitTakeoverAvailable.mockRejectedValue(new Error('socket gone'));
 
       const result = await service.notifyTakeoverAvailable({
         callControlId: CALL_ID,
@@ -129,6 +151,8 @@ describe('TakeoverNotificationService (Spec 008 RF-1)', () => {
         callControlId: CALL_ID,
         callerNumber: CALLER,
         startedAtMs: 1234,
+        deadlineAt: 1234 + 15_000,
+        actions: { answer: 'answer', decline: 'decline' },
       });
     });
 
@@ -143,6 +167,47 @@ describe('TakeoverNotificationService (Spec 008 RF-1)', () => {
       const payload = BuildTakeoverPushPayload();
 
       expect(payload.data.type).toBe('active_call_takeover');
+    });
+
+    it('carries exactly one Answer and one Decline action (RF-10)', () => {
+      const payload = BuildTakeoverPushPayload();
+
+      expect(Object.keys(payload.data.actions).sort()).toEqual(['answer', 'decline']);
+    });
+
+    it('carries the offer deadline and no credential material (Spec 009 RF-8)', () => {
+      const payload = BuildTakeoverPushPayload({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1_000,
+        deadlineAtMs: 16_000,
+      });
+
+      expect(payload.data.deadlineAt).toBe(16_000);
+      const serialized = JSON.stringify(payload).toLowerCase();
+      expect(serialized).not.toContain('token');
+      expect(serialized).not.toContain('secret');
+    });
+
+    it('derives the deadline from the offer window when none is supplied (RF-24)', () => {
+      const payload = BuildTakeoverPushPayload({ startedAtMs: 5_000 });
+
+      expect(payload.data.deadlineAt).toBe(5_000 + 15_000);
+    });
+
+    it('dispatches within the 2-second budget from the human verdict (RF-23)', async () => {
+      const { service, pushPort } = harness();
+
+      const started = Date.now();
+      await service.notifyTakeoverAvailable({
+        callControlId: CALL_ID,
+        userId: USER,
+        callerNumber: CALLER,
+        startedAtMs: Date.now(),
+      });
+
+      expect(pushPort.dispatchHighPriority).toHaveBeenCalled();
+      expect(Date.now() - started).toBeLessThan(2000);
     });
   });
 

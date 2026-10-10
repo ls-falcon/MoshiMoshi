@@ -1,13 +1,15 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ANSWER_OFFER_DEADLINE_MS } from '@moshimoshi/shared';
 
 /**
  * Spec 008 RF-1: offering the user a takeover of a screened call.
  *
  * ## Two channels, because neither alone is sufficient
  *
- * The **foreground fast path** is a realtime signal to the app's open WebSocket.
- * It is near-instant, but it only exists while the app is connected, which
- * excludes exactly the case RF-1 cares about most: a locked device.
+ * The **foreground fast path** is a realtime signal to the app's open WebSocket
+ * (Spec 008 RF-1, owned by `RealtimeServer`). It is near-instant, but it only
+ * exists while the app is connected, which excludes exactly the case RF-1 cares
+ * about most: a locked device.
  *
  * The **background path** is a high-priority FCM data message. It reaches a
  * locked device and launches the full-screen incoming-call intent, but it costs a
@@ -19,10 +21,10 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
  *
  * ## No new dependency
  *
- * Both channels are ports. The realtime one is delivered through the existing
- * in-process event surface rather than a new WebSocket server, and the FCM one is
- * a dispatcher interface. The FCM payload builder is a pure exported function so
- * its shape — priority, TTL, data-only — is verifiable without a device.
+ * Both channels are ports. The realtime one is an interface the WebSocket server
+ * implements; the FCM one is a dispatcher interface. The FCM payload builder is a
+ * pure exported function so its shape — priority, TTL, data-only — is verifiable
+ * without a device.
  */
 
 /** The realtime signal delivered to a connected client. */
@@ -31,11 +33,23 @@ export interface TakeoverSignal {
   userId: number;
   callerNumber: string;
   startedAtMs: number;
+  /**
+   * Spec 009 RF-8, RF-24: the instant the offer expires. Optional so a caller
+   * that predates the deadline contract still gets a valid payload; the builder
+   * falls back to `startedAtMs + ANSWER_OFFER_DEADLINE_MS`.
+   */
+  deadlineAtMs?: number;
 }
 
-/** Foreground fast path. */
+/** Foreground fast path. Resolves true when at least one client received it. */
 export interface TakeoverSignalPort {
-  emitTakeoverAvailable(signal: TakeoverSignal): Promise<void>;
+  emitTakeoverAvailable(signal: TakeoverSignal): Promise<boolean>;
+}
+
+/** The two action identifiers the notification offers (RF-10). */
+export interface TakeoverPushActions {
+  answer: 'answer';
+  decline: 'decline';
 }
 
 /** The FCM data payload shape. */
@@ -45,6 +59,10 @@ export interface TakeoverPushPayload {
     callControlId: string;
     callerNumber: string;
     startedAtMs: number;
+    /** Spec 009 RF-8: epoch milliseconds at which the offer expires. */
+    deadlineAt: number;
+    /** Spec 009 RF-10: exactly one Answer and one Decline. */
+    actions: TakeoverPushActions;
   };
   android: {
     priority: 'high';
@@ -53,9 +71,15 @@ export interface TakeoverPushPayload {
   };
 }
 
-/** Background path. */
+/**
+ * Background path.
+ *
+ * The recipient is addressed by `userId`, not carried in the payload: the device
+ * token is server-side state (Spec 009 RF-16), so the payload stays a pure wire
+ * contract with nothing about which account owns it.
+ */
 export interface TakeoverPushPort {
-  dispatchHighPriority(payload: TakeoverPushPayload): Promise<boolean>;
+  dispatchHighPriority(userId: number, payload: TakeoverPushPayload): Promise<boolean>;
 }
 
 export const TAKEOVER_SIGNAL_PORT = Symbol('TAKEOVER_SIGNAL_PORT');
@@ -66,20 +90,29 @@ export const TAKEOVER_PUSH_PORT = Symbol('TAKEOVER_PUSH_PORT');
  *
  * `ttl: 0` is deliberate. A takeover prompt for a call that ended ten minutes
  * ago is worse than no prompt at all: it would offer the user a call that no
- * longer exists. Zero means "deliver immediately or drop".
+ * longer exists. Zero means "deliver now or never".
  *
  * Data-only, with no `notification` block, so the app's own full-screen intent
  * (Task 3) presents the UI rather than competing with a system notification.
+ *
+ * Spec 009 RF-6, RF-10: the payload also carries the offer's `deadlineAt` and the
+ * two action identifiers, so the device can render both buttons and refuse to
+ * answer after the window. It stays free of credential material.
  */
 export function BuildTakeoverPushPayload(
-  signal?: Pick<TakeoverSignal, 'callControlId' | 'callerNumber' | 'startedAtMs'>,
+  signal?: Partial<
+    Pick<TakeoverSignal, 'callControlId' | 'callerNumber' | 'startedAtMs' | 'deadlineAtMs'>
+  >,
 ): TakeoverPushPayload {
+  const startedAtMs = signal?.startedAtMs ?? 0;
   return {
     data: {
       type: 'active_call_takeover',
       callControlId: signal?.callControlId ?? '',
       callerNumber: signal?.callerNumber ?? '',
-      startedAtMs: signal?.startedAtMs ?? 0,
+      startedAtMs,
+      deadlineAt: signal?.deadlineAtMs ?? startedAtMs + ANSWER_OFFER_DEADLINE_MS,
+      actions: { answer: 'answer', decline: 'decline' },
     },
     android: {
       priority: 'high',
@@ -133,8 +166,7 @@ export class TakeoverNotificationService {
 
   private async attemptSignal(signal: TakeoverSignal): Promise<boolean> {
     try {
-      await this.signalPort.emitTakeoverAvailable(signal);
-      return true;
+      return await this.signalPort.emitTakeoverAvailable(signal);
     } catch (error) {
       // Expected whenever the app is not connected, which is the normal state
       // of a locked device. Logged, never rethrown.
@@ -148,10 +180,12 @@ export class TakeoverNotificationService {
   private async attemptPush(signal: TakeoverSignal): Promise<boolean> {
     try {
       return await this.pushPort.dispatchHighPriority(
+        signal.userId,
         BuildTakeoverPushPayload({
           callControlId: signal.callControlId,
           callerNumber: signal.callerNumber,
           startedAtMs: signal.startedAtMs,
+          deadlineAtMs: signal.deadlineAtMs,
         }),
       );
     } catch (error) {

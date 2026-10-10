@@ -44,6 +44,43 @@ export interface VoiceSessionPort {
   on(event: string, handler: (...args: never[]) => void): void;
 }
 
+/**
+ * Spec 009 RF-21: after Answer, the caller is apologised to and the call is
+ * terminated when the user's leg cannot be established.
+ *
+ * The caller leg belongs to the backend, not the device, so the apology is
+ * requested over the network rather than played here. `audioEstablished` is
+ * false when the media path never came up, in which case the spec degrades to a
+ * silent termination (spec.md edge case) instead of an apology nobody can hear.
+ */
+export interface TakeoverFailurePort {
+  apologyAndTerminate(callControlId: string, audioEstablished: boolean): Promise<void>;
+}
+
+/**
+ * Spec 009 RF-20: keeps an answered call alive while the device is locked.
+ *
+ * Android needs a foreground service with an ongoing notification; the native
+ * side is a config-plugin/module concern (as with every other port here), so the
+ * device only owns the policy of starting it on connect and stopping it on every
+ * exit.
+ */
+export interface ForegroundCallPort {
+  start(call: ActiveCall): Promise<void>;
+  stop(): Promise<void>;
+}
+
+/** No-op wiring for tests and builds without the native transports. */
+export const NOOP_TAKEOVER_FAILURE: TakeoverFailurePort = {
+  apologyAndTerminate: async () => undefined,
+};
+
+/** No-op wiring for tests and builds without the foreground service. */
+export const NOOP_FOREGROUND_CALL: ForegroundCallPort = {
+  start: async () => undefined,
+  stop: async () => undefined,
+};
+
 /** The live call, as the UI needs it (RF-6). */
 export interface ActiveCall {
   callControlId: string;
@@ -83,10 +120,13 @@ export class WebRtcCallManager {
   constructor(
     private readonly session: VoiceSessionPort,
     audioPort: AudioRoutePort,
+    private readonly failure: TakeoverFailurePort = NOOP_TAKEOVER_FAILURE,
+    private readonly foreground: ForegroundCallPort = NOOP_FOREGROUND_CALL,
   ) {
     this.audio = new AudioRouteManager(audioPort);
-    // The SDK callbacks are synchronous, so these fire-and-forget internally.
-    // The methods stay awaitable so a caller (and the tests) can observe teardown.
+    // The SDK fires these from native threads, so they are fire-and-forget
+    // internally. The methods stay awaitable so a caller (and the tests) can
+    // observe teardown.
     this.session.onRemoteEnded(() => void this.notifyCallerEnded());
     this.session.onNetworkDropped(() => void this.notifyNetworkDropped());
   }
@@ -135,10 +175,14 @@ export class WebRtcCallManager {
   }
 
   /**
-   * RF-3, RF-5, RF-17: accept the takeover prompt and connect.
+   * RF-3, RF-5, RF-17, RF-22: accept the takeover prompt and connect.
    *
-   * A rejected token leaves no call behind, so the UI cannot show a call that was
-   * never established.
+   * The call is only recorded as active once the native session reports
+   * `connected`. A rejection, or a `connect()` that resolves without a live
+   * media path, leaves no call behind, so the UI cannot show a call that was
+   * never established. A failed connect asks the backend to apologise to the
+   * caller and hang up (RF-21); since no media path existed, that termination is
+   * silent.
    */
   async acceptTakeover(
     callControlId: string,
@@ -148,10 +192,17 @@ export class WebRtcCallManager {
     this.endBanner = null;
     this.endReason = null;
 
+    let connected = false;
     try {
       await this.session.connect();
+      connected = this.session.getState().connectionState === 'connected';
     } catch {
+      connected = false;
+    }
+
+    if (!connected) {
       this.active = null;
+      await this.failure.apologyAndTerminate(callControlId, false);
       return { connected: false, message: CONNECT_FAILED_MESSAGE };
     }
 
@@ -162,6 +213,9 @@ export class WebRtcCallManager {
     };
     this.muted = false;
     this.speakerOn = false;
+
+    // RF-20: an answered call survives screen-lock through a foreground service.
+    await this.foreground.start(this.active);
 
     return { connected: true };
   }
@@ -216,13 +270,18 @@ export class WebRtcCallManager {
   /**
    * Common teardown.
    *
-   * The audio route is returned to the earpiece first so a call that ends with
-   * the speaker on does not leave the next one playing out of the loudspeaker.
+   * Every resource the call acquired is released here: the foreground service is
+   * stopped (RF-20), the audio route is returned to the earpiece (so a call that
+   * ends with the speaker on does not leave the next one playing out of the
+   * loudspeaker), and the native session is disconnected, which drops the local
+   * audio track (RF-18). This is the single exit for user hangup, caller hangup
+   * and network drop, so no audio can outlive the call.
    */
   private async teardown(): Promise<void> {
     this.active = null;
     this.muted = false;
     this.speakerOn = false;
+    await this.foreground.stop();
     await this.audio.setSpeakerEnabled(false);
     await this.session.disconnect();
   }

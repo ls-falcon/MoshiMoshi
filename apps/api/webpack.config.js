@@ -29,6 +29,15 @@ module.exports = {
         'argon2',
         'bcrypt',
         '.prisma',
+        // `@nestjs/core` transitively pulls in `@nestjs/websockets`, whose
+        // `SocketModule.initializeAdapter` statically requires the Socket.IO
+        // adapter as its default. That branch only runs when a provider carries
+        // `@WebSocketGateway` metadata, and this app registers no gateway (the
+        // media transport owns its own `ws` server), so the package is never
+        // loaded at runtime. Webpack still resolves the literal `require`, so it
+        // must exist or be external; marking it external keeps it out of the
+        // bundle while leaving the never-taken fallback path intact.
+        '@nestjs/platform-socket.io',
       ].some((mod) => request === mod || request.startsWith(`${mod}/`));
 
       if (external) return callback(null, `commonjs ${request}`);

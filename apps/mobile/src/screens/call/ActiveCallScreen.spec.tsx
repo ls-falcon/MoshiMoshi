@@ -1,7 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { ActiveCallScreen } from './ActiveCallScreen';
-import type { WebRtcCallManager } from '../../services/telephony/webrtc-call-manager';
+import type {
+  TakeoverResult,
+  WebRtcCallManager,
+} from '../../services/telephony/webrtc-call-manager';
 
 const CALL_ID = 'v3:ui-1';
 const CALLER = '+51987654343';
@@ -14,7 +17,7 @@ function managerStub(overrides: Partial<WebRtcCallManager> = {}) {
     toggleSpeaker: jest.fn().mockResolvedValue(undefined),
     hangUp: jest.fn().mockResolvedValue(undefined),
     notifyCallerEnded: jest.fn().mockResolvedValue(undefined),
-        // Anchored to the frozen clock so the timer starts at 00:00 rather than at the epoch.
+    // Anchored to the frozen clock so the timer starts at 00:00 rather than at the epoch.
     call: { callControlId: CALL_ID, callerNumber: CALLER, startedAtMs: Date.now() },
     isMuted: false,
     isSpeakerOn: false,
@@ -48,16 +51,44 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
       expect(manager.acceptTakeover).toHaveBeenCalledWith(CALL_ID, TOKEN, CALLER);
     });
 
-    it('shows the Spanish in-call label (RF-20)', () => {
+    it('shows the Spanish in-call label once connected (RF-20)', async () => {
       render(<ActiveCallScreen manager={managerStub()} accessToken={TOKEN} />);
 
-      expect(screen.getByText('Llamada en curso')).toBeTruthy();
+      await waitFor(() => expect(screen.getByText('Llamada en curso')).toBeTruthy());
     });
 
-    it('renders the normalized E.164 caller number (RF-6)', () => {
+    it('renders the normalized E.164 caller number (RF-6)', async () => {
       render(<ActiveCallScreen manager={managerStub()} accessToken={TOKEN} />);
 
-      expect(screen.getByText(CALLER)).toBeTruthy();
+      await waitFor(() => expect(screen.getByText(CALLER)).toBeTruthy());
+    });
+  });
+
+  describe('connected state honesty (Spec 009 RF-22)', () => {
+    it('does not present the call as active before the connection is established', async () => {
+      let connectResolve: ((result: TakeoverResult) => void) | undefined;
+      const manager = managerStub({
+        acceptTakeover: jest.fn(
+          () =>
+            new Promise<TakeoverResult>((resolve) => {
+              connectResolve = resolve;
+            }),
+        ),
+      });
+
+      render(<ActiveCallScreen manager={manager} accessToken={TOKEN} />);
+
+      // The connection has not resolved yet, so neither the in-call label nor a
+      // single control is on screen.
+      expect(screen.getByTestId('active-call-connecting')).toBeTruthy();
+      expect(screen.queryByText('Llamada en curso')).toBeNull();
+      expect(screen.queryByTestId('active-call-hangup')).toBeNull();
+
+      await act(async () => {
+        connectResolve?.({ connected: true });
+      });
+
+      await waitFor(() => expect(screen.getByTestId('active-call-hangup')).toBeTruthy());
     });
   });
 
@@ -65,6 +96,7 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
     it('starts at 00:00 and counts up every second', async () => {
       render(<ActiveCallScreen manager={managerStub()} accessToken={TOKEN} />);
 
+      await waitFor(() => expect(screen.getByTestId('active-call-duration')).toBeTruthy());
       expect(screen.getByTestId('active-call-duration').props.children).toBe('00:00');
 
       act(() => {
@@ -79,6 +111,8 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
     it('keeps counting past a minute (RF-6)', async () => {
       render(<ActiveCallScreen manager={managerStub()} accessToken={TOKEN} />);
 
+      await waitFor(() => expect(screen.getByTestId('active-call-duration')).toBeTruthy());
+
       act(() => {
         jest.advanceTimersByTime(3_725_000);
       });
@@ -89,19 +123,19 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
     });
   });
 
-  describe('controls (RF-7, RF-9, RF-11, RF-20)', () => {
-    it('offers mute, speaker and hangup (RF-7, RF-9)', () => {
+  describe('controls (RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', () => {
+    it('offers the three controls once connected (RF-7, RF-9, RF-11)', async () => {
       render(<ActiveCallScreen manager={managerStub()} accessToken={TOKEN} />);
 
-      expect(screen.getByTestId('active-call-mute')).toBeTruthy();
+      await waitFor(() => expect(screen.getByTestId('active-call-mute')).toBeTruthy());
       expect(screen.getByTestId('active-call-speaker')).toBeTruthy();
       expect(screen.getByTestId('active-call-hangup')).toBeTruthy();
     });
 
-    it('labels every control in Spanish (RF-20)', () => {
+    it('labels every control in Spanish (RF-20)', async () => {
       render(<ActiveCallScreen manager={managerStub()} accessToken={TOKEN} />);
 
-      expect(screen.getByText('Silenciar')).toBeTruthy();
+      await waitFor(() => expect(screen.getByText('Silenciar')).toBeTruthy());
       expect(screen.getByText('Altavoz')).toBeTruthy();
       expect(screen.getByText('Colgar')).toBeTruthy();
     });
@@ -109,6 +143,8 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
     it('delegates each control to the manager', async () => {
       const manager = managerStub();
       render(<ActiveCallScreen manager={manager} accessToken={TOKEN} />);
+
+      await waitFor(() => expect(screen.getByTestId('active-call-mute')).toBeTruthy());
 
       fireEvent.press(screen.getByTestId('active-call-mute'));
       fireEvent.press(screen.getByTestId('active-call-speaker'));
@@ -119,7 +155,7 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
       expect(manager.hangUp).toHaveBeenCalled();
     });
 
-    it('reflects the muted state in the control label (RF-16)', () => {
+    it('reflects the muted state in the control label (RF-16)', async () => {
       render(
         <ActiveCallScreen
           manager={managerStub({ isMuted: true, muteLabel: 'Desactivar silencio' } as never)}
@@ -127,12 +163,12 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
         />,
       );
 
-      expect(screen.getByText('Desactivar silencio')).toBeTruthy();
+      await waitFor(() => expect(screen.getByText('Desactivar silencio')).toBeTruthy());
     });
   });
 
   describe('termination notices (RF-13, RF-14, RF-20)', () => {
-    it('shows the caller-ended banner in Spanish (RF-13, RF-20)', () => {
+    it('shows the caller-ended banner in Spanish (RF-13, RF-20)', async () => {
       render(
         <ActiveCallScreen
           manager={managerStub({ banner: 'El interlocutor ha finalizado la llamada' } as never)}
@@ -140,12 +176,12 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
         />,
       );
 
-      expect(
-        screen.getByText('El interlocutor ha finalizado la llamada'),
-      ).toBeTruthy();
+      await waitFor(() =>
+        expect(screen.getByText('El interlocutor ha finalizado la llamada')).toBeTruthy(),
+      );
     });
 
-    it('shows the network-drop banner in Spanish (RF-14, RF-20)', () => {
+    it('shows the network-drop banner in Spanish (RF-14, RF-20)', async () => {
       render(
         <ActiveCallScreen
           manager={managerStub({ banner: 'Llamada finalizada por pérdida de red' } as never)}
@@ -153,10 +189,12 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
         />,
       );
 
-      expect(screen.getByText('Llamada finalizada por pérdida de red')).toBeTruthy();
+      await waitFor(() =>
+        expect(screen.getByText('Llamada finalizada por pérdida de red')).toBeTruthy(),
+      );
     });
 
-    it('invites the user back when the call ends (RF-13)', () => {
+    it('invites the user back when the call ends (RF-13)', async () => {
       const onClose = jest.fn();
       render(
         <ActiveCallScreen
@@ -166,13 +204,14 @@ describe('ActiveCallScreen (Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20)', ()
         />,
       );
 
+      await waitFor(() => expect(screen.getByTestId('active-call-close-button')).toBeTruthy());
       fireEvent.press(screen.getByTestId('active-call-close-button'));
 
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
 
-  describe('connect failure (RF-5)', () => {
+  describe('connect failure (Spec 009 RF-21)', () => {
     it('shows a Spanish failure notice and no controls', async () => {
       const manager = managerStub({
         acceptTakeover: jest.fn().mockResolvedValue({

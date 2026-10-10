@@ -4,6 +4,7 @@ import '../support/test-env';
 
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import type { WebSocket } from 'ws';
 
 import { AppModule } from '../../src/app.module';
 import { VALIDATION_PIPE_OPTIONS } from '../../src/common/validation-pipe.options';
@@ -21,6 +22,7 @@ import {
   TakeoverNotificationService,
 } from '../../src/modules/telephony/services/takeover-notification.service';
 import { VoiceBridgeService } from '../../src/modules/telephony/services/voice-bridge.service';
+import { RealtimeServer } from '../../src/modules/telephony/realtime.server';
 import { SilenceDetectionService } from '../../src/modules/audio/services/silence-detection.service';
 import {
 } from '../../src/modules/telephony/services/voice-bridge.service';
@@ -160,8 +162,21 @@ describe('Spec 008 active call controls (e2e)', () => {
   });
 
   describe('takeover dispatch (RF-1)', () => {
-    it('announces the call on both channels once voice is confirmed', async () => {
+    it('delivers the takeover frame to a connected user once voice is confirmed', async () => {
       const notifier = app.get(TakeoverNotificationService);
+      const realtime = app.get(RealtimeServer);
+      const sent: string[] = [];
+      const socket = {
+        OPEN: 1,
+        readyState: 1,
+        send: (payload: string): void => {
+          sent.push(payload);
+        },
+        on: (): void => undefined,
+        close: (): void => undefined,
+        terminate: (): void => undefined,
+      };
+      realtime.handleConnection(socket as unknown as WebSocket, userId);
 
       const result = await notifier.notifyTakeoverAvailable({
         callControlId: CALL_CONTROL_ID,
@@ -171,6 +186,11 @@ describe('Spec 008 active call controls (e2e)', () => {
       });
 
       expect(result.signalled).toBe(true);
+      expect(JSON.parse(sent[0] ?? '{}')).toMatchObject({
+        type: 'active_call_takeover',
+        callControlId: CALL_CONTROL_ID,
+        callerNumber: ORIGIN_NUMBER,
+      });
     });
 
     it('builds a high-priority, zero-TTL data-only payload', async () => {

@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { MEDIA_STREAM_TOKEN_ENV } from '../media-stream.constants';
+
 /** Telnyx Call Control reject causes used by the routing guard. */
 export type RejectCause = 'USER_BUSY' | 'CALL_REJECTED';
 
@@ -53,20 +55,35 @@ export class TelnyxCallControlService {
    * Spec 005 RF-1: `POST /v2/calls/{call_control_id}/actions/streaming_start`.
    *
    * Telnyx connects back to `streamUrl` over WebSocket and pushes media there,
-   * so the URL must be reachable from the public internet and must not carry a
-   * credential (AGENTS.md 2.4); the stream is authenticated by the call control
-   * id itself.
+   * so the URL must be reachable from the public internet. The socket is
+   * authenticated with a shared secret (`stream_auth_token`), not by the call
+   * control id: the id is visible in call events, and the media URL is public.
+   *
+   * `stream_track` is inbound only. Media streaming is a passive fork, so it does
+   * not need to carry audio towards Telnyx to keep the call alive, and requesting
+   * the outbound leg would mix our own (currently silent) playback into the audio
+   * the silence gate scores.
+   *
+   * `stream_codec: 'L16'` is required, not cosmetic: it is 16-bit linear PCM, the
+   * format {@link VadProcessorService} and the robocall DSP decode. Telnyx's
+   * default is PCMU (8-bit mu-law at 8 kHz), which those decoders would read as
+   * noise.
    *
    * @returns true when Telnyx accepted the command, false on any failure.
    */
   async startStreaming(callControlId: string, streamUrl: string): Promise<boolean> {
-    return this.postAction(callControlId, 'streaming_start', {
+    const body: Record<string, unknown> = {
       stream_url: streamUrl,
-      // Bidirectional is required: the stream carries media towards Telnyx as
-      // well, which is how an accepted call is actually kept alive.
-      stream_track: 'both_tracks',
-      stream_bidirectional: 'inbound',
-    });
+      stream_track: 'inbound_track',
+      stream_codec: 'L16',
+    };
+
+    const authToken = this.configService.get<string>(MEDIA_STREAM_TOKEN_ENV);
+    if (authToken) {
+      body.stream_auth_token = authToken;
+    }
+
+    return this.postAction(callControlId, 'streaming_start', body);
   }
 
   /**

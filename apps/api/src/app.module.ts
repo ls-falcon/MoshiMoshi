@@ -10,9 +10,9 @@ import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
-    // Reads .env for DATABASE_URL, TELNYX_API_KEY, TELNYX_VERIFY_PROFILE_ID,
-    // and DEFAULT_COUNTRY_CODE. Secrets stay in the environment and are never
-    // bundled into the build (AGENTS.md 2.4).
+    // Reads .env for DATABASE_URL, TELNYX_API_KEY, and DEFAULT_COUNTRY_CODE.
+    // Secrets stay in the environment and are never bundled into the build
+    // (AGENTS.md 2.4).
     //
     // envFilePath is explicit on purpose. The default is ['.env'] resolved
     // against process.cwd(), and `pnpm --filter @moshimoshi/api` runs with cwd

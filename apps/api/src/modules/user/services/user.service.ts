@@ -34,4 +34,32 @@ export class UserService {
       });
     });
   }
+
+  /**
+   * Stores the device's FCM registration token (Spec 009 RF-13, RF-16).
+   *
+   * One token per user, so a re-registration overwrites the previous device: the
+   * schema deliberately models a single device (AGENTS.md §5), and a second
+   * device replacing the first is the correct reading of "at most one owner". The
+   * backend never returns this value to a client.
+   */
+  async registerDeviceToken(userId: number, fcmToken: string): Promise<void> {
+    await this.prisma.user.update({
+      where: { user_id: userId },
+      data: { fcm_token: fcmToken },
+    });
+  }
+
+  /**
+   * Forgets the device's token, so the account is undeliverable again.
+   *
+   * Called on sign-out: a token left behind would keep pushing calls to a device
+   * the user has left, and RF-16 treats "no token" as unreachable.
+   */
+  async clearDeviceToken(userId: number): Promise<void> {
+    await this.prisma.user.update({
+      where: { user_id: userId },
+      data: { fcm_token: null },
+    });
+  }
 }

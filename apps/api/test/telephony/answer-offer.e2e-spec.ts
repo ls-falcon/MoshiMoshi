@@ -1,0 +1,416 @@
+// Must be imported before AppModule: it seeds JWT_SECRET and the Telnyx vars.
+import '../support/telnyx-webhook-key';
+import '../support/test-env';
+
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
+import type { WebSocket } from 'ws';
+
+import { AppModule } from '../../src/app.module';
+import { VALIDATION_PIPE_OPTIONS } from '../../src/common/validation-pipe.options';
+import { PrismaService } from '../../src/prisma/prisma.service';
+import { TokenService } from '../../src/modules/auth/services/token.service';
+import { CallComfortAudioService } from '../../src/modules/telephony/services/call-comfort-audio.service';
+import { RINGBACK_TONE_ENV } from '../../src/modules/telephony/services/call-comfort-audio.service';
+import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
+import { AnswerOfferRegistry } from '../../src/modules/telephony/services/answer-offer.registry';
+import { AnswerOfferService } from '../../src/modules/telephony/services/answer-offer.service';
+import { SCREENING_HANDOFF_PORT } from '../../src/modules/audio/services/robocall-detection.service';
+import { RealtimeServer } from '../../src/modules/telephony/realtime.server';
+import {
+  TELNYX_SIGNATURE_HEADER,
+  TELNYX_TIMESTAMP_HEADER,
+} from '../../src/modules/telephony/guards/telnyx-webhook.guard';
+import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
+
+/**
+ * Spec 009 integration suite (RF-1 through RF-28, backend half).
+ *
+ * Drives the offer lifecycle over the real HTTP stack: the port the acoustic
+ * stage hands a human verdict to, the answer and decline routes under the real
+ * JWT guard, the carrier commands through a faked Telnyx Call Control client, and
+ * the call-record verdicts in the in-memory database.
+ *
+ * The realtime and push transports are behind ports, so this suite asserts the
+ * *decisions* (offer, bridge, hang up, record) rather than the delivery of a
+ * WebSocket frame or an FCM message. Robocall suppression — that a ROBOCALL
+ * verdict never reaches the port — is owned by
+ * `robocall-detection.service.spec.ts`, which can drive raw audio frames; here
+ * the wiring that a human verdict lands on `AnswerOfferService` is asserted
+ * directly so the two halves meet.
+ */
+
+const WEBHOOK = '/webhooks/telnyx/call-control';
+const VIRTUAL_NUMBER = '+18005550100';
+const ORIGIN_NUMBER = '+51987654343';
+const CALL_CONTROL_ID = 'v3:offer-e2e-1';
+const SECOND_CONTROL_ID = 'v3:offer-e2e-2';
+const VALID_TOKEN = 'header.eyJleHAiOjk5OTk5OTk5OTk5fQ.sig';
+const USER_LEG_ID = 'v3:user-leg-1';
+
+class FakeCallControl {
+  readonly bridges: Array<{ callControlId: string; destination: string }> = [];
+  readonly playbacks: Array<{ callControlId: string; url: string }> = [];
+  readonly stopped: string[] = [];
+  readonly hangups: string[] = [];
+
+  async bridgeCall(callControlId: string, destination: string): Promise<boolean> {
+    this.bridges.push({ callControlId, destination });
+    return true;
+  }
+
+  async startPlayback(
+    callControlId: string,
+    options: { audioUrl: string; loop?: number },
+  ): Promise<boolean> {
+    this.playbacks.push({ callControlId, url: options.audioUrl });
+    return true;
+  }
+
+  async stopPlayback(callControlId: string): Promise<boolean> {
+    this.stopped.push(callControlId);
+    return true;
+  }
+
+  async hangupCall(callControlId: string): Promise<boolean> {
+    this.hangups.push(callControlId);
+    return true;
+  }
+
+  async answerCall(): Promise<boolean> {
+    return true;
+  }
+
+  async startStreaming(): Promise<boolean> {
+    return true;
+  }
+
+  async rejectCall(): Promise<boolean> {
+    return true;
+  }
+}
+
+interface SocketSpy {
+  socket: WebSocket;
+  frames: string[];
+}
+
+describe('Spec 009 answer offer (e2e)', () => {
+  let app: INestApplication;
+  let prisma: InMemoryPrisma;
+  let callControl: FakeCallControl;
+  let tokenService: TokenService;
+  let userId: number;
+  let secondUserId: number;
+
+  beforeEach(async () => {
+    prisma = new InMemoryPrisma();
+    callControl = new FakeCallControl();
+    const user = prisma.seedUser({
+      email: 'offer@example.com',
+      is_verified: true,
+      is_active: true,
+      telnyx_number: VIRTUAL_NUMBER,
+    });
+    userId = user.user_id;
+    const second = prisma.seedUser({ email: 'other@example.com', telnyx_number: '+18005550777' });
+    secondUserId = second.user_id;
+    prisma.seedCall({
+      user_id: userId,
+      telnyx_call_control_id: CALL_CONTROL_ID,
+      origin_number: ORIGIN_NUMBER,
+      final_status: 'RINGING',
+    });
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .overrideProvider(TelnyxCallControlService)
+      .useValue(callControl)
+      .compile();
+
+    app = moduleRef.createNestApplication({ rawBody: true });
+    app.useGlobalPipes(new ValidationPipe(VALIDATION_PIPE_OPTIONS));
+    await app.init();
+
+    tokenService = app.get(TokenService);
+  });
+
+  afterEach(async () => {
+    delete process.env[RINGBACK_TONE_ENV];
+    await app.close();
+  });
+
+  function offerService(): AnswerOfferService {
+    return app.get(AnswerOfferService);
+  }
+
+  function registry(): AnswerOfferRegistry {
+    return app.get(AnswerOfferRegistry);
+  }
+
+  function accessTokenFor(id: number, email: string): string {
+    return tokenService.issueAccessToken({ user_id: id, email });
+  }
+
+  /** Connects a fake realtime socket so the offer reports as signalled (RF-2). */
+  function connect(user: number): SocketSpy {
+    const frames: string[] = [];
+    const socket = {
+      OPEN: 1,
+      readyState: 1,
+      send: (frame: string) => frames.push(frame),
+      on: () => undefined,
+      close: () => undefined,
+      terminate: () => undefined,
+    } as unknown as WebSocket;
+    app.get(RealtimeServer).handleConnection(socket, user);
+    return { socket, frames };
+  }
+
+  async function beginOffer(callControlId = CALL_CONTROL_ID): Promise<void> {
+    await offerService().beginScreening({
+      callControlId,
+      userId,
+      reason: 'analysis_window_elapsed',
+      audioFrames: [],
+    });
+  }
+
+  function postWebhook(payload: Record<string, unknown>) {
+    const body = JSON.stringify(payload);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    return request(app.getHttpServer())
+      .post(WEBHOOK)
+      .set('Content-Type', 'application/json')
+      .set(TELNYX_TIMESTAMP_HEADER, timestamp)
+      .set(TELNYX_SIGNATURE_HEADER, signTelnyxWebhook(body, timestamp))
+      .send(body);
+  }
+
+  function hangupEnvelope(callControlId = CALL_CONTROL_ID): Record<string, unknown> {
+    return {
+      data: {
+        event_type: 'call.hangup',
+        occurred_at: new Date().toISOString(),
+        payload: {
+          call_control_id: callControlId,
+          from: ORIGIN_NUMBER,
+          to: VIRTUAL_NUMBER,
+        },
+      },
+    };
+  }
+
+  function callRecord(callControlId = CALL_CONTROL_ID) {
+    return prisma.calls.find((call) => call.telnyx_call_control_id === callControlId);
+  }
+
+  describe('human verdict wiring (RF-2, RF-3, RF-4)', () => {
+    it('routes a human verdict to the offer lifecycle (RF-2)', () => {
+      expect(app.get(SCREENING_HANDOFF_PORT)).toBe(offerService());
+    });
+
+    it('creates one offer with a 15-second deadline and signals the device (RF-2, RF-10, RF-24)', async () => {
+      const client = connect(userId);
+
+      await beginOffer();
+
+      const offer = registry().get(CALL_CONTROL_ID);
+      expect(offer?.state).toBe('offered');
+      expect(new Date(offer!.deadlineAt).getTime() - new Date(offer!.offeredAt).getTime()).toBe(
+        15_000,
+      );
+      expect(JSON.parse(client.frames[0] ?? '{}')).toMatchObject({
+        type: 'active_call_takeover',
+        callControlId: CALL_CONTROL_ID,
+        callerNumber: ORIGIN_NUMBER,
+      });
+    });
+
+    it('does not create a second offer for a repeated verdict (RF-15)', async () => {
+      connect(userId);
+
+      await beginOffer();
+      await beginOffer();
+
+      expect(registry().activeCount).toBe(1);
+    });
+  });
+
+  describe('hold tone (RF-1, RF-7, RF-28)', () => {
+    it('starts the tone on an answered inbound call (RF-1)', async () => {
+      process.env[RINGBACK_TONE_ENV] = 'https://media.example.test/ringback.wav';
+
+      await postWebhook({
+        data: {
+          event_type: 'call.initiated',
+          occurred_at: new Date().toISOString(),
+          payload: {
+            call_control_id: CALL_CONTROL_ID,
+            from: ORIGIN_NUMBER,
+            to: VIRTUAL_NUMBER,
+          },
+        },
+      });
+
+      expect(callControl.playbacks).toContainEqual({
+        callControlId: CALL_CONTROL_ID,
+        url: 'https://media.example.test/ringback.wav',
+      });
+    });
+
+    it('stops the tone when the offer is answered (RF-7)', async () => {
+      process.env[RINGBACK_TONE_ENV] = 'https://media.example.test/ringback.wav';
+      connect(userId);
+      await app.get(CallComfortAudioService).playRingbackTone(CALL_CONTROL_ID);
+      await beginOffer();
+
+      await request(app.getHttpServer())
+        .post(`/calls/${CALL_CONTROL_ID}/answer`)
+        .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`)
+        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
+
+      expect(callControl.stopped).toContain(CALL_CONTROL_ID);
+    });
+  });
+
+  describe('Answer action (RF-5, RF-7, RF-11, RF-14, RF-22)', () => {
+    it('bridges the caller to the device leg and records the answer (RF-5, RF-22)', async () => {
+      connect(userId);
+      await beginOffer();
+
+      const response = await request(app.getHttpServer())
+        .post(`/calls/${CALL_CONTROL_ID}/answer`)
+        .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`)
+        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual({ outcome: 'answered' });
+      expect(callControl.bridges).toEqual([
+        { callControlId: CALL_CONTROL_ID, destination: USER_LEG_ID },
+      ]);
+      expect(callRecord()?.final_status).toBe('ANSWERED');
+    });
+
+    it('answers only once, rejecting a repeat with 409 (RF-11)', async () => {
+      connect(userId);
+      await beginOffer();
+      const token = accessTokenFor(userId, 'offer@example.com');
+
+      await request(app.getHttpServer())
+        .post(`/calls/${CALL_CONTROL_ID}/answer`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
+      const second = await request(app.getHttpServer())
+        .post(`/calls/${CALL_CONTROL_ID}/answer`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
+
+      expect(second.status).toBe(409);
+      expect(callControl.bridges).toHaveLength(1);
+    });
+  });
+
+  describe('Decline action (RF-6, RF-7)', () => {
+    it('hangs up and records a miss (RF-6)', async () => {
+      connect(userId);
+      await beginOffer();
+
+      const response = await request(app.getHttpServer())
+        .post(`/calls/${CALL_CONTROL_ID}/decline`)
+        .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual({ outcome: 'declined' });
+      expect(callControl.hangups).toContain(CALL_CONTROL_ID);
+      expect(callRecord()?.final_status).toBe('MISSED');
+    });
+  });
+
+  describe('deadline expiry (RF-8, RF-24)', () => {
+    it('hangs up and records a miss when the window elapses', async () => {
+      connect(userId);
+      await beginOffer();
+      registry().settle(CALL_CONTROL_ID, 'expired');
+
+      await offerService().handleDeadlineExpired(CALL_CONTROL_ID);
+
+      expect(callControl.hangups).toContain(CALL_CONTROL_ID);
+      expect(callRecord()?.final_status).toBe('MISSED');
+    });
+  });
+
+  describe('undeliverable offer (RF-9, RF-16)', () => {
+    it('concludes the call without waiting when no channel reaches the user', async () => {
+      // No realtime client and the push port reports failure, so neither channel
+      // delivered (RF-9, RF-16).
+      await beginOffer();
+
+      expect(registry().get(CALL_CONTROL_ID)?.state).toBe('withdrawn');
+      expect(callControl.hangups).toContain(CALL_CONTROL_ID);
+      expect(callRecord()?.final_status).toBe('MISSED');
+    });
+  });
+
+  describe('caller hangup during an offer (RF-12)', () => {
+    it('withdraws the offer and records the caller hangup', async () => {
+      connect(userId);
+      await beginOffer();
+
+      const response = await postWebhook(hangupEnvelope());
+
+      expect(response.status).toBe(200);
+      expect(registry().get(CALL_CONTROL_ID)?.state).toBe('withdrawn');
+      expect(callRecord()?.final_status).toBe('CALLER_HANGUP');
+    });
+  });
+
+  describe('outcome protection (RF-14)', () => {
+    it('never rewrites an acoustic verdict already on the call', async () => {
+      prisma.seedCall({
+        call_id: 99,
+        user_id: userId,
+        telnyx_call_control_id: SECOND_CONTROL_ID,
+        origin_number: ORIGIN_NUMBER,
+        final_status: 'ROBOCALL_BLOCKED',
+      });
+      connect(userId);
+      await beginOffer(SECOND_CONTROL_ID);
+
+      await request(app.getHttpServer())
+        .post(`/calls/${SECOND_CONTROL_ID}/decline`)
+        .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`);
+
+      expect(callRecord(SECOND_CONTROL_ID)?.final_status).toBe('ROBOCALL_BLOCKED');
+    });
+  });
+
+  describe('authorization (RF-17, RF-27)', () => {
+    it('rejects an unauthenticated action with 401', async () => {
+      connect(userId);
+      await beginOffer();
+
+      const response = await request(app.getHttpServer()).post(
+        `/calls/${CALL_CONTROL_ID}/decline`,
+      );
+
+      expect(response.status).toBe(401);
+    });
+
+    it('refuses another user\'s offer with 404 and changes nothing (RF-27)', async () => {
+      connect(userId);
+      await beginOffer();
+
+      const response = await request(app.getHttpServer())
+        .post(`/calls/${CALL_CONTROL_ID}/decline`)
+        .set('Authorization', `Bearer ${accessTokenFor(secondUserId, 'other@example.com')}`);
+
+      expect(response.status).toBe(404);
+      expect(registry().get(CALL_CONTROL_ID)?.state).toBe('offered');
+      expect(callControl.hangups).toHaveLength(0);
+    });
+  });
+});

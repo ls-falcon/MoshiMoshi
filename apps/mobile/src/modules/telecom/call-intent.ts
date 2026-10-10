@@ -66,7 +66,9 @@ function readNumber(data: Record<string, unknown> | undefined, key: string): num
  * which is the safe outcome. Nothing here throws, because it runs against data
  * that arrived while the app was not running.
  */
-export function isActiveCallTakeoverPayload(data: unknown): data is ActiveCallTakeoverPayload {
+export function isActiveCallTakeoverPayload(
+  data: unknown,
+): data is ActiveCallTakeoverPayload & Record<string, unknown> {
   if (typeof data !== 'object' || data === null) {
     return false;
   }

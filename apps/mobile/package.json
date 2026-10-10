@@ -17,6 +17,8 @@
   "dependencies": {
     "@config-plugins/react-native-webrtc": "^15.0.2",
     "@moshimoshi/shared": "workspace:*",
+    "@react-native-firebase/app": "^26.4.0",
+    "@react-native-firebase/messaging": "^26.4.0",
     "@telnyx/react-native-voice-sdk": "^1.1.0",
     "axios": "^1.20.0",
     "expo": "~57.0.26",
@@ -45,6 +47,8 @@
   "jest": {
     "preset": "jest-expo",
     "globalSetup": "<rootDir>/jest.global-setup.js",
-    "setupFilesAfterEnv": ["<rootDir>/jest.setup.js"]
+    "setupFilesAfterEnv": [
+      "<rootDir>/jest.setup.js"
+    ]
   }
 }

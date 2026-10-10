@@ -4,19 +4,26 @@ import { ConfigService } from '@nestjs/config';
 import { TelnyxCallControlService } from './telnyx-call-control.service';
 
 /**
- * Spec 008 RF-2: the comfort tone the *caller* hears.
+ * Spec 008 RF-2, Spec 009 RF-1, RF-7, RF-19, RF-28: the comfort tone the
+ * *caller* hears.
  *
  * When the app offers the user a takeover, the caller must not hear dead air.
- * A standard PBX ringback is played on the inbound leg until one side commits,
- * which is what stops the caller from thinking the call dropped.
+ * A standard PBX ringback is played on the inbound leg from the moment the call
+ * is answered for pre-screening (Spec 009 RF-1) until one side commits, which is
+ * what stops the caller from thinking the call dropped.
  *
- * ## Why the tone URL is configuration
+ * ## Why the tone URL is configuration, and must be a locally held asset
  *
  * No tone is hardcoded. A hardcoded URL would be an invented, unverified
  * external asset in the repository: if it rotted or was unlicensed the feature
  * would break silently, and there would be no way for an operator to substitute
  * their own recording. Reading it from the environment means the asset is an
  * operational decision with an explicit, checkable configuration value.
+ *
+ * Spec 009 RF-19 sharpens that: `RINGBACK_TONE_URL` must point at an asset the
+ * deployment serves itself, not a third-party host. Offering a call must never
+ * depend on reaching an external CDN, so a tone that cannot be fetched degrades
+ * to silence rather than failing the call.
  *
  * ## What this class deliberately does not do
  *

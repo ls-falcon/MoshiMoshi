@@ -10,6 +10,10 @@ async function bootstrap(): Promise<void> {
   // JSON object is not enough. Nest still parses the body for every other route.
   const app = await NestFactory.create(AppModule, { rawBody: true });
 
+  // Spec 005 RF-1: the media WebSocket shares this HTTP server (see
+  // `MediaStreamServer`), so the AWS ALB can route `wss://.../media` to the same
+  // target group. Nothing to register here: the server binds to the framework's
+  // HTTP server during bootstrap, so no Nest WebSocket adapter is needed.
   // Same options the DTO specs assert against, so a request validated in a test
   // and a request served in production behave identically.
   app.useGlobalPipes(new ValidationPipe(VALIDATION_PIPE_OPTIONS));

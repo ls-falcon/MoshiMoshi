@@ -4,6 +4,8 @@ import type { ApiResponse } from '@moshimoshi/shared';
 
 import { SignalingPrefixFilterService } from '../filtering/services/signaling-prefix-filter.service';
 import { TelnyxWebhookGuard } from './guards/telnyx-webhook.guard';
+import { AnswerOfferService } from './services/answer-offer.service';
+import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallEventParserService } from './services/call-event-parser.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import { InboundCallService } from './services/inbound-call.service';
@@ -35,6 +37,8 @@ export class TelephonyWebhookController {
     private readonly callStreaming: CallStreamingService,
     private readonly prefixFilter: SignalingPrefixFilterService,
     private readonly callControl: TelnyxCallControlService,
+    private readonly comfortAudio: CallComfortAudioService,
+    private readonly answerOffer: AnswerOfferService,
   ) {}
 
   @Post('call-control')
@@ -85,6 +89,12 @@ export class TelephonyWebhookController {
             userId: ingested.call.user_id,
             callId: ingested.call.call_id,
           });
+
+          // Spec 009 RF-1: once the call is answered for pre-screening, the caller
+          // hears a ringback instead of dead air while the classifier decides and
+          // the offer is delivered. Best-effort: a missing tone must not fail the
+          // call (RF-19).
+          await this.comfortAudio.playRingbackTone(event.callControlId);
           break;
         }
         case 'call.answered':
@@ -94,7 +104,17 @@ export class TelephonyWebhookController {
           // Released first so the silence gate sees the end of the stream and can
           // classify an early disconnect (Spec 005 RF-8).
           await this.callStreaming.endSession(event.callControlId, 'hangup');
+
+          // Spec 009 RF-12: a caller who drops while the offer is open withdraws
+          // it before the generic hangup can label the call COMPLETED. Ordering is
+          // load-bearing: this writes CALLER_HANGUP (a terminal verdict), and the
+          // generic handler below then leaves it untouched.
+          await this.answerOffer.handleCallerHangup(event.callControlId);
           await this.inboundCallService.handleHangupCall(event);
+
+          // Spec 009 RF-7, RF-28: the tone must never outlive the call. Idempotent,
+          // so it is harmless on the paths that already stopped it.
+          await this.comfortAudio.stopRingback(event.callControlId);
           break;
         default:
           return this.ack({ received: true, outcome: 'ignored' });

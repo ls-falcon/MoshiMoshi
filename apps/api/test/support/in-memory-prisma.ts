@@ -25,6 +25,8 @@ export interface UserRow {
   failed_sign_in_attempts: number;
   locked_until: Date | null;
   created_at: Date;
+  /** Spec 009 RF-16: the device FCM token; null when the device never registered. */
+  fcm_token: string | null;
 }
 
 export interface RefreshTokenRow {
@@ -150,6 +152,7 @@ export class InMemoryPrisma {
       failed_sign_in_attempts: 0,
       locked_until: null,
       created_at: new Date(),
+      fcm_token: null,
       ...overrides,
     };
     this.users.push(user);
@@ -268,6 +271,17 @@ export class InMemoryPrisma {
       if (!user) throw new Error('user not found');
       Object.assign(user, args.data);
       return user;
+    },
+
+    updateMany: async (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }): Promise<{ count: number }> => {
+      const matched = this.users.filter((user) => matchesWhere(user, args.where));
+      for (const user of matched) {
+        Object.assign(user, args.data);
+      }
+      return { count: matched.length };
     },
   };
 

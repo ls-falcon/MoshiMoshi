@@ -22,6 +22,9 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     handleHangupCall: jest.Mock;
   };
   let controller: TelephonyWebhookController;
+  let prefixFilter: { evaluate: jest.Mock; record: jest.Mock };
+  let comfortAudio: { playRingbackTone: jest.Mock; stopRingback: jest.Mock };
+  let answerOffer: { handleCallerHangup: jest.Mock };
 
   beforeEach(() => {
     parser = { parse: jest.fn() };
@@ -30,6 +33,21 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       handleAnsweredCall: jest.fn().mockResolvedValue(null),
       handleHangupCall: jest.fn().mockResolvedValue(null),
     };
+    prefixFilter = {
+      evaluate: jest.fn().mockResolvedValue({
+        blocked: false,
+        prefixId: null,
+        countryCode: null,
+        blockedNumber: null,
+      }),
+      record: jest.fn().mockResolvedValue(undefined),
+    };
+    comfortAudio = {
+      playRingbackTone: jest.fn().mockResolvedValue(true),
+      stopRingback: jest.fn().mockResolvedValue(true),
+    };
+    answerOffer = { handleCallerHangup: jest.fn().mockResolvedValue(false) };
+
     controller = new TelephonyWebhookController(
       parser as unknown as CallEventParserService,
       inbound as unknown as InboundCallService,
@@ -39,18 +57,10 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
         answerAndStream: jest.fn().mockResolvedValue(false),
         endSession: jest.fn().mockResolvedValue(undefined),
       } as never,
-      // Spec 007: no prefix rules in this suite, so every call is allowed
-      // through and the Spec 004 assertions are unaffected.
-      {
-        evaluate: jest.fn().mockResolvedValue({
-          blocked: false,
-          prefixId: null,
-          countryCode: null,
-          blockedNumber: null,
-        }),
-        record: jest.fn().mockResolvedValue(undefined),
-      } as never,
+      prefixFilter as never,
       { rejectCall: jest.fn().mockResolvedValue(true) } as never,
+      comfortAudio as never,
+      answerOffer as never,
     );
   });
 
@@ -107,5 +117,32 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
 
     expect(result.statusCode).toBe(200);
     expect(result.data.outcome).toBe('error');
+  });
+
+  // Spec 009 Task 4: the hold tone.
+  it('starts the hold tone for a non-blocked inbound call (Spec 009 RF-1)', async () => {
+    parser.parse.mockReturnValue(parsed());
+
+    await controller.handleCallControl({});
+
+    expect(comfortAudio.playRingbackTone).toHaveBeenCalledWith('v3:1');
+  });
+
+  it('never starts the hold tone for a blocked call (Spec 009 RF-1)', async () => {
+    parser.parse.mockReturnValue(parsed());
+    prefixFilter.evaluate.mockResolvedValue({ blocked: true });
+
+    await controller.handleCallControl({});
+
+    expect(comfortAudio.playRingbackTone).not.toHaveBeenCalled();
+  });
+
+  it('stops the hold tone and withdraws the offer on hangup (Spec 009 RF-7, RF-12, RF-28)', async () => {
+    parser.parse.mockReturnValue(parsed({ eventType: 'call.hangup' }));
+
+    await controller.handleCallControl({});
+
+    expect(answerOffer.handleCallerHangup).toHaveBeenCalledWith('v3:1');
+    expect(comfortAudio.stopRingback).toHaveBeenCalledWith('v3:1');
   });
 });

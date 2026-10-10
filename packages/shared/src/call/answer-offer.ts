@@ -1,0 +1,56 @@
+/**
+ * Spec 009 RF-10, RF-11, RF-15, RF-25: the answer-offer contract shared by the
+ * API and the mobile client.
+ *
+ * A single discriminated `state` is the whole lifecycle. The backend registry
+ * and the device both read this one type, so "answered" cannot mean one thing on
+ * the server and another on the phone.
+ *
+ * Timestamps are ISO strings, like every other value that crosses the wire
+ * (see `CallHistoryItem`). The registry keeps a millisecond copy internally for
+ * its timer, but the contract the client sees stays JSON-friendly.
+ */
+
+/** Every state a single offer may occupy, in the order it can be reached. */
+export type AnswerOfferState =
+  | 'offered'
+  | 'answering'
+  | 'answered'
+  | 'declined'
+  | 'expired'
+  | 'withdrawn';
+
+/** The two actions a user may take on an offer (RF-10). */
+export type AnswerAction = 'answer' | 'decline';
+
+/**
+ * Spanish labels for the two actions (RF-25).
+ *
+ * The UI reads these instead of writing its own strings, so a translated label
+ * is changed in exactly one place for both platforms.
+ */
+export const ANSWER_ACTION_LABELS: Readonly<Record<AnswerAction, string>> = Object.freeze({
+  answer: 'Contestar',
+  decline: 'Rechazar',
+});
+
+/**
+ * The single decision window both platforms honour (RF-8, RF-24).
+ *
+ * Exported rather than inlined so a test and the mobile copy cannot drift from
+ * the backend's timer.
+ */
+export const ANSWER_OFFER_DEADLINE_MS = 15_000;
+
+/** One offered call within its 15-second decision window. */
+export interface AnswerOffer {
+  callControlId: string;
+  userId: number;
+  /** Strict E.164, or `ANONYMOUS` when the caller id was concealed. */
+  originNumber: string;
+  /** ISO instant the offer was created (which is when the push is dispatched). */
+  offeredAt: string;
+  /** ISO instant the offer expires; `offeredAt + ANSWER_OFFER_DEADLINE_MS`. */
+  deadlineAt: string;
+  state: AnswerOfferState;
+}

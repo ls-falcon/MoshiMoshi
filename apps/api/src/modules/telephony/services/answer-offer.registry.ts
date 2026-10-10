@@ -1,0 +1,193 @@
+import { EventEmitter } from 'node:events';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import {
+  ANSWER_OFFER_DEADLINE_MS,
+  type AnswerOffer,
+  type AnswerOfferState,
+} from '@moshimoshi/shared';
+
+/**
+ * Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15, RF-24: the in-memory home of every
+ * live answer offer.
+ *
+ * ## Why this owns the deadline
+ *
+ * The 15-second window is a property of the offer, not of any one caller. Keeping
+ * the timer beside the state it expires means the deadline is cleared by the same
+ * call that settles the offer, so "answered" can never race a late expiry and be
+ * overwritten. There is no other place a timeout could be leaked.
+ *
+ * ## Why the offer survives settlement
+ *
+ * A settled offer is never removed until shutdown. A redelivered webhook or a
+ * second tap must be recognised as a duplicate (RF-15), which is impossible if
+ * the record is gone. The cost is one small object per call for the life of the
+ * process, which is bounded by call volume and reclaimed on shutdown.
+ *
+ * ## Events
+ *
+ * On expiry the registry emits {@link ANSWER_OFFER_EXPIRED_EVENT} with the offer.
+ * {@link AnswerOfferService} subscribes and performs the exit actions (hang up,
+ * stop the tone, record the miss); the registry itself holds no carrier client
+ * and cannot hang up anything, which is what keeps it a pure state machine.
+ */
+
+export const ANSWER_OFFER_EXPIRED_EVENT = 'answer-offer:expired';
+
+/** The result of trying to move an offer to a new state. */
+export type AnswerOfferSettleOutcome = 'settled' | 'already_final' | 'not_found';
+
+/**
+ * The states each state may move to. A final state lists none, so any further
+ * move is refused as `already_final` — the invariant RF-15 rests on.
+ */
+const ALLOWED_TRANSITIONS: Readonly<Record<AnswerOfferState, readonly AnswerOfferState[]>> = {
+  offered: ['answering', 'declined', 'expired', 'withdrawn'],
+  answering: ['answered', 'withdrawn'],
+  answered: [],
+  declined: [],
+  expired: [],
+  withdrawn: [],
+};
+
+/** What the service supplies when an offer is created. */
+export interface CreateAnswerOfferInput {
+  callControlId: string;
+  userId: number;
+  originNumber: string;
+  /** Defaults to now. */
+  offeredAt?: Date;
+  /** Defaults to `offeredAt + ANSWER_OFFER_DEADLINE_MS`. */
+  deadlineAt?: Date;
+}
+
+interface OfferEntry {
+  offer: AnswerOffer;
+  deadlineAtMs: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+@Injectable()
+export class AnswerOfferRegistry extends EventEmitter implements OnModuleDestroy {
+  private readonly entries = new Map<string, OfferEntry>();
+
+  constructor() {
+    super();
+    // Several concurrent calls are normal (RF-13), and each adds a listener.
+    this.setMaxListeners(0);
+  }
+
+  /** Number of offers ever created and not yet cleared at shutdown. */
+  get activeCount(): number {
+    return this.entries.size;
+  }
+
+  has(callControlId: string): boolean {
+    return this.entries.has(callControlId);
+  }
+
+  get(callControlId: string): AnswerOffer | null {
+    return this.entries.get(callControlId)?.offer ?? null;
+  }
+
+  /**
+   * RF-10, RF-13: create an offer and arm its deadline.
+   *
+   * Idempotent per call: a redelivered human verdict must not restart the window
+   * or create a second offer.
+   */
+  create(input: CreateAnswerOfferInput): AnswerOffer {
+    const existing = this.entries.get(input.callControlId);
+    if (existing) {
+      return existing.offer;
+    }
+
+    const offeredAt = input.offeredAt ?? new Date();
+    const deadlineAt =
+      input.deadlineAt ?? new Date(offeredAt.getTime() + ANSWER_OFFER_DEADLINE_MS);
+
+    const offer: AnswerOffer = {
+      callControlId: input.callControlId,
+      userId: input.userId,
+      originNumber: input.originNumber,
+      offeredAt: offeredAt.toISOString(),
+      deadlineAt: deadlineAt.toISOString(),
+      state: 'offered',
+    };
+
+    const delayMs = Math.max(0, deadlineAt.getTime() - offeredAt.getTime());
+    const entry: OfferEntry = {
+      offer,
+      deadlineAtMs: deadlineAt.getTime(),
+      timer: setTimeout(() => this.expire(input.callControlId), delayMs),
+    };
+    entry.timer?.unref?.();
+    this.entries.set(input.callControlId, entry);
+
+    return offer;
+  }
+
+  /**
+   * RF-11, RF-15: move an offer to `next`, refusing anything its current state
+   * does not permit. Clears the deadline so a decision can never be overwritten
+   * by the timer it raced.
+   */
+  settle(callControlId: string, next: AnswerOfferState): AnswerOfferSettleOutcome {
+    const entry = this.entries.get(callControlId);
+    if (!entry) {
+      return 'not_found';
+    }
+    if (!ALLOWED_TRANSITIONS[entry.offer.state].includes(next)) {
+      return 'already_final';
+    }
+
+    this.clearTimer(entry);
+    entry.offer = { ...entry.offer, state: next };
+    return 'settled';
+  }
+
+  /** Forgets a single offer and cancels its deadline. */
+  remove(callControlId: string): void {
+    const entry = this.entries.get(callControlId);
+    if (!entry) {
+      return;
+    }
+    this.clearTimer(entry);
+    this.entries.delete(callControlId);
+  }
+
+  /** RF-8, RF-24: the deadline elapsed with no decision. */
+  private expire(callControlId: string): void {
+    const entry = this.entries.get(callControlId);
+    if (!entry) {
+      return;
+    }
+    entry.timer = null;
+    if (ALLOWED_TRANSITIONS[entry.offer.state].length === 0) {
+      // Already final; the timer that raced the decision loses.
+      return;
+    }
+
+    entry.offer = { ...entry.offer, state: 'expired' };
+    this.emit(ANSWER_OFFER_EXPIRED_EVENT, entry.offer);
+  }
+
+  private clearTimer(entry: OfferEntry): void {
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+  }
+
+  /** RF-8: nothing outlives the process. */
+  disposeAll(): void {
+    for (const entry of this.entries.values()) {
+      this.clearTimer(entry);
+    }
+    this.entries.clear();
+  }
+
+  onModuleDestroy(): void {
+    this.disposeAll();
+  }
+}

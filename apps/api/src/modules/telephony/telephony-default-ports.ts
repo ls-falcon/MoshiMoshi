@@ -1,10 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 
 import { BuildTakeoverPushPayload } from './services/takeover-notification.service';
-import type {
-  TakeoverPushPayload,
-  TakeoverSignal,
-} from './services/takeover-notification.service';
+import type { TakeoverPushPayload } from './services/takeover-notification.service';
 import type { EphemeralTokenGuard } from './services/voice-bridge.service';
 
 /**
@@ -17,42 +14,28 @@ import type { EphemeralTokenGuard } from './services/voice-bridge.service';
  * rather than a rewrite. Each logs at the level that makes the absence visible
  * without pretending to have done the work.
  *
- * See `docs/specs/008-active-call-controls/tasks.md` for what remains native.
+ * The foreground realtime channel is the exception: it is implemented in
+ * `RealtimeServer` and bound to `TakeoverSignalPort` directly, so no inert
+ * default remains for it. See `docs/specs/008-active-call-controls/tasks.md`
+ * for what remains native.
  */
-
-/**
- * Foreground realtime channel.
- *
- * Telnyx's own call event stream is not a user-scoped socket, so this default
- * deliberately does nothing rather than broadcasting caller details to whoever
- * happens to be listening. When a per-user WebSocket server is added, this is the
- * single place to implement.
- */
-@Injectable()
-export class LoggingTakeoverSignalService {
-  private readonly logger = new Logger(LoggingTakeoverSignalService.name);
-
-  async emitTakeoverAvailable(signal: TakeoverSignal): Promise<void> {
-    this.logger.log(
-      `(no realtime transport bound) takeover available for user ${signal.userId}, ` +
-        `call ${signal.callControlId}`,
-    );
-  }
-}
 
 /**
  * Background push channel.
  *
- * Requires `@react-native-firebase/messaging`, which is not installed. The
- * payload is still constructed and logged, so the shape stays verifiable.
+ * The no-credentials fallback: when no Firebase service account is configured,
+ * `TelephonyModule` binds `TAKEOVER_PUSH_PORT` to this instead of the real
+ * `FcmTakeoverPushService`. The payload is still constructed and logged, so the
+ * shape stays verifiable and an offer is reported undeliverable (RF-9, RF-16),
+ * which is the honest outcome when there is nowhere to send it.
  */
 @Injectable()
 export class LoggingTakeoverPushService {
   private readonly logger = new Logger(LoggingTakeoverPushService.name);
 
-  async dispatchHighPriority(payload: TakeoverPushPayload): Promise<boolean> {
+  async dispatchHighPriority(userId: number, payload: TakeoverPushPayload): Promise<boolean> {
     this.logger.log(
-      `(FCM not bound) high-priority takeover push: ${JSON.stringify(payload)}`,
+      `(FCM not bound) high-priority takeover push for user ${userId}: ${JSON.stringify(payload)}`,
     );
     return false;
   }

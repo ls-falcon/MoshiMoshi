@@ -1,11 +1,17 @@
 import type { ApiResponse, CallHistoryItem } from '@moshimoshi/shared';
 
 import { apiClient } from './client';
-import { fetchCallHistory } from './calls';
+import {
+  answerCall,
+  declineCall,
+  fetchCallHistory,
+  type CallActionAcknowledgement,
+} from './calls';
 
-jest.mock('./client', () => ({ apiClient: { get: jest.fn() } }));
+jest.mock('./client', () => ({ apiClient: { get: jest.fn(), post: jest.fn(), delete: jest.fn() } }));
 
 const mockGet = apiClient.get as unknown as jest.Mock;
+const mockPost = apiClient.post as unknown as jest.Mock;
 
 const ITEM: CallHistoryItem = {
   callId: 7,
@@ -20,6 +26,7 @@ const ITEM: CallHistoryItem = {
 describe('call history API client', () => {
   beforeEach(() => {
     mockGet.mockReset();
+    mockPost.mockReset();
   });
 
   it('requests the history with the bearer token and unwraps the envelope (RF-12, RF-15)', async () => {
@@ -48,5 +55,64 @@ describe('call history API client', () => {
     mockGet.mockRejectedValue(new Error('network down'));
 
     await expect(fetchCallHistory('access-token')).rejects.toThrow('network down');
+  });
+});
+
+describe('answer/decline API client', () => {
+  const ACK: ApiResponse<CallActionAcknowledgement> = {
+    statusCode: 200,
+    data: { outcome: 'answered' },
+    message: 'Llamada contestada.',
+  };
+
+  beforeEach(() => {
+    mockPost.mockReset();
+  });
+
+  it('answers with the user leg and ephemeral token under the bearer header (RF-5)', async () => {
+    mockPost.mockResolvedValue({ data: ACK });
+
+    const result = await answerCall('access-token', 'ctrl-1', {
+      userLegId: 'leg-1',
+      ephemeralToken: 'eph-1',
+    });
+
+    expect(result).toEqual({ outcome: 'answered' });
+    expect(mockPost).toHaveBeenCalledWith(
+      '/calls/ctrl-1/answer',
+      { userLegId: 'leg-1', ephemeralToken: 'eph-1' },
+      { headers: { Authorization: 'Bearer access-token' } },
+    );
+  });
+
+  it('declines without a body and unwraps the envelope (RF-6)', async () => {
+    mockPost.mockResolvedValue({
+      data: { ...ACK, data: { outcome: 'declined' }, message: 'Llamada rechazada.' },
+    });
+
+    const result = await declineCall('access-token', 'ctrl-1');
+
+    expect(result).toEqual({ outcome: 'declined' });
+    expect(mockPost).toHaveBeenCalledWith('/calls/ctrl-1/decline', undefined, {
+      headers: { Authorization: 'Bearer access-token' },
+    });
+  });
+
+  it('escapes the call control id so it cannot break out of the path', async () => {
+    mockPost.mockResolvedValue({ data: ACK });
+
+    await declineCall('access-token', 'a/b c');
+
+    expect(mockPost).toHaveBeenCalledWith('/calls/a%2Fb%20c/decline', undefined, {
+      headers: { Authorization: 'Bearer access-token' },
+    });
+  });
+
+  it('rejects so the caller sees a failed bridge instead of a false success (RF-5)', async () => {
+    mockPost.mockRejectedValue(new Error('Request failed with status code 502'));
+
+    await expect(
+      answerCall('access-token', 'ctrl-1', { userLegId: 'leg-1', ephemeralToken: 'eph-1' }),
+    ).rejects.toThrow('502');
   });
 });

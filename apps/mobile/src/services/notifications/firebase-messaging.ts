@@ -1,0 +1,63 @@
+import {
+  getMessaging,
+  getToken,
+  onTokenRefresh,
+  setBackgroundMessageHandler,
+} from '@react-native-firebase/messaging';
+
+import {
+  createTakeoverIntentHandler,
+  type RemoteMessageLike,
+  type TakeoverScreenLauncher,
+} from '../../modules/telecom/call-intent';
+import type { FcmMessagingPort } from './device-token.service';
+
+/**
+ * The one place `@react-native-firebase/messaging` is imported (Spec 008 RF-1,
+ * Spec 009 RF-13).
+ *
+ * Everything above this file reasons about the {@link FcmMessagingPort} shape,
+ * so the transport is swappable in tests and the policy in `device-token.service`
+ * never depends on the native module directly. React Native Firebase v26 exposes
+ * a modular API, so the messaging service is resolved once with `getMessaging()`
+ * and passed to each free function.
+ */
+
+const messaging = getMessaging();
+
+/** Real Firebase messaging, behind the port the policy depends on. */
+export const firebaseMessaging: FcmMessagingPort = {
+  getToken: () => getToken(messaging),
+  onTokenRefresh: (listener) => onTokenRefresh(messaging, listener),
+};
+
+/**
+ * Launcher seam for the full-screen incoming-call UI.
+ *
+ * Presenting an Android Full-Screen Incoming Call Intent needs a native
+ * `ConnectionService` activity, which this repository does not yet ship
+ * (`docs/specs/008-active-call-controls/tasks.md`, Task 3). Until then the
+ * background handler classifies and validates the push, then logs it, so the
+ * dispatch path is real and testable and only the presentation is deferred.
+ */
+export function createLoggingTakeoverLauncher(): TakeoverScreenLauncher {
+  return {
+    async launchTakeoverScreen(payload) {
+      console.log('[takeover] screened call waiting:', payload);
+    },
+  };
+}
+
+/**
+ * Registers the FCM background message handler (Spec 008 RF-1).
+ *
+ * Must be called at module scope, before React mounts: `setBackgroundMessageHandler`
+ * only fires for messages that arrive while the app is backgrounded, and it has
+ * to be attached early enough for the first one not to be dropped.
+ */
+export function registerBackgroundTakeoverHandler(launcher: TakeoverScreenLauncher): void {
+  const handle = createTakeoverIntentHandler(launcher);
+  setBackgroundMessageHandler(messaging, async (message) => {
+    await handle(message as RemoteMessageLike);
+  });
+}

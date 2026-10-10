@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { NoopScreeningHandoffService } from './audio-screening-port';
 import { TelephonyModule } from '../telephony/telephony.module';
+import { AnswerOfferService } from '../telephony/services/answer-offer.service';
 import {
   NoopCallAlertService,
   NoopRobocallHandoffService,
@@ -60,7 +61,12 @@ import { VadProcessorService } from './services/vad-processor.service';
     // the gate and the acoustic stage are wired together without either knowing
     // the other's type.
     { provide: ROBOCALL_HANDOFF_PORT, useExisting: RobocallDetectionService },
-    { provide: SCREENING_HANDOFF_PORT, useExisting: NoopScreeningHandoffService },
+    // Spec 009 RF-2, RF-3: a human verdict now begins the answer-offer lifecycle.
+    // `AnswerOfferService` lives in TelephonyModule (it needs the Call Control
+    // client and the push transport) and is exported from there; aliasing it here
+    // keeps the acoustic stage unaware of it, and leaves `NoopScreeningHandoffService`
+    // as the seam for tests that do not want to drive the offer path.
+    { provide: SCREENING_HANDOFF_PORT, useExisting: AnswerOfferService },
   ],
   exports: [
     SilenceDetectionService,

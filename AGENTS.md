@@ -117,7 +117,7 @@ Any proposed or generated code must strictly respect these architectural boundar
 
 Backend tables and fields must strictly adhere to the names and types defined below:
 
-* **`User`**: `user_id` (PK, int), `telnyx_number` (UK, string - assigned virtual number), `destination_personal_number` (UK, string - personal device destination number), `email` (string), `password_hash` (string), `created_at` (datetime), `is_active` (boolean).
+* **`User`**: `user_id` (PK, int), `telnyx_number` (UK, string - assigned virtual number), `destination_personal_number` (UK, string - personal device destination number), `email` (string), `password_hash` (string), `created_at` (datetime), `is_active` (boolean), `fcm_token` (string, nullable - the single device's Firebase Cloud Messaging registration token; `NULL` means the device never registered, which is what makes a takeover offer undeliverable per Spec 009 RF-16).
 * **`RefreshToken`**: `token_id` (PK, int), `user_id` (FK, int), `token_hash` (string), `expires_at` (datetime), `revoked_at` (datetime, nullable), `created_at` (datetime).
 
   Only the hash of the refresh token is stored. Rotation: issuing a new access token also issues a new refresh token and revokes the presented one, so a replayed refresh token is detectable and logout is revocable server-side.

@@ -16,6 +16,11 @@ model User {
   created_at                  DateTime                  @default(now())
   is_active                   Boolean                   @default(true)
   is_verified                 Boolean                   @default(false)
+  /// Spec 009 RF-16: the Firebase Cloud Messaging registration token of the
+  /// single device this user's takeover prompts are pushed to. Null means the
+  /// device has not registered, which is exactly the "no push token" case that
+  /// makes an offer undeliverable. One device at a time per user by design.
+  fcm_token                   String?
   /// Spec 002 RF-12: consecutive failed sign-in attempts since the last success.
   failed_sign_in_attempts     Int                       @default(0)
   /// Spec 002 RF-12: instant until which sign-in is refused; null when not locked.
