@@ -12,8 +12,8 @@ const config = getDefaultConfig(projectRoot);
 // the project root unless the workspace root is watched.
 config.watchFolders = [workspaceRoot];
 
-// node-linker=hoisted puts a single node_modules at the workspace root, so
-// shared runtime dependencies must be resolvable from there.
+// nodeLinker: hoisted (pnpm-workspace.yaml) puts a single node_modules at the
+// workspace root, so shared runtime dependencies must be resolvable from there.
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),

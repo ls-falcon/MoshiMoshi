@@ -1,4 +1,4 @@
-# ---- Dependencies (pnpm workspaces, node-linker=hoisted) ----
+# ---- Dependencies (pnpm workspaces, nodeLinker: hoisted) ----
 node_modules/
 .pnpm-store/
 

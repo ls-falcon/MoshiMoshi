@@ -87,7 +87,7 @@ Any proposed or generated code must strictly respect these architectural boundar
 | Tool | Purpose |
 |---|---|
 | pnpm workspaces | Workspace root resolving `apps/*` and `packages/*` |
-| `node-linker=hoisted` (`.npmrc`) | Required for React Native: Metro and Gradle autolinking do not resolve symlinked `node_modules` |
+| `nodeLinker: hoisted` (`pnpm-workspace.yaml`) | Required for React Native: Metro and Gradle autolinking do not resolve symlinked `node_modules`. pnpm 11 ignores structural keys in `.npmrc` (only auth is read from it), so the setting must live here |
 | `expo/metro-config` (`getDefaultConfig`) | Wires Metro to watch the workspace root and resolve hoisted modules from `apps/mobile` |
 | Jest | Unit and integration tests in every package: `apps/api`, `apps/mobile`, `packages/shared` (§6 of `constitution.md`) |
 
@@ -259,8 +259,8 @@ moshimoshi/
 │  └─ api/             # NestJS app (src/, prisma/)
 ├─ packages/
 │  └─ shared/          # @moshimoshi/shared, consumed as TypeScript source
-├─ pnpm-workspace.yaml # packages: apps/*, packages/*
-├─ .npmrc              # node-linker=hoisted
+├─ pnpm-workspace.yaml # packages: apps/*, packages/* + nodeLinker: hoisted
+├─ .npmrc              # auth keys only; pnpm 11 ignores structural settings here
 └─ package.json        # orchestrator scripts only, no application deps
 ```
 
