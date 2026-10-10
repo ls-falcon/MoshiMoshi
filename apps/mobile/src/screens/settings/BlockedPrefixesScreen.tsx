@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { extractApiErrorMessage } from '../../api/auth';
 import {
@@ -76,6 +77,7 @@ export function BlockedPrefixesScreen({
   onBack,
   persistPrefixes = persistPrefixesLocally,
 }: BlockedPrefixesScreenProps) {
+  const insets = useSafeAreaInsets();
   const [prefixes, setPrefixes] = useState<BlockedPrefix[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +189,7 @@ useEffect(() => {
   // The header is rendered in every state, including loading, so the back action
   // is always reachable and the screen never feels like a dead end.
   const header = (
-    <View style={styles.header}>
+    <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
       {onBack ? (
         <Pressable
           testID="prefixes-back-button"

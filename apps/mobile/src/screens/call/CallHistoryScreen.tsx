@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import type { ListRenderItem } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatCallDuration } from '@moshimoshi/shared';
 import type { CallHistoryItem } from '@moshimoshi/shared';
 
@@ -71,6 +72,7 @@ export function callDurationLabel(call: CallHistoryItem): string {
 }
 
 export function CallHistoryScreen({ accessToken, onBack }: CallHistoryScreenProps) {
+  const insets = useSafeAreaInsets();
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -140,7 +142,7 @@ export function CallHistoryScreen({ accessToken, onBack }: CallHistoryScreenProp
   );
 
   const renderHeader = () => (
-    <View style={styles.header}>
+    <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
       {onBack ? (
         <Pressable
           testID="call-history-back-button"

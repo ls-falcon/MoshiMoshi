@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { WebRtcCallManager } from '../../services/telephony/webrtc-call-manager';
 
@@ -46,6 +47,7 @@ export function ActiveCallScreen({
   accessToken,
   onClose,
 }: ActiveCallScreenProps) {
+  const insets = useSafeAreaInsets();
   const activeCall = manager.call;
   const [elapsed, setElapsed] = useState(0);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -104,7 +106,7 @@ export function ActiveCallScreen({
   }
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { paddingTop: insets.top + 32 }]}>
       <Text style={styles.title}>{IN_CALL_LABEL}</Text>
       <Text testID="active-call-number" style={styles.number}>
         {activeCall.callerNumber}

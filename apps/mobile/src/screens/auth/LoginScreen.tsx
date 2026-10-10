@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { extractApiErrorMessage, extractApiStatus, loginAccount } from '../../api/auth';
 import type { AuthenticatedSession } from '../../api/auth';
@@ -39,6 +40,7 @@ const SUBMIT_FALLBACK = 'No pudimos iniciar sesión. Inténtalo de nuevo.';
 const HTTP_TOO_MANY_REQUESTS = 429;
 
 export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
+  const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -105,7 +107,7 @@ export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
   return (
     <ScrollView
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 24 }]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.title}>Iniciar sesión</Text>

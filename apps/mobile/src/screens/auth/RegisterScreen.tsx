@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { extractApiErrorMessage, registerAccount } from '../../api/auth';
 import type { RegistrationSession } from '../../api/auth';
@@ -47,6 +48,7 @@ const DUPLICATE_EMAIL_MESSAGE =
   'Ese correo ya está registrado. Si ya tienes una cuenta, inicia sesión.';
 
 export function RegisterScreen({ onRegistered }: RegisterScreenProps) {
+  const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [countryCode, setCountryCode] = useState(DEFAULT_COUNTRY_CODE);
@@ -119,7 +121,7 @@ export function RegisterScreen({ onRegistered }: RegisterScreenProps) {
   return (
     <ScrollView
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 24 }]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.title}>Crear cuenta</Text>

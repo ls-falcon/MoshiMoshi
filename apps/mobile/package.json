@@ -28,6 +28,7 @@
     "expo-system-ui": "~57.0.4",
     "react": "19.2.3",
     "react-native": "0.86.3",
+    "react-native-safe-area-context": "~5.7.0",
     "react-native-webrtc": "^124.0.8"
   },
   "devDependencies": {
@@ -43,6 +44,7 @@
   },
   "jest": {
     "preset": "jest-expo",
-    "globalSetup": "<rootDir>/jest.global-setup.js"
+    "globalSetup": "<rootDir>/jest.global-setup.js",
+    "setupFilesAfterEnv": ["<rootDir>/jest.setup.js"]
   }
 }
