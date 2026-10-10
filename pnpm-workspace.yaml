@@ -1,6 +1,7 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+nodeLinker: hoisted
 allowBuilds:
   '@nestjs/core': true
   '@prisma/client': true
