@@ -123,7 +123,7 @@ Backend tables and fields must strictly adhere to the names and types defined be
 * **`RefreshToken`**: `token_id` (PK, int), `user_id` (FK, int), `token_hash` (string), `expires_at` (datetime), `revoked_at` (datetime, nullable), `created_at` (datetime).
 
   Only the hash of the refresh token is stored. Rotation: issuing a new access token also issues a new refresh token and revokes the presented one, so a replayed refresh token is detectable and logout is revocable server-side.
-* **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'WORK'`, `'MEETING'`, `'REST'`, `'AVAILABLE'`, `'CUSTOM'`), `silence_filter_active` (boolean), `temp_exception_active` (boolean), `exception_expires_at` (datetime), `profile_status_before` (ENUM, nullable), `silence_filter_before` (boolean, nullable).
+* **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'WORK'`, `'MEETING'`, `'REST'`, `'AVAILABLE'`, `'CUSTOM'`), `silence_filter_active` (boolean), `temp_exception_active` (boolean), `exception_expires_at` (datetime), `exception_mode` (ENUM, nullable: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM, nullable), `silence_filter_before` (boolean, nullable).
 
   The two `*_before` columns hold the snapshot of the configuration that the temporary exception overrode. They are written only while an exception is active and are cleared back to `NULL` when it is restored, so the restore is deterministic and never depends on external state.
 * **`BlockedPrefix`**: `prefix_id` (PK, int), `user_id` (FK, int, 1:N), `country_code` (string, ISO 3166-1 alpha-2, e.g. `PE`), `prefix` (string), `is_default` (boolean), `is_active` (boolean).
@@ -162,7 +162,7 @@ The local engine on the phone must be structured with the following entities. Al
   At most one profile has `is_active = true`. `profile_status = 'CUSTOM'` means "apply the active profile", so `CUSTOM_PROFILE.silence_filter` is the authority whenever the status is `CUSTOM`, and `FilteringConfig.silence_filter_active` is the authority otherwise. The two fields are never read together.
 * **`REPUTATION_CACHE`**: `cache_id` (PK), `phone_number` (UK, Indexed), `category`, `risk_score`, `expires_at`.
 * **`LOCAL_CALL_LOG`**: `log_id` (PK), `origin_number`, `created_at`, `action_taken` (ENUM: `'ALLOWED_CONTACT'`, `'BLOCKED_BLACKLIST'`, `'BLOCKED_PREFIX'`, `'SILENCED_PROFILE'`, `'FORWARDED_SCREENING'`, `'FORWARDED_VOICEMAIL'`), `cache_id` (FK).
-* **`LOCAL_FILTER_EXCEPTION`**: `exception_id` (PK), `profile_status_effective` (ENUM), `silence_filter_effective` (boolean), `profile_status_before` (ENUM), `silence_filter_before` (boolean), `exception_started_at` (datetime), `exception_expires_at` (datetime, Indexed), `synced_at`.
+* **`LOCAL_FILTER_EXCEPTION`**: `exception_id` (PK), `profile_status_effective` (ENUM), `silence_filter_effective` (boolean), `exception_mode` (ENUM: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM), `silence_filter_before` (boolean), `exception_started_at` (datetime), `exception_expires_at` (datetime, Indexed), `synced_at`.
 
   Carries both the relaxed values (`*_effective`, always `'AVAILABLE'` / `false`) and the snapshot of the normal configuration, so the device can evaluate the exception with no network coverage (§3 of `constitution.md`). The row is deleted when the exception is restored.
 
@@ -172,22 +172,28 @@ The local engine on the phone must be structured with the following entities. Al
 
 A temporary exception allows calls to bypass filtering for a limited time (for example, to receive an expected important call). It relaxes the filtering configuration for a fixed duration (`exception_expires_at`) and automatically reverts to the previous (normal) configuration when that duration expires.
 
-**Postgres is the single source of truth. No Redis, cache, or in-memory TTL owns this lifecycle.** A Redis key expiry is silent and fires no callback, so it cannot revert a row on its own; an eviction under `maxmemory` could also end an exception early, which is the wrong failure direction for a call filter.
+**Ownership is hybrid (Spec 020).** The **device owns the timer and the UI**: it starts the window, shows the remaining time, cancels it, and enforces it locally with its own clock. The **backend records the same window** so cloud routing to the Telnyx virtual number relaxes too; without that mirror the cloud would still screen the call before it could reach the phone. For the cloud side, Postgres is the single source of truth. No Redis, cache, or in-memory TTL owns this lifecycle: a Redis key expiry is silent and fires no callback, so it cannot revert a row on its own, and an eviction under `maxmemory` could end an exception early, which is the wrong failure direction for a call filter.
 
-**Start of exception** (`FilteringConfigService.activateException`): the exception always relaxes to the most permissive configuration, so it does not need per-user parameters.
+**Two modes.** `DIRECT_RING` lets unknown numbers reach the device without the assistant; `BASIC_SCREENING` runs the assistant but never blocks, and the user still decides. In both modes the personal blacklist still rejects and blocked prefixes are bypassed. The mode is stored on the exception row and mirrored to the device.
+
+**Start of exception** (device UI → authenticated backend call, then `FilteringConfigService.activateException`):
 1. Read the current `FilteringConfig`.
 2. Snapshot `profile_status` into `profile_status_before` and `silence_filter_active` into `silence_filter_before`.
-3. Set `profile_status = 'AVAILABLE'` and `silence_filter_active = false`.
+3. Set `profile_status = 'AVAILABLE'`, `silence_filter_active = false` and `exception_mode` to the chosen mode.
 4. Set `temp_exception_active = true` and `exception_expires_at` to the requested instant.
-5. Push `LOCAL_FILTER_EXCEPTION` to the device with the same values and a fresh `synced_at`.
+5. Push `LOCAL_FILTER_EXCEPTION` to the device with the same values and a fresh `synced_at`, so the two copies agree.
 
-**Renewal:** activating an exception while one is already active re-snapshots the `*_before` columns from the current relaxed values, which would destroy the original snapshot. Re-activation while an exception is live must therefore only extend `exception_expires_at` and must leave both `*_before` columns untouched.
+The device writes `LOCAL_FILTER_EXCEPTION` immediately, even if the backend call fails, so the local window works offline; the backend mirror is retried and the status screen reports when cloud relaxation is not active yet.
 
-**Restore** (cron, `@nestjs/schedule`, every 60 seconds): selects rows where `temp_exception_active = true AND exception_expires_at <= NOW()`, copies `profile_status_before` into `profile_status` and `silence_filter_before` into `silence_filter_active`, then sets `temp_exception_active = false`, clears `exception_expires_at`, and NULLs both `*_before` columns. It must run in a transaction and be idempotent, so a second run over the same row is a no-op. It then deletes `LOCAL_FILTER_EXCEPTION` on the affected devices.
+**Renewal:** activating an exception while one is already active re-snapshots the `*_before` columns from the current relaxed values, which would destroy the original snapshot. Re-activation while an exception is live must therefore only replace `exception_mode` and `exception_expires_at` and must leave both `*_before` columns untouched.
+
+**Restore** (cron, `@nestjs/schedule`, every 60 seconds for the cloud copy, and the device clock for the local copy): selects rows where `temp_exception_active = true AND exception_expires_at <= NOW()`, copies `profile_status_before` into `profile_status` and `silence_filter_before` into `silence_filter_active`, then sets `temp_exception_active = false`, clears `exception_expires_at`, clears `exception_mode`, and NULLs both `*_before` columns. It must run in a transaction and be idempotent, so a second run over the same row is a no-op. The device deletes its `LOCAL_FILTER_EXCEPTION` row at expiry or on cancel and notifies the user that normal filtering is back.
 
 **Read paths must not trust the boolean alone.** `temp_exception_active = true` is only meaningful while `exception_expires_at > NOW()`. Any read that returns the effective configuration treats the exception as expired when the timestamp has passed, even if the cron has not yet run. This keeps behaviour correct for up to 60 seconds past expiry, and correct indefinitely if the cron is down.
 
-**Offline behaviour:** the device evaluates the exception from `LOCAL_FILTER_EXCEPTION`, using its own clock against `exception_expires_at`. It never contacts the API to check it.
+**Offline behaviour:** the device evaluates the exception from `LOCAL_FILTER_EXCEPTION`, using its own clock against `exception_expires_at`. It never contacts the API to check it. While the mirror has not succeeded, local relaxation applies but cloud-routed calls remain normally filtered; the status screen states that.
+
+**Calls in progress are unaffected** when the window starts, expires or is cancelled.
 
 ---
 
