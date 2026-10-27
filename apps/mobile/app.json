@@ -27,10 +27,12 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.USE_FULL_SCREEN_INTENT"
-      ]
+      "android.permission.USE_FULL_SCREEN_INTENT",
+      "android.permission.READ_CONTACTS"
+    ]
     },
     "plugins": [
+      "./plugins/with-main-activity-intent",
       "@react-native-firebase/app",
       [
         "expo-build-properties",
@@ -43,6 +45,22 @@
       "expo-sqlite",
       "expo-secure-store",
       "@config-plugins/react-native-webrtc"
+    ],
+    "plugins": [
+      "./plugins/with-main-activity-intent",
+      "@react-native-firebase/app",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-sqlite",
+      "expo-secure-store",
+      "@config-plugins/react-native-webrtc",
+      "expo-contacts"
     ]
   }
 }

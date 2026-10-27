@@ -1,0 +1,44 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!-- Spec 014 RF-1/RF-2: a self-managed call needs this normal permission to
+       register a PhoneAccount and drive the system incoming-call UI. It is a
+       normal (install-time) permission, not a runtime prompt. -->
+  <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+
+  <application>
+    <!-- The self-managed ConnectionService the system binds to when our app
+         declares a PhoneAccount. Declared in the module's own manifest, which
+         Gradle merges into the app manifest (AGENTS.md §11.11: android/ is
+         generated, so the source of truth lives here next to the Kotlin). -->
+    <service
+      android:name=".TelecomConnectionService"
+      android:exported="true"
+      android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+      <intent-filter>
+        <action android:name="android.telecom.ConnectionService" />
+      </intent-filter>
+    </service>
+
+    <!-- Declines the ring from the incoming-call notification without opening
+         the app. The Answer action is a PendingIntent.getActivity, because a
+         background receiver cannot reliably start an activity. -->
+    <receiver
+      android:name=".IncomingCallActionReceiver"
+      android:exported="false" />
+
+    <!-- Spec 018: the native background path. The JS handler presents the call
+         while the runtime is alive; this receiver covers a killed process where
+         that handler never runs. It coexists with React Native Firebase's own
+         receiver, so token rotation and the JS path keep working; the presenter
+         guarantees one surface. -->
+    <receiver
+      android:name=".ScreeningCallReceiver"
+      android:exported="true"
+      android:permission="com.google.android.c2dm.permission.SEND">
+      <intent-filter android:priority="100">
+        <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+      </intent-filter>
+    </receiver>
+  </application>
+
+</manifest>

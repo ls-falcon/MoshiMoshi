@@ -12,6 +12,11 @@ process.env.JWT_ACCESS_TTL = process.env.JWT_ACCESS_TTL || '900s';
 process.env.JWT_REFRESH_TTL = process.env.JWT_REFRESH_TTL || '604800s';
 process.env.DEFAULT_COUNTRY_CODE = process.env.DEFAULT_COUNTRY_CODE || 'PE';
 
+// Spec 015 RF-24: the master secret the per-user list keys are derived from.
+// Test-only, so hash parity can be asserted without a real secret in CI.
+process.env.LIST_HASH_SECRET =
+  process.env.LIST_HASH_SECRET || 'e2e-personal-list-secret';
+
 // Spec 003: the Telnyx WebRTC boundary reads these. The e2e suite replaces
 // `TelnyxWebRtcService` with a fake, so these are present only so the real
 // service could be constructed and so the "no master key in the response"
@@ -28,4 +33,13 @@ process.env.TELNYX_PUBLIC_KEY =
 // Spec 005 RF-1: the public WebSocket URL Telnyx streams media back to. The e2e
 // suite replaces the transport, but the service reads this at answer time.
 process.env.MEDIA_STREAM_URL =
-  process.env.MEDIA_STREAM_URL || 'wss://localhost:8080/telephony/media';
+  process.env.MEDIA_STREAM_URL || 'wss://localhost:8080/media';
+
+// Spec 009 RF-8, RF-24: the self-hosted goodbye asset. Forced so the no-answer
+// grace path is exercised regardless of a developer's local `.env`.
+process.env.NO_ANSWER_AUDIO_URL = 'https://media.example.test/no-answer.wav';
+
+// Manual-testing switch (see `TelephonyWebhookController`). Forced off rather
+// than defaulted, so a developer's local `.env` cannot silently replace the
+// media/VAD pipeline the e2e suite exercises.
+process.env.SCREENING_BYPASS_VAD = 'false';

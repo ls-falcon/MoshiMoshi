@@ -40,6 +40,12 @@ web-build/
 # No leading slash: in a workspace these live at apps/mobile/android|ios.
 android/
 ios/
+# Local Expo modules are hand-written source, not prebuild output. Their
+# android/ directory holds the Kotlin that must survive prebuild.
+!apps/mobile/modules/**/android/
+!apps/mobile/modules/**/android/**
+# ...but their Gradle build output is still generated.
+apps/mobile/modules/**/android/build/
 *.apk
 *.aab
 

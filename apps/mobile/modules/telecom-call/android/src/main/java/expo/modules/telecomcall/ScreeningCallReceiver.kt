@@ -1,0 +1,69 @@
+package expo.modules.telecomcall
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+
+/**
+ * Spec 018/014: the native background path for a screened call.
+ *
+ * React Native Firebase delivers FCM messages through the
+ * `com.google.android.c2dm.intent.RECEIVE` broadcast and then starts a headless
+ * JS task. That JS task is what presents the call today, but it cannot run when
+ * the process is dead or killed by an OEM battery manager. This receiver runs in
+ * the app process regardless of the JS runtime and presents the call directly in
+ * Kotlin.
+ *
+ * It deliberately does **not** replace the React Native Firebase messaging
+ * service: that service owns token rotation and the JS `onMessage` path, and
+ * replacing it would stop `onTokenRefresh` from reaching the app. Both paths
+ * share [TelecomCallPresenter]'s guards, so a message that reaches both presents
+ * one call, not two.
+ */
+class ScreeningCallReceiver : BroadcastReceiver() {
+
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action != ACTION_RECEIVE) {
+      return
+    }
+
+    // Mirror React Native Firebase's routing guards: the broadcast also carries
+    // control messages (deleted_messages, send_event, …) that are not calls.
+    val messageType = intent.getStringExtra("message_type")
+    if (messageType != null && messageType != "gcm") {
+      return
+    }
+    if (intent.getStringExtra("google.message_id") == null) {
+      return
+    }
+
+    val extras = intent.extras ?: return
+    if (extras.getString("type") != "active_call_takeover") {
+      return
+    }
+
+    val callControlId = extras.getString("callControlId").orEmpty()
+    val callerNumber = extras.getString("callerNumber").orEmpty()
+    if (callControlId.isBlank() || callerNumber.isBlank()) {
+      Log.w(TAG, "takeover push without ids; ignored")
+      return
+    }
+
+    val startedAtMs = extras.getString("startedAtMs")?.toLongOrNull()
+      ?: System.currentTimeMillis()
+
+    Log.i(TAG, "native takeover push for $callControlId")
+    TelecomCallPresenter.present(
+      context.applicationContext,
+      callControlId,
+      callerNumber,
+      startedAtMs
+    )
+  }
+
+  private companion object {
+    const val TAG = "ScreeningCallReceiver"
+    const val ACTION_RECEIVE = "com.google.android.c2dm.intent.RECEIVE"
+  }
+}

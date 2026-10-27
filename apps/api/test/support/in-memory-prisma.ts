@@ -17,6 +17,9 @@
 export interface UserRow {
   user_id: number;
   email: string;
+  /** Spec 011: captured at registration, editable via PATCH /users/me. */
+  first_name: string;
+  last_name: string;
   destination_personal_number: string;
   password_hash: string;
   telnyx_number: string | null;
@@ -144,6 +147,8 @@ export class InMemoryPrisma {
     const user: UserRow = {
       user_id: this.nextUserId++,
       email: `user${this.nextUserId}@example.com`,
+      first_name: 'Ana',
+      last_name: 'Quispe',
       destination_personal_number: '+51999999999',
       password_hash: '$argon2id$v=19$test$hash',
       telnyx_number: null,
@@ -520,6 +525,22 @@ export class InMemoryPrisma {
       where: Record<string, unknown>;
     }): Promise<TelephonyTokenLogRow[]> =>
       this.telephonyTokenLogs.filter((row) => matchesWhere(row, args.where)),
+
+    findFirst: async (args: {
+      where: Record<string, unknown>;
+      orderBy?: Record<string, string>;
+    }): Promise<TelephonyTokenLogRow | null> => {
+      const rows = this.telephonyTokenLogs.filter((row) => matchesWhere(row, args.where));
+      const [key, order] = Object.entries(args.orderBy ?? {})[0] ?? ['token_log_id', 'asc'];
+      rows.sort((a, b) => {
+        const left = a[key as keyof TelephonyTokenLogRow];
+        const right = b[key as keyof TelephonyTokenLogRow];
+        if (left === right) return 0;
+        const smaller = left < right ? -1 : 1;
+        return order === 'desc' ? -smaller : smaller;
+      });
+      return rows[0] ?? null;
+    },
   };
 
   $transaction = async (arg: unknown): Promise<unknown> => {

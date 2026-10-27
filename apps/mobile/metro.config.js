@@ -1,6 +1,7 @@
 const path = require('path');
 
 const { getDefaultConfig } = require('expo/metro-config');
+const { withNativeWind } = require('nativewind/metro');
 
 const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, '../..');
@@ -13,14 +14,10 @@ const config = getDefaultConfig(projectRoot);
 config.watchFolders = [workspaceRoot];
 
 // nodeLinker: hoisted (pnpm-workspace.yaml) puts a single node_modules at the
-// workspace root, so shared runtime dependencies must be resolvable from there.
+// workspace root, so it must be part of the module resolution path.
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
-// Lets Metro follow the workspace-link junction into packages/shared instead of
-// treating it as a symlink to be ignored.
-config.resolver.unstable_enableSymlinks = true;
-
-module.exports = config;
+module.exports = withNativeWind(config, { input: './src/global.css' });

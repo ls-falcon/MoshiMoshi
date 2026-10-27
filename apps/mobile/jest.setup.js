@@ -51,3 +51,27 @@ jest.mock('@react-native-firebase/app', () => ({
   __esModule: true,
   getApp: jest.fn(() => ({ __mockApp: true })),
 }));
+
+jest.mock('expo-contacts', () => ({
+  requestPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
+  getContactsAsync: jest.fn().mockResolvedValue({ data: [] }),
+  Fields: { PhoneNumbers: 'phoneNumbers' },
+}));
+
+/**
+ * `react-native-keyboard-controller`: a native module (and Expo Go is
+ * unsupported). Specs render screens directly, so `KeyboardProvider` and the
+ * scroll views are replaced by inert equivalents that keep the same props
+ * (`contentContainerStyle`, `keyboardShouldPersistTaps`, …) so the rendered
+ * tree stays queryable by testID.
+ */
+jest.mock('react-native-keyboard-controller', () => {
+  const React = require('react');
+  const { ScrollView, View } = require('react-native');
+
+  return {
+    KeyboardProvider: ({ children }) => React.createElement(React.Fragment, null, children),
+    KeyboardAwareScrollView: (props) => React.createElement(ScrollView, props),
+    KeyboardAvoidingView: (props) => React.createElement(View, props),
+  };
+});
