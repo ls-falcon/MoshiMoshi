@@ -88,7 +88,10 @@ export class TelephonyWebhookController {
     // `answer` on an outbound leg -> 422). `call.answered`/`call.hangup` for the
     // device leg must still reach the bridge handlers below.
     if (event.eventType === 'call.initiated') {
-      if (event.direction !== 'incoming') {
+      // Only an explicitly outbound leg is dropped here. A payload without a
+      // direction still takes the normal path (Spec 004 compatibility); the
+      // device leg is caught by its ownership/dial guards below.
+      if (event.direction === 'outgoing') {
         return this.ack({ received: true, outcome: 'ignored' });
       }
 

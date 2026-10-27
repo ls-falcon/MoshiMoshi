@@ -88,6 +88,39 @@ export interface CallRow {
   robocall_confidence: number | null;
   /** Spec 007 RF-11: which prefix rule rejected the call, when one did. */
   blocked_prefix_id: number | null;
+  /** Spec 016: persisted caller identity for the history view. */
+  carrier_name: string | null;
+  line_type: string | null;
+  risk_score: number;
+  risk_level: string | null;
+}
+
+export interface ListMembershipRow {
+  membership_id: number;
+  user_id: number;
+  list_type: 'ALLOW' | 'BLOCK';
+  number_hash: string;
+  created_at: Date;
+}
+
+export interface PhoneNumberRow {
+  phone_number_id: number;
+  phone_number: string;
+  category: string;
+  total_reports: number;
+  risk_score: number;
+  carrier: string | null;
+  line_type: string | null;
+  last_reported_at: Date | null;
+}
+
+export interface VoicemailRow {
+  voicemail_id: number;
+  call_id: number;
+  transcript_text: string;
+  duration_seconds: number;
+  download_status: string;
+  recorded_at: Date;
 }
 
 export interface TelephonyTokenLogRow {
@@ -115,6 +148,9 @@ function matchesWhere(row: object, where: Record<string, unknown>): boolean {
     }
     if (condition !== null && typeof condition === 'object') {
       const actual = record[key];
+      if ('in' in condition) {
+        return (condition as { in: unknown[] }).in.includes(actual);
+      }
       return Object.entries(condition as Record<string, Date>).every(([operator, threshold]) => {
         if (!(actual instanceof Date)) return false;
         if (operator === 'gte') return actual >= threshold;
@@ -135,6 +171,9 @@ export class InMemoryPrisma {
   calls: CallRow[] = [];
   refreshTokens: RefreshTokenRow[] = [];
   telephonyTokenLogs: TelephonyTokenLogRow[] = [];
+  listMemberships: ListMembershipRow[] = [];
+  phoneNumbers: PhoneNumberRow[] = [];
+  voicemails: VoicemailRow[] = [];
 
   private nextUserId = 1;
   private nextLogId = 1;
@@ -142,6 +181,9 @@ export class InMemoryPrisma {
   private nextCallId = 1;
   private nextRefreshTokenId = 1;
   private nextTelephonyTokenLogId = 1;
+  private nextMembershipId = 1;
+  private nextPhoneNumberId = 1;
+  private nextVoicemailId = 1;
 
   seedUser(overrides: Partial<UserRow> = {}): UserRow {
     const user: UserRow = {
@@ -224,6 +266,10 @@ export class InMemoryPrisma {
       calculated_risk_level: 0,
       robocall_confidence: null,
       blocked_prefix_id: null,
+      carrier_name: null,
+      line_type: null,
+      risk_score: 0,
+      risk_level: null,
       ...overrides,
     };
     this.calls.push(row);
@@ -239,6 +285,15 @@ export class InMemoryPrisma {
   user = {
     findFirst: async (args: { where: Record<string, unknown> }): Promise<UserRow | null> =>
       this.users.find((user) => matchesWhere(user, args.where)) ?? null,
+
+    findUnique: async (args: {
+      where: { user_id?: number; email?: string };
+    }): Promise<UserRow | null> =>
+      this.users.find(
+        (user) =>
+          (args.where.user_id === undefined || user.user_id === args.where.user_id) &&
+          (args.where.email === undefined || user.email === args.where.email),
+      ) ?? null,
 
     create: async (args: { data: Record<string, unknown> }): Promise<UserRow> => {
       const email = args.data.email as string;
@@ -492,6 +547,10 @@ export class InMemoryPrisma {
         calculated_risk_level: (args.data.calculated_risk_level as number) ?? 0,
         robocall_confidence: (args.data.robocall_confidence as number | null) ?? null,
         blocked_prefix_id: (args.data.blocked_prefix_id as number | null) ?? null,
+        carrier_name: (args.data.carrier_name as string | null) ?? null,
+        line_type: (args.data.line_type as string | null) ?? null,
+        risk_score: (args.data.risk_score as number) ?? 0,
+        risk_level: (args.data.risk_level as string | null) ?? null,
       };
       this.calls.push(row);
       return row;
@@ -505,6 +564,17 @@ export class InMemoryPrisma {
       if (!call) throw new Error('call not found');
       Object.assign(call, args.data);
       return call;
+    },
+
+    updateMany: async (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }): Promise<{ count: number }> => {
+      const matched = this.calls.filter((call) => matchesWhere(call, args.where));
+      for (const call of matched) {
+        Object.assign(call, args.data);
+      }
+      return { count: matched.length };
     },
   };
 
@@ -540,6 +610,86 @@ export class InMemoryPrisma {
         return order === 'desc' ? -smaller : smaller;
       });
       return rows[0] ?? null;
+    },
+  };
+
+  listMembership = {
+    findUnique: async (args: {
+      where: { user_id_number_hash: { user_id: number; number_hash: string } };
+    }): Promise<ListMembershipRow | null> => {
+      const { user_id, number_hash } = args.where.user_id_number_hash;
+      return (
+        this.listMemberships.find(
+          (row) => row.user_id === user_id && row.number_hash === number_hash,
+        ) ?? null
+      );
+    },
+
+    findMany: async (args: {
+      where: { user_id: number };
+      select?: Record<string, boolean>;
+    }): Promise<ListMembershipRow[]> =>
+      this.listMemberships.filter((row) => row.user_id === args.where.user_id),
+
+    upsert: async (args: {
+      where: { user_id_number_hash: { user_id: number; number_hash: string } };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }): Promise<ListMembershipRow> => {
+      const { user_id, number_hash } = args.where.user_id_number_hash;
+      const existing = this.listMemberships.find(
+        (row) => row.user_id === user_id && row.number_hash === number_hash,
+      );
+      if (existing) {
+        Object.assign(existing, args.update);
+        return existing;
+      }
+      const row: ListMembershipRow = {
+        membership_id: this.nextMembershipId++,
+        user_id,
+        list_type: args.create.list_type as 'ALLOW' | 'BLOCK',
+        number_hash,
+        created_at: new Date(),
+      };
+      this.listMemberships.push(row);
+      return row;
+    },
+
+    deleteMany: async (args: {
+      where: { user_id: number; number_hash: string; list_type?: string };
+    }): Promise<{ count: number }> => {
+      const before = this.listMemberships.length;
+      this.listMemberships = this.listMemberships.filter(
+        (row) =>
+          !(
+            row.user_id === args.where.user_id &&
+            row.number_hash === args.where.number_hash &&
+            (args.where.list_type === undefined || row.list_type === args.where.list_type)
+          ),
+      );
+      return { count: before - this.listMemberships.length };
+    },
+  };
+
+  phoneNumber = {
+    findUnique: async (args: {
+      where: { phone_number: string };
+    }): Promise<PhoneNumberRow | null> =>
+      this.phoneNumbers.find((row) => row.phone_number === args.where.phone_number) ?? null,
+  };
+
+  voicemail = {
+    create: async (args: { data: Record<string, unknown> }): Promise<VoicemailRow> => {
+      const row: VoicemailRow = {
+        voicemail_id: this.nextVoicemailId++,
+        call_id: args.data.call_id as number,
+        transcript_text: (args.data.transcript_text as string) ?? '',
+        duration_seconds: (args.data.duration_seconds as number) ?? 0,
+        download_status: (args.data.download_status as string) ?? 'PENDING',
+        recorded_at: (args.data.recorded_at as Date) ?? new Date(),
+      };
+      this.voicemails.push(row);
+      return row;
     },
   };
 

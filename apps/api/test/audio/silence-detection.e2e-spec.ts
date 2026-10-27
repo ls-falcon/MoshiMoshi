@@ -81,6 +81,14 @@ class FakeCallControl {
   async rejectCall(): Promise<boolean> {
     return true;
   }
+
+  async startPlayback(): Promise<boolean> {
+    return true;
+  }
+
+  async stopPlayback(): Promise<boolean> {
+    return true;
+  }
 }
 
 class RecordingAlert implements CallAlertPort {

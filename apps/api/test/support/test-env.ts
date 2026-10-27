@@ -17,6 +17,10 @@ process.env.DEFAULT_COUNTRY_CODE = process.env.DEFAULT_COUNTRY_CODE || 'PE';
 process.env.LIST_HASH_SECRET =
   process.env.LIST_HASH_SECRET || 'e2e-personal-list-secret';
 
+// Spec 018: the assistant-first flow is opt-in and must never depend on a
+// developer's local .env, so the e2e suites force it off.
+process.env.ASSISTANT_SCREENING_ENABLED = 'false';
+
 // Spec 003: the Telnyx WebRTC boundary reads these. The e2e suite replaces
 // `TelnyxWebRtcService` with a fake, so these are present only so the real
 // service could be constructed and so the "no master key in the response"

@@ -281,7 +281,7 @@ describe('Spec 008 active call controls (e2e)', () => {
       const result = await pending;
       expect(result.bridged).toBe(true);
       expect(callControl.bridges).toEqual([
-        { callControlId: CALL_CONTROL_ID, destination: DEVICE_LEG_ID },
+        { callControlId: DEVICE_LEG_ID, destination: CALL_CONTROL_ID },
       ]);
     });
 

@@ -62,6 +62,14 @@ class FakeCallControl {
     this.hangups.push(callControlId);
     return true;
   }
+
+  async startPlayback(): Promise<boolean> {
+    return true;
+  }
+
+  async stopPlayback(): Promise<boolean> {
+    return true;
+  }
 }
 
 function envelope(origin: string, callControlId: string) {

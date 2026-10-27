@@ -157,12 +157,12 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     expect(callControl.rejectCall).not.toHaveBeenCalled();
   });
 
-  it('ignores a leg whose direction is not explicitly incoming', async () => {
+  it('takes the normal path when the direction is absent', async () => {
     parser.parse.mockReturnValue(parsed({ direction: 'unknown' }));
 
     await controller.handleCallControl({});
 
-    expect(inbound.handleInitiatedCall).not.toHaveBeenCalled();
+    expect(inbound.handleInitiatedCall).toHaveBeenCalledTimes(1);
   });
 
   it('still answers 200 when ingestion throws, so Telnyx does not retry (RF-16)', async () => {

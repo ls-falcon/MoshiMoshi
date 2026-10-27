@@ -36,8 +36,8 @@ import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
  *
  * The realtime and push transports are behind ports, so this suite asserts the
  * *decisions* (offer, bridge, hang up, record) rather than the delivery of a
- * WebSocket frame or an FCM message. Robocall suppression — that a ROBOCALL
- * verdict never reaches the port — is owned by
+ * WebSocket frame or an FCM message. Robocall suppression (that a ROBOCALL
+ * verdict never reaches the port) is owned by
  * `robocall-detection.service.spec.ts`, which can drive raw audio frames; here
  * the wiring that a human verdict lands on `AnswerOfferService` is asserted
  * directly so the two halves meet.
@@ -94,6 +94,10 @@ class FakeCallControl {
 
   async hangupCall(callControlId: string): Promise<boolean> {
     this.hangups.push(callControlId);
+    return true;
+  }
+
+  async stopTranscription(_callControlId: string): Promise<boolean> {
     return true;
   }
 
@@ -265,8 +269,9 @@ describe('Spec 009 answer offer (e2e)', () => {
 
   /** Waits until the Answer action has actually dialled, so the webhook from the device leg cannot race ahead of it. */
   async function waitForDial(): Promise<void> {
-    const deadline = Date.now() + 2_000;
-    while (Date.now() < deadline && callControl.dials.length === 0) {
+    // Count ticks rather than wall-clock time: the shared Jest setup freezes
+    // `Date`, so a Date.now() deadline would never advance here.
+    for (let tick = 0; tick < 300 && callControl.dials.length === 0; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     if (callControl.dials.length === 0) {
@@ -340,7 +345,7 @@ describe('Spec 009 answer offer (e2e)', () => {
       await app.get(CallComfortAudioService).playRingbackTone(CALL_CONTROL_ID);
       await beginOffer();
 
-      const pending = answerRoute();
+      const pending = answerRoute().then((response) => response);
       await waitForDial();
       await postDeviceLegAnswered();
       await pending;
@@ -355,7 +360,7 @@ describe('Spec 009 answer offer (e2e)', () => {
       await beginOffer();
 
       const response = await (async () => {
-        const pending = answerRoute();
+        const pending = answerRoute().then((response) => response);
         // The dial happens synchronously inside the Answer action; the fake
         // Call Control allocates DEVICE_LEG_ID, and the carrier answered event
         // arrives while the action is still waiting for it.
@@ -373,7 +378,7 @@ describe('Spec 009 answer offer (e2e)', () => {
         }),
       ]);
       expect(callControl.bridges).toEqual([
-        { callControlId: CALL_CONTROL_ID, destination: DEVICE_LEG_ID },
+        { callControlId: DEVICE_LEG_ID, destination: CALL_CONTROL_ID },
       ]);
       expect(callRecord()?.final_status).toBe('ANSWERED');
     });
@@ -395,7 +400,7 @@ describe('Spec 009 answer offer (e2e)', () => {
       await beginOffer();
 
       await (async () => {
-        const pending = answerRoute();
+        const pending = answerRoute().then((response) => response);
         await waitForDial();
         await postDeviceLegAnswered();
         return pending;
