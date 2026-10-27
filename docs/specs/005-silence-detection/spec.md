@@ -45,7 +45,8 @@ A significant portion of incoming spam, predictive dialer, and telemarketing cal
 
 - Pre-recorded voice and robocall pattern classification (specified in Spec 006).
 - Live audio streaming to the mobile client and screening transcriptions (specified in Spec 008).
-- Normative pre-answer blocking (whitelist, blacklist, prefixes) specified in Spec 007.
+- Normative pre-answer blocking: prefixes (Spec 007) and personal allow and block
+  lists (Specs 015 and 017).
 
 ## Completion Criteria
 

@@ -52,7 +52,8 @@ The virtual assistant, call screening, and preventive filtering engines depend o
 
 ## Out of Scope
 
-- Call filtering decisions (whitelist, blacklist, robocall detection) specified in Specs 005, 006, and 007.
+- Call filtering decisions: prefixes (Spec 007), personal allow and block lists
+  (Specs 015 and 017), and robocall detection (Spec 006).
 - Audio streaming, speech-to-text, and active call controls specified in Spec 008.
 - Number purchasing and inventory management with Telnyx.
 - Porting existing personal SIM numbers to Telnyx.

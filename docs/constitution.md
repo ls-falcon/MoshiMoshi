@@ -2,7 +2,7 @@
 
 Non-negotiable principles. Every spec, plan, and task must strictly comply with them.
 
-1. **Strict Contact & Blacklist Privacy:** User contact lists (Whitelist) and personal blacklists must reside exclusively within the local mobile `SQLite` database. Uploading contact lists or user-defined blacklists to the cloud or central backend is strictly prohibited.
+1. **Strict Contact & Blacklist Privacy:** User contact lists (Whitelist) and personal blacklists must reside exclusively within the local mobile `SQLite` database. Raw contact data, contact names, and raw list entries are never uploaded to the cloud or central backend. Only a keyed, non-reversible hash of each listed number may be stored server-side, so the carrier leg can answer whether a number it already received belongs to a list without holding the list itself; the stored hashes must not allow reconstructing the entries.
 2. **Sub-5ms Interception Latency:** Local incoming call evaluation against contacts, local blacklists, and cached reputation data must complete in under 5ms. All phone number lookup columns (`phone_number`) must be explicitly indexed.
 3. **Resilience & Offline-First Fallback:** The mobile call screening engine must operate independently. If network coverage is lost or the central NestJS API is unreachable, call evaluation must safely default to local SQLite execution with zero crashes or call handling delays.
 4. **Zero-Trust Telephony & Secret Isolation:** The Master Telnyx API key must reside exclusively in backend environment variables (`.env` / AWS Secrets Manager). The mobile application must only receive short-lived ephemeral communication tokens issued by the backend.

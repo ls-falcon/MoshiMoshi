@@ -41,7 +41,7 @@ spec.
 - RF-5: WHEN the user activates Answer, THE SYSTEM shall connect the caller to the user and stop the automated handling of that call.
 - RF-6: WHEN the user activates Decline, THE SYSTEM shall terminate the call immediately.
 - RF-7: WHEN the user activates Answer, THE SYSTEM shall stop the hold tone before connecting the caller to the user.
-- RF-8: IF the user does not answer or decline within 15 seconds of the notification, THEN THE SYSTEM shall terminate the call and record it as a missed call.
+- RF-8: IF the user does not answer or decline within 15 seconds of the notification, THEN THE SYSTEM shall record the call as a missed call and play a goodbye audio to the caller for at most 5 seconds before terminating the call.
 - RF-9: IF the notification cannot be delivered to the user, THEN THE SYSTEM shall terminate the call and record it as a missed call.
 - RF-10: THE SYSTEM shall present exactly one Answer action and one Decline action per offered call.
 - RF-11: IF the user activates Answer more than once for the same call, THEN THE SYSTEM shall perform the answer only once.
@@ -52,15 +52,21 @@ spec.
 - RF-16: IF the user is unreachable because no notification token exists, notification permission was denied, or the device is offline, THEN THE SYSTEM shall terminate the call without holding it open.
 - RF-17: THE SYSTEM shall never expose a call, its origin number, or its transcript to any user other than the owner of the destination virtual number.
 - RF-18: THE SYSTEM shall retain no call audio beyond the duration of the call.
-- RF-19: THE SYSTEM shall play the hold tone from a locally held audio asset, so that offering a call to the user never depends on network availability or on a per-call synthesis charge.
+- RF-19: THE SYSTEM shall play the hold tone and the no-answer goodbye audio from locally held audio assets, so that offering or concluding a call never depends on network availability or on a per-call synthesis charge.
 - RF-20: THE SYSTEM shall sustain an answered call while the device screen is locked, by holding the user connected through a foreground service with a persistent notification.
+
+> **Deferred by Spec 014.** This iteration ships Answer and two-way audio but does
+> **not** guarantee the call survives the screen locking; the `ForegroundCallPort`
+> is a no-op until the Android foreground service lands. Spec 014 lists this as the
+> one Open Question it raises and carries the regression in `docs/todo.md`. See
+> `docs/specs/014-incoming-call-answer/spec.md`.
 - RF-21: IF the user's connection to the call cannot be established after Answer is activated, THEN THE SYSTEM shall play a brief spoken apology to the caller and terminate the call.
 - RF-22: WHEN the user activates Answer, THE SYSTEM shall not present the automatic answer screen to the user as an active call until the user's connection is established.
 
 ## Non-Functional Requirements
 
 - RF-23: THE SYSTEM shall deliver the push notification within 2 seconds of the human classification verdict.
-- RF-24: THE SYSTEM shall enforce an exact answer timeout of 15 seconds, measured from the moment the notification is delivered.
+- RF-24: THE SYSTEM shall enforce an exact answer timeout of 15 seconds, measured from the moment the notification is delivered, and shall then allow at most 5 additional seconds of goodbye audio before terminating the call.
 - RF-25: THE SYSTEM shall present all client-facing messages and actions in Spanish (`Contestar`, `Rechazar`, `No se pudo conectar`), while preserving English for internal statuses and telemetry.
 - RF-26: THE SYSTEM shall not count the answer offer against the 300 ms pre-answer filter budget.
 - RF-27: THE SYSTEM shall authenticate every Answer and Decline action so that one user cannot act on another user's call.
@@ -72,6 +78,8 @@ spec.
 - **Codec corruption during scoring**: Spec 006 RF-7 treats the originator as human, so the call is offered rather than dropped.
 - **User taps Answer while the notification is being dismissed by the caller hangup**: the outcome is final once written; the later action is a no-op.
 - **Notification delivered to a device that then loses network before the user acts**: the 15-second timeout concludes the call; no silent retry is attempted.
+- **Caller hangs up while the goodbye audio plays**: the call is already recorded as missed; the termination command is a no-op and the outcome is not rewritten.
+- **Goodbye asset is unavailable or rejected by the carrier**: the caller hears silence and the call is terminated immediately rather than held open.
 - **Hold tone still playing when the call is terminated**: playback is stopped on every exit path so no audio resource outlives the call.
 - **User has never granted notification permission**: the call is not offered at all and is concluded as missed.
 - **Device is locked when the user answers**: the foreground service keeps the user's connection alive, so the call is unaffected by the lock.
@@ -96,7 +104,7 @@ spec.
 ## Completion Criteria
 
 - Every RF above is covered by an automated test that fails without the implementation.
-- The Answer, Decline, 15-second timeout, undeliverable-notification, and caller-hangup-during-offer
+- The Answer, Decline, 15-second timeout plus 5-second goodbye audio, undeliverable-notification, and caller-hangup-during-offer
   paths are each demonstrated end to end.
 - Call history shows a distinct Spanish status for a call the user answered and for one they missed.
 - A single call can never produce two notifications or two answer actions.

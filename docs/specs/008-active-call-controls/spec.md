@@ -18,6 +18,14 @@ When an inbound call passes initial silence (Spec 005) and robocall acoustic gat
 ## Functional Requirements (EARS Acceptance Criteria)
 
 - RF-1: WHEN an inbound call is classified as live human speech, THE SYSTEM shall notify the user's client application to offer call takeover via WebSocket when in foreground, and via High-Priority FCM push notification triggering an Android full-screen incoming call intent when backgrounded or locked.
+
+> **Superseded in mechanism by Spec 014.** The "full-screen incoming call intent" was
+> replaced by a self-managed Android `ConnectionService` (system call screen), which
+> is the only path that reliably rings and is answerable from the lock screen on
+> Android 10+; and a realtime frame and an FCM push now converge on one surface
+> (Spec 014 RF-12). The notification semantics (foreground = WebSocket,
+> background/locked = push) are unchanged. See
+> `docs/specs/014-incoming-call-answer/spec.md`.
 - RF-2: WHILE the system prompts the user for call takeover, THE SYSTEM shall play a standard PBX ringback tone to the call originator.
 - RF-3: WHEN the user accepts the call takeover, THE SYSTEM shall establish a bidirectional WebRTC audio session between the user's mobile device and the call originator within 2.0 seconds.
 - RF-4: THE SYSTEM shall establish the WebRTC voice session exclusively using the short-lived ephemeral token specified in Spec 003, and shall never expose the master Telnyx API key to the client.

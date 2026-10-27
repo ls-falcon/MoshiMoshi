@@ -25,12 +25,14 @@ Any proposed or generated code must strictly respect these architectural boundar
    * Telephony workflows, webhooks, and AI screening evaluate calls directed to this assigned Telnyx number before executing actions (allow, block, screen, or forward).
 
 2. **Contact Privacy (Whitelist):**
-   * **NEVER** upload the user's phone contact list or Whitelist to the Backend / RDS.
-   * The Whitelist resides **exclusively** in the local `SQLite` database of the mobile device.
-   * The device evaluates the Whitelist and reports only the *verdict* for the incoming number (allowed or not), never the list itself. The backend trusts that verdict to skip screening. This is the only permitted shape for the interaction: a per-call boolean, not a sync of the user's contacts.
+   * **NEVER** upload the user's phone contact list, contact names, or raw Whitelist entries to the Backend / RDS.
+   * The raw Whitelist and the contact agenda reside **exclusively** in the local `SQLite` database of the mobile device.
+   * The device may sync a **keyed, non-reversible hash of each whitelisted number** so the backend can answer whether an incoming number is whitelisted without holding the list. Raw numbers, names, and any form from which the entries could be reconstructed are never stored server-side.
+   * The device still evaluates the Whitelist locally and may report only the per-call verdict (allowed or not) for a number it received; the hashed membership form is the only permitted server-side artifact, never the list itself.
 
 3. **Blacklist Storage:**
-   * Each user's **custom Blacklist** is saved **only on the mobile device** (`SQLite`). There is no individual blacklist table in the central RDS database to protect privacy and guarantee responses in < 5ms for incoming calls.
+   * Raw custom Blacklist entries are never uploaded. The Blacklist is saved on the mobile device (`SQLite`), and the backend may hold only the same **keyed, non-reversible hash** of each blocked number, so blacklisted calls can be rejected at signalling even when the device is unreachable.
+   * The central database must never contain a table of plaintext blocked numbers, and the stored hashes must not allow reconstructing the list.
 
 4. **Secret Management and Telnyx API Keys:**
    * The **Master Telnyx API Key** is stored exclusively in the Backend environment variables (`.env` / AWS Secrets Manager / `@nestjs/config`).
@@ -117,7 +119,7 @@ Any proposed or generated code must strictly respect these architectural boundar
 
 Backend tables and fields must strictly adhere to the names and types defined below:
 
-* **`User`**: `user_id` (PK, int), `telnyx_number` (UK, string - assigned virtual number), `destination_personal_number` (UK, string - personal device destination number), `email` (string), `password_hash` (string), `created_at` (datetime), `is_active` (boolean), `fcm_token` (string, nullable - the single device's Firebase Cloud Messaging registration token; `NULL` means the device never registered, which is what makes a takeover offer undeliverable per Spec 009 RF-16).
+* **`User`**: `user_id` (PK, int), `telnyx_number` (UK, string - assigned virtual number), `destination_personal_number` (UK, string - personal device destination number), `email` (string), `first_name` (string, NOT NULL, default `""` - captured at registration and editable via `PATCH /users/me` per Spec 011), `last_name` (string, NOT NULL, default `""` - same lifecycle as `first_name`), `password_hash` (string), `created_at` (datetime), `is_active` (boolean), `fcm_token` (string, nullable - the single device's Firebase Cloud Messaging registration token; `NULL` means the device never registered, which is what makes a takeover offer undeliverable per Spec 009 RF-16). The empty-string default exists only so the columns could be added to a populated table; the DTOs reject blank names, so a stored `""` is a pre-migration account and never a value produced by registration or profile update.
 * **`RefreshToken`**: `token_id` (PK, int), `user_id` (FK, int), `token_hash` (string), `expires_at` (datetime), `revoked_at` (datetime, nullable), `created_at` (datetime).
 
   Only the hash of the refresh token is stored. Rotation: issuing a new access token also issues a new refresh token and revokes the presented one, so a replayed refresh token is detectable and logout is revocable server-side.
@@ -127,6 +129,9 @@ Backend tables and fields must strictly adhere to the names and types defined be
 * **`BlockedPrefix`**: `prefix_id` (PK, int), `user_id` (FK, int, 1:N), `country_code` (string, ISO 3166-1 alpha-2, e.g. `PE`), `prefix` (string), `is_default` (boolean), `is_active` (boolean).
 
   A prefix is always scoped to a country, so the UI must ask for the country and the prefix together, and the two together form the match key. Matching is a plain `startsWith` on the E.164 string after the country code, never a regular expression: `BlockedPrefix` declares `prefix` as a UK string, and a regex adds a ReDoS surface for no functional gain.
+* **`ListMembership`**: `membership_id` (PK, int), `user_id` (FK, int), `list_type` (ENUM: `'ALLOW'`, `'BLOCK'`), `number_hash` (string), `created_at` (datetime).
+
+  The only server-side artifact of the personal allow/block lists: one row per listed number, written when the device syncs a change and removed when the entry is deleted. `(user_id, number_hash)` is unique, which is what makes a number belong to at most one list. The hash is keyed with a per-user key derived from a backend-held secret, so a database dump alone reveals no numbers and the list cannot be reconstructed; raw numbers, names and contact data are never stored here. Evaluation is a single indexed equality lookup on `(user_id, number_hash)` within the 300 ms signalling budget.
 * **`PhoneNumber`**: `phone_number_id` (PK, int), `phone_number` (UK, string), `category` (ENUM: `'SPAM'`, `'TELEMARKETING'`, `'DEBT_COLLECTION'`, `'PHISHING_SCAM'`, `'OFFICIAL_ENTITY'`, `'VERIFIED_SAFE'`, `'UNIDENTIFIED'`), `total_reports` (int), `risk_score` (int), `carrier` (string), `line_type` (string), `last_reported_at` (datetime).
 * **`Report`**: `report_id` (PK, int), `user_id` (FK, int), `phone_number_id` (FK, int), `reported_category` (string), `comment` (string), `reported_at` (datetime).
 * **`VirtualNumberPool`**: `number_id` (PK, int), `phone_number` (UK, string), `is_assigned` (boolean), `assigned_at` (datetime, nullable), `assigned_to_user_id` (FK, int, nullable, UK), `created_at` (datetime).
@@ -146,6 +151,9 @@ The local engine on the phone must be structured with the following entities. Al
 
 * **`CONTACT_AGENDA`**: `contact_id` (PK), `phone_number` (UK, Indexed), `contact_name`, `is_favorite`, `synced_at`.
 * **`LOCAL_BLACKLIST`**: `block_id` (PK), `phone_number` (UK, Indexed), `block_reason`, `blocked_at`.
+* **`LOCAL_WHITELIST`**: `whitelist_id` (PK), `phone_number` (UK, Indexed), `created_at`.
+
+  The user's "Contactos Permitidos". `CONTACT_AGENDA` is only the import source: an imported entry is a copy, so removing a contact from the agenda does not remove it from the whitelist. A number appears in at most one of `LOCAL_WHITELIST` and `LOCAL_BLACKLIST`.
 * **`LOCAL_BLOCKED_PREFIX`**: `prefix_id` (PK), `country_code` (string, ISO 3166-1 alpha-2), `prefix` (UK, Indexed), `is_default`, `is_active`.
 
   A prefix is always scoped to a country, matching the Postgres schema in §5. Match on the E.164 string after the country code, never with a regular expression.
@@ -229,7 +237,7 @@ Two budgets govern the call pipeline, and they are measured over different spans
 ## 11. Key Rules for AI Agents
 
 1. **Telnyx Virtual Number Routing:** Incoming calls are routed through the user's assigned Telnyx virtual number (`telnyx_number`), not directly through their personal mobile number.
-2. **Strict Contact Privacy:** Never upload user contacts (Whitelist) or local blacklists to the cloud.
+2. **Strict Contact Privacy:** Never upload raw user contacts (Whitelist), contact names, or raw blacklist entries to the cloud. Only keyed, non-reversible hashes of the listed numbers may be synced for signalling-time membership evaluation; the raw lists remain local.
 3. **Sub-5ms Latency:** Ensure that any query by `phone_number` in the mobile app uses explicit indexes (`UK`/`INDEX`) to guarantee latencies below 5ms.
 4. **Never Expose Master Telnyx Keys:** Keep keys in backend `.env` / AWS Secrets Manager; issue short-lived ephemeral tokens to client apps.
 5. **Error Handling and Resilience:** If the central API does not respond or there is no network coverage, the mobile engine **must fall back to safe local execution** using data in `SQLite` (`CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, `CUSTOM_PROFILE`, `REPUTATION_CACHE`, and `LOCAL_FILTER_EXCEPTION`).
@@ -243,7 +251,7 @@ Two budgets govern the call pipeline, and they are measured over different spans
 9. **MVP Infrastructure Only:** No Redis, BullMQ, Kafka, or K8s until explicitly requested.
 10. **Monorepo Discipline:** No additional build orchestrator (Nx, Turborepo) unless explicitly requested. The workspace root hosts only shared scripts, never application dependencies. Every package must expose the same script names (`dev`, `build`, `test`, `typecheck`, `lint`) so `pnpm -r` works as the only orchestration needed.
 11. **Android-Only Native Work:** The `CallScreeningService` is an Expo Module (Kotlin) under `apps/mobile`, autolinked. Do not hand-maintain a committed `android/` directory; regenerate it with `npx expo prebuild` from `app.json` and config plugins. FCM follows the same rule: `google-services.json` is wired through a config plugin, never hand-edited into the generated Gradle project.
-12. **Local-First Filter Precedence:** The mobile engine evaluates `CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, and `CUSTOM_PROFILE` locally and is authoritative on latency and offline behaviour (sub-5ms, constitution §2–§3). The backend re-evaluates the same rules against the Telnyx virtual number as the network-level authority, blocking at signalling. Neither overrides the other: the mobile verdict wins on the device, the backend verdict wins on the carrier leg, and both are required for a block to hold in every condition.
+12. **Local-First Filter Precedence:** The mobile engine evaluates `CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, and `CUSTOM_PROFILE` locally and is authoritative on latency and offline behaviour (sub-5ms, constitution §2–§3). The backend re-evaluates the same rules against the Telnyx virtual number using the synced keyed hashes of the personal lists as the network-level authority, blocking at signalling. Neither overrides the other: the mobile verdict wins on the device, the backend verdict wins on the carrier leg, and both are required for a block to hold in every condition.
 13. **Two-Stage Call Filter:** the normative filter (prefix, whitelist, blacklist, cached reputation) must decide in under 300 ms. Voice Activity Detection is a *separate, later* gate that cannot conclude before its 2.5 s silence window has elapsed, and is never counted against the 300 ms budget. Treating VAD as part of the 300 ms gate is a contradiction.
 
 ---

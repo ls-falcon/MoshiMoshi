@@ -55,7 +55,11 @@ Commercial call campaigns and organized telemarketing operations often generate 
 ## Out of Scope
 
 - Regex or wildcard pattern matching for phone numbers.
-- Device contact agenda (Whitelist) management and personal blacklists (managed locally in SQLite per Constitution Principle 1).
+- Device contact agenda (Whitelist) management and personal blacklists, owned by
+  [Spec 015](../015-personal-allow-and-block-lists/spec.md); the raw lists stay on
+  the device and only keyed, non-reversible hashes are held server-side
+  (`constitution.md` §1). A whitelist entry outranks a blocked prefix (precedence
+  defined in Spec 015).
 - Carrier-level network routing outside of Telnyx Call Control.
 
 ## Completion Criteria

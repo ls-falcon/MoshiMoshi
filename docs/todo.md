@@ -1,4 +1,4 @@
-# TODO — Known Problems, Gaps, and Pending Work
+# TODO  EKnown Problems, Gaps, and Pending Work
 
 Living list of everything that is **not** done, **not verified**, or knowingly
 imperfect. Newest entries first within each section.
@@ -9,6 +9,28 @@ Update this file in the same change that introduces or resolves an item.
 
 ## Verified since this file was created
 
+- **Spec 018 assistant screening implemented (2026-10-26).** Telnyx Call Control `speak` (Ultra voice `Telnyx.Ultra.ae823354-f9be-4aef-8543-f569644136b4`) and `transcription_start`/`call.transcription` drive an assistant-first flow: name question, advisory name match, always-notify, then reason question with live transcript on the decision screen. 5 s silence window, 10 s phantom-silence drop. Gated by `ASSISTANT_SCREENING_ENABLED`. Gates green; live Telnyx TTS/STT and on-device transcript still unverified.
+
+- **Spec 015 Tasks 4?5 complete (resolved 2026-10-23).** Backend signaling filter wired (allow-first before prefix/reputation/assistant; BLOCK �� reject + BLOCKED_BLACKLIST; ALLOW �� answer+ringback skip screening). Device local-list-filter.ts added. expo-contacts import in BlacklistWhitelistScreen (permission, filter absent from both lists, normalized E.164, multi-select �� whitelist; no network). Gates green; apply ListMembership migration. (resolved 2026-10-23).** Personal-list signaling filter added in backend (PersonalListSignalingFilterService, allow-first before prefix/reputation/assistant) and device (local-list-filter.ts, indexed equality, whitelist precedence). Wired in TelephonyWebhookController (ALLOW �� answer+ringback skip screening, BLOCK �� reject + BLOCKED_BLACKLIST). Gates green; apply ListMembership migration for live sync.
+
+- **Device answer path wired (resolved 2026-10-15, Spec 014 Tasks 1 E).** The
+  device half of answering a screened call is now in code. A self-managed Android
+  `ConnectionService` Expo Module (`apps/mobile/modules/telecom-call/`) presents a
+  **system incoming-call screen** and reports `answered`/`declined`/`disconnected`;
+  `telecom-call-port.ts` is the JS seam (with a no-native fallback that selects the
+  in-app overlay, RF-11); `TelnyxVoiceSession` places the device's WebRTC leg over
+  the SDK and exposes its `call_control_id`; `WebRtcCallManager` reports that leg
+  and credential to `POST /calls/:id/answer` at the moment the media path is live
+  and treats a refused bridge as a failed connect (RF-4, RF-10);
+  `TakeoverCoordinator` is the single place the realtime frame and the FCM push
+  converge, guaranteeing one surface per call and handing an answered offer to
+  `ActiveCallScreen` (RF-12, RF-13, RF-14). `create-call-manager.ts` assembles the
+  manager over the adapter, a no-op audio route, `declineCall`, and `NOOP_FOREGROUND_CALL`.
+  Mobile gates green: **34 suites, 353 tests**, typecheck and lint exit 0 (one
+  pre-existing warning). **Still not verified:** the native compile, the lock-screen
+  ring/answer, two-way audio, and the bridge destination  Eall Task 6 (device) or
+  the cockpit of the Telnyx items below. The cold-start answer handoff and the two
+  Spec 014 deferrals (foreground service, native speaker route) are under Blocked.
 - **Real FCM transport (resolved 2026-10-10).** The background wake path is wired
   end to end in code. Backend: `FcmTakeoverPushService`
   (`apps/api/src/modules/telephony/services/fcm-takeover-push.service.ts`) sends a
@@ -23,7 +45,7 @@ Update this file in the same change that introduces or resolves an item.
   `firebase-messaging.ts` registers `createTakeoverIntentHandler` via
   `setBackgroundMessageHandler` from `index.ts`, and `DeviceTokenSync` is driven by
   `AppNavigator` for the session lifetime. **What is still not verified is the
-  wake-to-UI on a real device** (see Blocked) — that needs a Firebase project,
+  wake-to-UI on a real device** (see Blocked)  Ethat needs a Firebase project,
   `google-services.json`, a prebuild, and the native full-screen launcher. Setup:
   `docs/fcm-setup.md`. Gates: api 662 unit / 140 e2e, mobile 255; typecheck, lint,
   build clean.
@@ -33,7 +55,7 @@ Update this file in the same change that introduces or resolves an item.
   with the access token as a Bearer header (URL derived from `API_BASE_URL`,
   `http`→`ws` / `https`→`wss`), reconnects with backoff re-reading the token, and
   parses an `active_call_takeover` frame into the same `ActiveCallTakeoverPayload`
-  the FCM seam produces — it reuses `isActiveCallTakeoverPayload`/`toTakeoverPayload`
+  the FCM seam produces  Eit reuses `isActiveCallTakeoverPayload`/`toTakeoverPayload`
   from `call-intent.ts`, so the socket and a push converge on one shape. The
   transport is a port, so the parsing and reconnection logic is fully tested with a
   fake socket. `AppNavigator` now restores a stored session on boot (`loadSession`),
@@ -75,13 +97,13 @@ Update this file in the same change that introduces or resolves an item.
 
 ---
 
-## Blocked — needs credentials or hardware
+## Blocked  Eneeds credentials or hardware
 
 These cannot be closed from this machine. Each one hides real risk.
 
 ### Telnyx live integration (highest value)
 
-Every telephony assumption in Specs 004–008 was verified against Telnyx's
+Every telephony assumption in Specs 004 E08 was verified against Telnyx's
 *documentation*, never against Telnyx itself. If any assumption is wrong, the
 failure surfaces in production rather than in CI.
 
@@ -105,46 +127,59 @@ failure surfaces in production rather than in CI.
 Three capabilities are implemented as seams with faithful fakes. The logic is
 tested; the native behaviour is not.
 
-- [ ] **No control channel exists for Spec 008's takeover bridge.** Telnyx bridges
-      two *existing* legs rather than dialing the user, so the app must place a
-      call and report its `call_control_id` upward. None of that exists: there is
-      no `client.newCall()`, no channel to the backend, no endpoint accepting a leg
-      id, and no code releasing both legs on hangup. The backend half is done and
-      correctly refuses with `missing_user_leg` meanwhile. **Spec 008 cannot be
-      tested end to end until this is built** — do not budget device time for it
-      first.
+- [ ] **The answer path is backend-dialled now  Eonly the live Telnyx path is
+      unverified (rewritten 2026-10-20, Spec 014).** The device no longer places
+      its own leg. `POST /calls/:id/answer` is consent only; the backend
+      recovers the user's WebRTC credential from `telephonyTokenLog`, dials
+      `sip:<gencred>@sip.telnyx.com` through the Call Control application
+      (`TELNYX_CALL_CONTROL_APP_ID`), and bridges once the dialled leg's
+      `call.answered` webhook arrives (`DeviceSipBridgeService`). On the device,
+      `TelnyxVoiceSession` registers, answers the genuine inbound invite that
+      arrives as the dial, and reports connected when its `telnyx_call_control_id`
+      is assigned; `beginOffer` pre-warms the registration to close the
+      dial-before-register race. What remains live-unverified: invite delivery to
+      a registered device and the two-way audio after the bridge.
 - [ ] **FCM background wake (Task 3, RF-1).** The JS is done
       (`@react-native-firebase/messaging` installed, background handler registered,
-      device token registered). What is **unverified** is the task's "Done when": a
-      locked device waking to the full-screen intent. That needs a Firebase project,
+      device token registered), and the native self-managed `ConnectionService`
+      module now exists (`apps/mobile/modules/telecom-call/`, Spec 014 Task 1) with
+      `createSystemTakeoverLauncher` wired at `index.ts`. What is **unverified** is
+      the "Done when": a locked device waking to the **system incoming-call screen**
+      and being answerable from the lock screen. That needs a Firebase project,
       `google-services.json`, an `expo prebuild`, a physical device, and the native
-      `TakeoverScreenLauncher` (a `ConnectionService` activity) — today's launcher
-      logs. Setup: `docs/fcm-setup.md`.
-- [ ] **The mobile Answer action is a seam (Spec 009 RF-5, RF-21).** The realtime
-      client, boot-time session restore and the answer-offer screen now exist, and
-      Decline is wired end to end, but answering still cannot connect: the app has
-      no way to place the user's WebRTC leg and report its `userLegId` (the answer
-      leg channel above), and no native implementation behind `TakeoverFailurePort`
-      or `ForegroundCallPort`. Until then `AppNavigator`'s `onAnswerOffer` prop is a
-      no-op, so tapping "Contestar" returns to the dashboard without connecting.
+      module compiled. Setup: `docs/fcm-setup.md`.
+- [x] **The mobile Answer action is no longer a seam (resolved 2026-10-15, Spec
+      014; rewired 2026-10-20 for the backend-dialled device leg).** Tapping
+      "Contestar" now connects: `TakeoverCoordinator` hands the offer to
+      `ActiveCallScreen`, which calls `WebRtcCallManager.acceptTakeover`; the
+      manager kicks the SDK registration, POSTs the consent-only `answerCall`,
+      and the session adopts the backend-dialled invite; a failed connect is
+      reported to the user (a refused consent lets the backend conclude the
+      call). `AppNavigator.onAnswerOffer` is kept only as an injected test
+      seam. What remains unverified is the real media handshake on a device.
 - [ ] **FCM background wake is the other half of RF-1.** With the socket client
       above, the foreground path works, and the FCM handler + token registration now
-      exist; the remaining gap is the native full-screen launcher and the external
-      Firebase setup (see the Android section below and `docs/fcm-setup.md`).
+      exist; the remaining gap is the native screen being driven on a real device
+      and the external Firebase setup (see the Android section below and
+      `docs/fcm-setup.md`).
+- [ ] **Cold-start answer handoff (Spec 014 RF-4).** The FCM background handler
+      presents the system screen directly, so if the app process is not alive when
+      the user answers, the coordinator was never told the offer and the
+      conversation does not start. The foreground path (realtime frame, or a
+      foregrounded push) is covered. Closing this needs a design decision  Ea
+      queryable pending call on the native module, or a relaunch that carries the
+      `callControlId`  Eso it is left open rather than invented.
 - [ ] **Native WebRTC handshake (Task 5, RF-3, RF-17).** Budgets are asserted
       against a port. Real bidirectional audio in < 2.0 s is unverified.
-- [ ] **Foreground service and apology ports (Spec 009 RF-20, RF-21).** The
-      manager starts a `ForegroundCallPort` on connect and calls
-      `TakeoverFailurePort.apologyAndTerminate` on a failed one, and both are
-      asserted against fakes. Neither native transport exists: no Android
-      foreground service with an ongoing notification, and no HTTP call from the
-      device that makes the backend apologise to the caller and hang up. The
-      apology also depends on the missing answer-leg channel above, which is what
-      would carry the `userLegId` to the backend in the first place.
-- [ ] **Native audio-route switch (Task 8, RF-9, RF-10).** Earpiece ↔
-      loudspeaker in < 200 ms is unverified.
-- [ ] **Mute genuinely stops outbound audio while inbound continues (RF-8,
-      RF-16).** Asserted against a fake track; never heard.
+- [ ] **Foreground service, apology wiring, and native audio route (Spec 009 RF-20,
+      RF-21; Spec 008 RF-9/RF-10).** The apology on a failed connect is now wired to
+      the real `POST /calls/:id/decline` in `create-call-manager.ts`, and the audio
+      route has a no-op port. Two native transports remain absent, both deliberately
+      **deferred by Spec 014**: the Android **foreground service** that keeps an
+      answered call alive while the screen locks (Spec 009 RF-20), and the native
+      **speaker-route** switch (Spec 008 RF-9/RF-10). Also unverified: mute genuinely
+      stopping outbound audio while inbound continues (RF-8, RF-16)  Easserted
+      against a fake track, never heard.
 - [ ] `expo prebuild` has not been run since `app.json` gained the
       `@react-native-firebase/app` plugin, `android.googleServicesFile`, the
       `expo-notifications` plugin, and the four Android permissions. A prebuild is
@@ -162,7 +197,7 @@ tested; the native behaviour is not.
 ## Known quality limits (not bugs, but honest ceilings)
 
 - [ ] **The energy VAD (Spec 005) fails on loud music.** It filters low-level line
-      hiss — the spec's stated background-noise case — but classifies music as
+      hiss  Ethe spec's stated background-noise case  Ebut classifies music as
       speech. A spectral or neural detector is the fix. Measured against Silero:
       the neural model detects real speech and **ignores** this project's
       synthetic `speechFrame()`, so adopting one requires replacing the fixtures.
@@ -227,9 +262,9 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
       unverified.** `media-stream.server.ts` attaches a `ws` server to the API's
       HTTP port at `/media` (Spec 005 RF-1), upgraded on the shared listener so
       the ALB can route it. The two `streaming_start` bugs it was built alongside
-      are fixed — the invalid `stream_bidirectional: 'inbound'` parameter and the
+      are fixed  Ethe invalid `stream_bidirectional: 'inbound'` parameter and the
       PCMU/16 kHz-PCM codec mismatch are now `stream_track: 'inbound_track'` and
-      `stream_codec: 'L16'` — but that Telnyx honours `L16` in production is still
+      `stream_codec: 'L16'`  Ebut that Telnyx honours `L16` in production is still
       unverified (see "Blocked" above).
 - [ ] **`InMemoryPrisma` backs every e2e suite.** Hermetic and fast, but it
       cannot prove the schema's unique indexes or the real query plans. Only the
@@ -251,7 +286,7 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
       `scripts/setup-local-db.ps1`; the perf database additionally needs
       `-Perf`.
 - [ ] **The e2e suites need `TELNYX_PUBLIC_KEY` present but do not need it to be
-      real** — each call-control suite generates its own Ed25519 pair.
+      real**  Eeach call-control suite generates its own Ed25519 pair.
 - [ ] **Tests that assert timing use wall-clock budgets** (50 ms, 200 ms, 1 s,
       2 s). On a heavily loaded or throttled machine these are the most likely
       source of flakes, and they have flaked before.

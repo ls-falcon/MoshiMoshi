@@ -19,11 +19,11 @@ Account creation and phone verification establish an identity in Spec 001. This 
 
 ## Functional Requirements (EARS Acceptance Criteria)
 
-- RF-1: WHEN a registered user submits valid credentials for an active, verified account, THE SYSTEM shall issue an access token with a 15-minute lifetime and a rotating refresh token with a 7-day lifetime.
+- RF-1: WHEN a registered user submits valid credentials for an active, verified account, THE SYSTEM shall return the account identifier together with an access token with a 15-minute lifetime and a rotating refresh token with a 7-day lifetime.
 - RF-2: THE SYSTEM shall store no access tokens in persistence and shall store only a cryptographic hash of each issued refresh token.
 - RF-3: WHEN an access token is presented for a protected request, THE SYSTEM shall authorize the request if the token signature is valid and the token has not expired.
 - RF-4: IF an access token is expired, malformed, or missing, THEN THE SYSTEM shall reject the request with an unauthorized error without disclosing internal token validation details.
-- RF-5: WHEN a valid, unexpired, and unrevoked refresh token is presented for session renewal, THE SYSTEM shall issue a new 15-minute access token and a new 7-day rotating refresh token.
+- RF-5: WHEN a valid, unexpired, and unrevoked refresh token is presented for session renewal, THE SYSTEM shall return the same account identifier together with a new 15-minute access token and a new 7-day rotating refresh token.
 - RF-6: WHEN a refresh token is successfully used for renewal, THE SYSTEM shall revoke the presented refresh token and record the revocation timestamp.
 - RF-7: IF a previously revoked refresh token is presented for renewal, THEN THE SYSTEM shall reject the request and immediately revoke all existing refresh tokens belonging to that account.
 - RF-8: IF sign-in credentials do not match an existing account, THEN THE SYSTEM shall reject the session request without disclosing whether the email address or password was invalid.
@@ -43,7 +43,7 @@ Account creation and phone verification establish an identity in Spec 001. This 
 - RF-19: THE SYSTEM shall validate access tokens statelessly without querying the database for identity confirmation on every protected request.
 - RF-20: THE SYSTEM shall never log submitted passwords, credentials, or plaintext refresh tokens in diagnostics or application logs.
 - RF-21: THE SYSTEM shall present all client-facing UI messages, input validation errors, and screen layouts in Spanish, while preserving English for internal error codes, database schemas, and API telemetry.
-- RF-22: WHERE a client stores session tokens, THE SYSTEM shall mandate storage within the platform's secure hardware-backed storage (`expo-secure-store`).
+- RF-22: WHERE a client stores session tokens, THE SYSTEM shall mandate storage of the tokens and the account identifier within the platform's secure hardware-backed storage (`expo-secure-store`).
 
 ## Edge Cases
 
@@ -67,6 +67,7 @@ Account creation and phone verification establish an identity in Spec 001. This 
 - Protected endpoints accept valid access tokens without database roundtrips and reject expired or altered tokens.
 - Refresh token rotation works atomically; presenting a consumed refresh token revokes all account sessions.
 - 5 consecutive failed attempts lock the account for 15 minutes and render lockout timer on mobile screen.
+- Sign-in and renewal responses carry the account identifier, and the mobile client persists it with the session tokens (Spec 010).
 - Signing out invalidates the refresh token on the backend and clears secure device storage.
 
 ## Open Questions

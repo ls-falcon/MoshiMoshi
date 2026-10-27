@@ -47,7 +47,7 @@ While silence detection (Spec 005) terminates abandoned predictive dials, unwant
 - Natural language understanding and semantic content analysis (handled in Spec 008).
 - Live audio relay to the mobile app (handled in Spec 008).
 - Voice biometric identification or speaker verification.
-- Whitelist or blacklist routing rules (handled in Spec 007).
+- Whitelist or blacklist routing rules (Specs 015 and 017) and prefix rules (Spec 007).
 
 ## Completion Criteria
 
