@@ -1,9 +1,11 @@
+import { NotFoundException } from '@nestjs/common';
+
 import { PrismaService } from '../../../prisma/prisma.service';
 import { UserService } from './user.service';
 
 describe('UserService', () => {
   let prisma: {
-    user: { update: jest.Mock };
+    user: { update: jest.Mock; findUnique: jest.Mock };
     refreshToken: { updateMany: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -11,7 +13,16 @@ describe('UserService', () => {
 
   beforeEach(() => {
     prisma = {
-      user: { update: jest.fn().mockResolvedValue({ user_id: 7, is_active: false }) },
+      user: {
+        update: jest.fn().mockResolvedValue({ user_id: 7, is_active: false }),
+        findUnique: jest.fn().mockResolvedValue({
+          user_id: 7,
+          email: 'maria@example.com',
+          first_name: 'María',
+          last_name: 'Quispe',
+          telnyx_number: '+18005550100',
+        }),
+      },
       refreshToken: { updateMany: jest.fn().mockResolvedValue({ count: 3 }) },
       $transaction: jest.fn(async (arg: unknown) => {
         if (typeof arg === 'function') {
@@ -22,6 +33,105 @@ describe('UserService', () => {
     };
 
     service = new UserService(prisma as unknown as PrismaService);
+  });
+
+  describe('getProfile (GET /users/me)', () => {
+    it('returns the public profile of the authenticated account', async () => {
+      await expect(service.getProfile(7)).resolves.toEqual({
+        userId: 7,
+        email: 'maria@example.com',
+        firstName: 'María',
+        lastName: 'Quispe',
+        telnyxNumber: '+18005550100',
+      });
+    });
+
+    it('selects only the fields a client may see, never the FCM token', async () => {
+      await service.getProfile(7);
+
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { user_id: 7 },
+        select: {
+          user_id: true,
+          email: true,
+          first_name: true,
+          last_name: true,
+          telnyx_number: true,
+        },
+      });
+    });
+
+    it('scopes the lookup to the authenticated user', async () => {
+      await service.getProfile(42);
+
+      expect(prisma.user.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { user_id: 42 } }),
+      );
+    });
+
+    it('passes through a null number while none is assigned', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce({
+        user_id: 7,
+        email: 'maria@example.com',
+        first_name: 'María',
+        last_name: 'Quispe',
+        telnyx_number: null,
+      });
+
+      await expect(service.getProfile(7)).resolves.toEqual({
+        userId: 7,
+        email: 'maria@example.com',
+        firstName: 'María',
+        lastName: 'Quispe',
+        telnyxNumber: null,
+      });
+    });
+
+    it('throws NotFound when the account no longer exists', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+
+      await expect(service.getProfile(7)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('updateProfile (PATCH /users/me, Spec 011 RF-5)', () => {
+    it('writes the names scoped to the authenticated account', async () => {
+      await service.updateProfile(7, 'Ana', 'Rojas');
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { user_id: 7 },
+        data: { first_name: 'Ana', last_name: 'Rojas' },
+      });
+    });
+
+    it('returns the re-read profile after the write', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce({ user_id: 7 })
+        .mockResolvedValueOnce({
+          user_id: 7,
+          email: 'maria@example.com',
+          first_name: 'Ana',
+          last_name: 'Rojas',
+          telnyx_number: '+18005550100',
+        });
+
+      await expect(service.updateProfile(7, 'Ana', 'Rojas')).resolves.toEqual({
+        userId: 7,
+        email: 'maria@example.com',
+        firstName: 'Ana',
+        lastName: 'Rojas',
+        telnyxNumber: '+18005550100',
+      });
+    });
+
+    it('throws NotFound and writes nothing when the account is gone', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+
+      await expect(service.updateProfile(7, 'Ana', 'Rojas')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('deactivateAccount (Task 9: RF-10)', () => {

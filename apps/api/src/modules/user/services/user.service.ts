@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import type { UserProfile } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
 
@@ -14,6 +15,65 @@ import { PrismaService } from '../../../prisma/prisma.service';
 @Injectable()
 export class UserService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Reads the account's public profile.
+   *
+   * The Telnyx virtual number is the backend's to know (AGENTS.md 2.1), so the
+   * app asks here instead of persisting a value that a reassignment would make
+   * stale. Only the three fields a client may see are selected; the FCM token is
+   * deliberately never read back (RF-16).
+   */
+  async getProfile(userId: number): Promise<UserProfile> {
+    const user = await this.prisma.user.findUnique({
+      where: { user_id: userId },
+      select: {
+        user_id: true,
+        email: true,
+        first_name: true,
+        last_name: true,
+        telnyx_number: true,
+      },
+    });
+
+    if (user === null) {
+      throw new NotFoundException('La cuenta no existe.');
+    }
+
+    return {
+      userId: user.user_id,
+      email: user.email,
+      firstName: user.first_name,
+      lastName: user.last_name,
+      telnyxNumber: user.telnyx_number,
+    };
+  }
+
+  /**
+   * Updates the account's editable names (Spec 011 RF-5).
+   *
+   * Only the names are writable, and they arrive already trimmed by the DTO's
+   * `@Transform`, so this never sees surrounding whitespace. The row is re-read
+   * and returned so the client gets the stored truth rather than echoing what it
+   * sent, and a removed account fails with the same not-found the read path uses.
+   */
+  async updateProfile(userId: number, firstName: string, lastName: string): Promise<UserProfile> {
+    const existing = await this.prisma.user.findUnique({
+      where: { user_id: userId },
+      select: { user_id: true },
+    });
+
+    if (existing === null) {
+      throw new NotFoundException('La cuenta no existe.');
+    }
+
+    await this.prisma.user.update({
+      where: { user_id: userId },
+      data: { first_name: firstName, last_name: lastName },
+    });
+
+    return this.getProfile(userId);
+  }
 
   /**
    * Deactivates an account and revokes all of its outstanding refresh tokens.
