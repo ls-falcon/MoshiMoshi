@@ -1,0 +1,235 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+
+import type {
+  PersonalListEntry,
+  PersonalListKind,
+} from '@moshimoshi/shared';
+
+import type {
+  ListMutationResult,
+  PersonalListStore,
+} from '../../services/lists/personal-list-store';
+import { BlacklistWhitelistScreen } from './BlacklistWhitelistScreen';
+
+const ALLOW_ENTRY: PersonalListEntry = {
+  phoneNumber: '+51999999999',
+  list: 'ALLOW',
+  addedAt: new Date(2026, 9, 1, 12, 0, 0).toISOString(),
+};
+
+const BLOCK_ENTRY: PersonalListEntry = {
+  phoneNumber: '+51888888888',
+  list: 'BLOCK',
+  addedAt: new Date(2026, 9, 2, 12, 0, 0).toISOString(),
+};
+
+function fixture(allow: PersonalListEntry[] = [], block: PersonalListEntry[] = []) {
+  const entries: Record<PersonalListKind, PersonalListEntry[]> = { ALLOW: allow, BLOCK: block };
+
+  const store = {
+    list: jest.fn(async (kind: PersonalListKind) => [...entries[kind]]),
+    add: jest.fn(async (): Promise<ListMutationResult> => ({ ok: true, removedFrom: null })),
+    update: jest.fn(async (): Promise<ListMutationResult> => ({ ok: true, removedFrom: null })),
+    remove: jest.fn(async (kind: PersonalListKind, phoneNumber: string) => {
+      entries[kind] = entries[kind].filter((entry) => entry.phoneNumber !== phoneNumber);
+    }),
+  } satisfies PersonalListStore;
+
+  return { store, entries };
+}
+
+async function renderScreen(store: PersonalListStore, onBack = jest.fn()) {
+  render(<BlacklistWhitelistScreen onBack={onBack} store={store} />);
+  await waitFor(() => expect(screen.queryByTestId('lists-loading')).toBeNull());
+  return { onBack };
+}
+
+describe('BlacklistWhitelistScreen (Spec 015 RF-1 through RF-7, RF-19 through RF-21)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('shows both lists with counts and the date each entry was added (RF-2)', async () => {
+    const { store } = fixture([ALLOW_ENTRY], [BLOCK_ENTRY]);
+
+    await renderScreen(store);
+
+    await waitFor(() => expect(screen.getByText('+51999999999')).toBeTruthy());
+    expect(screen.getByText('Lista blanca (1)')).toBeTruthy();
+    expect(screen.getByText('Lista negra (1)')).toBeTruthy();
+    expect(screen.getByText(/Agregado el 1 oct 2026/)).toBeTruthy();
+  });
+
+  it('switches to the blacklist tab (RF-2)', async () => {
+    const { store } = fixture([ALLOW_ENTRY], [BLOCK_ENTRY]);
+
+    await renderScreen(store);
+
+    await waitFor(() => expect(screen.getByText('+51999999999')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('lists-tab-BLOCK'));
+
+    expect(screen.getByText('+51888888888')).toBeTruthy();
+    expect(screen.queryByText('+51999999999')).toBeNull();
+  });
+
+  it('shows a Spanish empty state per list (RF-19, RF-21)', async () => {
+    const { store } = fixture();
+
+    await renderScreen(store);
+
+    await waitFor(() =>
+      expect(screen.getByText('No tienes números permitidos')).toBeTruthy(),
+    );
+
+    fireEvent.press(screen.getByTestId('lists-tab-BLOCK'));
+
+    expect(screen.getByText('No tienes números bloqueados')).toBeTruthy();
+  });
+
+  it('shows a Spanish message when the lists cannot be read', async () => {
+    const store = fixture().store;
+    store.list.mockRejectedValue(new Error('database closed'));
+
+    await renderScreen(store);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('lists-error').props.children).toBe(
+        'No pudimos cargar tus listas.',
+      ),
+    );
+  });
+
+  it('normalizes the input before storing it (RF-1)', async () => {
+    const { store } = fixture();
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-add-button'));
+    fireEvent.changeText(screen.getByTestId('list-number-input'), '(+51) 999-999-999');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() =>
+      expect(store.add).toHaveBeenCalledWith('ALLOW', '+51999999999'),
+    );
+    expect(store.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an invalid number in Spanish and stores nothing (RF-5)', async () => {
+    const { store } = fixture();
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-add-button'));
+    fireEvent.changeText(screen.getByTestId('list-number-input'), 'no es un número');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('list-form-error').props.children).toBe(
+        'Ingresa un número de teléfono válido.',
+      ),
+    );
+    expect(store.add).not.toHaveBeenCalled();
+  });
+
+  it('reports a duplicate in Spanish and keeps the modal open (RF-6)', async () => {
+    const { store } = fixture();
+    store.add.mockResolvedValue({ ok: false, reason: 'DUPLICATE' });
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-add-button'));
+    fireEvent.changeText(screen.getByTestId('list-number-input'), '+51999999999');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('list-form-error').props.children).toBe(
+        'Ese número ya está en esta lista.',
+      ),
+    );
+    expect(screen.getByTestId('list-number-input')).toBeTruthy();
+  });
+
+  it('reports the cap in Spanish when the list is full (RF-1)', async () => {
+    const { store } = fixture();
+    store.add.mockResolvedValue({ ok: false, reason: 'LIST_FULL' });
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-add-button'));
+    fireEvent.changeText(screen.getByTestId('list-number-input'), '+51999999999');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('list-form-error').props.children).toContain('1000'),
+    );
+  });
+
+  it('names the list an entry left when it moves (RF-7)', async () => {
+    const { store } = fixture([], [BLOCK_ENTRY]);
+    store.add.mockResolvedValue({ ok: true, removedFrom: 'BLOCK' });
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-add-button'));
+    fireEvent.changeText(screen.getByTestId('list-number-input'), '+51888888888');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('lists-notice').props.children).toBe(
+        'Se movió desde la lista negra.',
+      ),
+    );
+  });
+
+  it('adds to the list selected in the tab', async () => {
+    const { store } = fixture();
+
+    await renderScreen(store);
+    await waitFor(() => expect(store.list).toHaveBeenCalled());
+    fireEvent.press(screen.getByTestId('lists-tab-BLOCK'));
+    fireEvent.press(screen.getByTestId('lists-add-button'));
+    fireEvent.changeText(screen.getByTestId('list-number-input'), '+51999999999');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() =>
+      expect(store.add).toHaveBeenCalledWith('BLOCK', '+51999999999'),
+    );
+  });
+
+  it('edits an entry and keeps the old number as the lookup key (RF-3)', async () => {
+    const { store } = fixture([ALLOW_ENTRY]);
+
+    await renderScreen(store);
+    await waitFor(() => expect(screen.getByText('+51999999999')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('list-edit-+51999999999'));
+
+    expect(screen.getByTestId('list-number-input').props.value).toBe('+51999999999');
+    fireEvent.changeText(screen.getByTestId('list-number-input'), '+51777777777');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() =>
+      expect(store.update).toHaveBeenCalledWith(
+        'ALLOW',
+        '+51999999999',
+        '+51777777777',
+      ),
+    );
+  });
+
+  it('deletes an entry from the active list (RF-4)', async () => {
+    const { store } = fixture([ALLOW_ENTRY]);
+
+    await renderScreen(store);
+    await waitFor(() => expect(screen.getByText('+51999999999')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('list-delete-+51999999999'));
+
+    await waitFor(() =>
+      expect(store.remove).toHaveBeenCalledWith('ALLOW', '+51999999999'),
+    );
+    await waitFor(() => expect(screen.getByText('No tienes números permitidos')).toBeTruthy());
+  });
+
+  it('returns to the configuration hub (RF-21)', async () => {
+    const { store } = fixture();
+
+    const { onBack } = await renderScreen(store);
+    fireEvent.press(screen.getByTestId('blacklist-whitelist-back-button'));
+
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});

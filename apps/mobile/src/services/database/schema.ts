@@ -16,11 +16,32 @@
 
 export const LOCAL_BLOCKED_PREFIX_TABLE = 'LOCAL_BLOCKED_PREFIX';
 
+/** Spec 015: the user's allow/block lists live on the device only (RF-11). */
+export const LOCAL_WHITELIST_TABLE = 'LOCAL_WHITELIST';
+export const LOCAL_BLACKLIST_TABLE = 'LOCAL_BLACKLIST';
+
+/**
+ * Spec 015 RF-13: local outbox of list changes not yet acknowledged by the API.
+ *
+ * A list edit must survive an offline period (and an app restart) and still reach
+ * signaling within five seconds of connectivity returning, so the pending delta
+ * is persisted beside the list rather than kept in memory. The rows contain
+ * phone numbers, which is allowed: this is the device's own database.
+ */
+export const PENDING_LIST_SYNC_TABLE = 'PENDING_LIST_SYNC';
+
 /** Compound index serving the filter's country-scoped lookup (RF-19). */
 export const LOCAL_PREFIX_INDEX = 'idx_local_prefix';
 
 /** Serves the `is_active` predicate the filter applies alongside country. */
 export const LOCAL_ACTIVE_INDEX = 'idx_local_prefix_active';
+
+/** Equality lookups by number, the path the local filter takes (Spec 015 RF-23). */
+export const LOCAL_WHITELIST_NUMBER_INDEX = 'idx_local_whitelist_number';
+export const LOCAL_BLACKLIST_NUMBER_INDEX = 'idx_local_blacklist_number';
+
+/** Draining reads one user's rows in insertion order. */
+export const PENDING_LIST_SYNC_INDEX = 'idx_pending_list_sync_user';
 
 const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   [LOCAL_BLOCKED_PREFIX_TABLE]: Object.freeze([
@@ -42,6 +63,37 @@ const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
       `ON ${LOCAL_BLOCKED_PREFIX_TABLE} (country_code, prefix)`,
     `CREATE INDEX IF NOT EXISTS ${LOCAL_ACTIVE_INDEX} ` +
       `ON ${LOCAL_BLOCKED_PREFIX_TABLE} (country_code, is_active)`,
+  ]),
+  [LOCAL_WHITELIST_TABLE]: Object.freeze([
+    `CREATE TABLE IF NOT EXISTS ${LOCAL_WHITELIST_TABLE} (` +
+      'whitelist_id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+      'phone_number TEXT NOT NULL UNIQUE, ' +
+      'created_at TEXT NOT NULL' +
+      ')',
+    `CREATE INDEX IF NOT EXISTS ${LOCAL_WHITELIST_NUMBER_INDEX} ` +
+      `ON ${LOCAL_WHITELIST_TABLE} (phone_number)`,
+  ]),
+  [LOCAL_BLACKLIST_TABLE]: Object.freeze([
+    `CREATE TABLE IF NOT EXISTS ${LOCAL_BLACKLIST_TABLE} (` +
+      'block_id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+      'phone_number TEXT NOT NULL UNIQUE, ' +
+      "block_reason TEXT NOT NULL DEFAULT 'USER', " +
+      'blocked_at TEXT NOT NULL' +
+      ')',
+    `CREATE INDEX IF NOT EXISTS ${LOCAL_BLACKLIST_NUMBER_INDEX} ` +
+      `ON ${LOCAL_BLACKLIST_TABLE} (phone_number)`,
+  ]),
+  [PENDING_LIST_SYNC_TABLE]: Object.freeze([
+    `CREATE TABLE IF NOT EXISTS ${PENDING_LIST_SYNC_TABLE} (` +
+      'pending_id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+      'user_id INTEGER NOT NULL, ' +
+      'phone_number TEXT NOT NULL, ' +
+      'list_type TEXT NOT NULL, ' +
+      "action TEXT NOT NULL CHECK (action IN ('ADD', 'REMOVE')), " +
+      'created_at TEXT NOT NULL' +
+      ')',
+    `CREATE INDEX IF NOT EXISTS ${PENDING_LIST_SYNC_INDEX} ` +
+      `ON ${PENDING_LIST_SYNC_TABLE} (user_id, pending_id)`,
   ]),
 });
 

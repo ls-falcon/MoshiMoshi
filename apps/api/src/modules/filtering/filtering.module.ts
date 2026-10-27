@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
 
 import { BlockedPrefixController } from './blocked-prefix.controller';
+import { PersonalListController } from './personal-list.controller';
 import { BlockedPrefixService } from './services/blocked-prefix.service';
+import { PersonalListService } from './services/personal-list.service';
+import { PersonalListSignalingFilterService } from './services/personal-list-signaling-filter.service';
 import { SignalingPrefixFilterService } from './services/signaling-prefix-filter.service';
 
 /**
@@ -22,8 +25,18 @@ import { SignalingPrefixFilterService } from './services/signaling-prefix-filter
  * pure decision over Prisma data.
  */
 @Module({
-  controllers: [BlockedPrefixController],
-  providers: [BlockedPrefixService, SignalingPrefixFilterService],
-  exports: [BlockedPrefixService, SignalingPrefixFilterService],
+  controllers: [BlockedPrefixController, PersonalListController],
+  providers: [
+    BlockedPrefixService,
+    PersonalListService,
+    PersonalListSignalingFilterService,
+    SignalingPrefixFilterService,
+  ],
+  exports: [
+    BlockedPrefixService,
+    PersonalListService,
+    PersonalListSignalingFilterService,
+    SignalingPrefixFilterService,
+  ],
 })
 export class FilteringModule {}

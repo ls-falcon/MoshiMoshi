@@ -32,9 +32,9 @@ export function getDatabase(open: () => Promise<SqliteExecutor>): Promise<Sqlite
 
 async function openDatabase(open: () => Promise<SqliteExecutor>): Promise<SqliteExecutor> {
   const db = await open();
-  const { createSchemaStatements } = await import('./schema');
+  const { allSchemaStatements } = await import('./schema');
 
-  for (const statement of createSchemaStatements()) {
+  for (const statement of allSchemaStatements()) {
     await db.execAsync(statement);
   }
 
