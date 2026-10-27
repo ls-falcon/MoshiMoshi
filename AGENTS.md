@@ -140,7 +140,7 @@ Backend tables and fields must strictly adhere to the names and types defined be
 * **`Call`**: `call_id` (PK, int), `user_id` (FK, int), `telnyx_call_control_id` (UK, string), `origin_number` (string), `started_at` (datetime), `ended_at` (datetime, nullable), `duration_seconds` (int, default 0), `final_status` (string), `calculated_risk_level` (int, default 0), `robocall_confidence` (float, nullable).
 
   `telnyx_call_control_id` is the Telnyx Call Control session identifier. Every Telnyx webhook (call events, STT frames, recording availability, transfer commands) carries it, so it is the only reliable join key between an inbound webhook and a `Call` row. Correlating by timestamp plus origin number is rejected. Its unique index is what makes duplicate webhook delivery idempotent (Spec 004 RF-7). `final_status` holds English internal values; `ended_at` is null while the call is live and is set by the hangup handler, which must never overwrite an already-terminal status (Spec 004 RF-10). `robocall_confidence` is null whenever the call was never acoustically scored — a phantom-silence or caller hangup — which keeps "never scored" distinct from "scored and cleared as human" (Spec 006 RF-4).
-* **`Screening`**: `screening_id` (PK, int), `call_id` (FK, int, 1:1), `tts_user_response` (string), `full_transcript` (string).
+* **`Screening`**: `screening_id` (PK, int), `call_id` (FK, int, 1:1), `tts_user_response` (string, the assistant's prompt text), `full_transcript` (string), `name_match` (string, nullable: `'MATCH' | 'MISMATCH' | 'UNKNOWN'`), `created_at` (datetime).
 * **`Voicemail`**: `voicemail_id` (PK, int), `call_id` (FK, int, 1:1), `transcript_text` (string), `duration_seconds` (int), `download_status` (string), `recorded_at` (datetime).
 
 ---

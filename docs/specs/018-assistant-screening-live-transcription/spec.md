@@ -65,8 +65,13 @@ decision remains the user's, taken from the screening surface.
 - RF-16: IF the user does not decide within the screening window, THEN THE SYSTEM shall conclude
   the call as missed and shall not transfer it.
 - RF-17: THE SYSTEM shall not show a screening transcript for a whitelisted or blacklisted call.
-- RF-18: THE SYSTEM shall not store the transcription, the assistant's audio, or the name-match
-  result beyond the call.
+- RF-18: THE SYSTEM shall persist the name-match result and the full transcription captured so
+  far with the call, and shall not store the call audio.
+- RF-18a: WHEN the screening ends because the user accepts, rejects, the caller hangs up, or
+  phantom silence drops the call, THE SYSTEM shall persist the transcript captured up to that
+  point.
+- RF-18b: THE SYSTEM shall expose a persisted screening transcript only to the owner of the
+  call it belongs to.
 - RF-19: THE SYSTEM shall present the screening surface, the transcription, the name-match
   warning, the actions, and all user-facing messages in Spanish, while preserving English for
   internal statuses and telemetry.
@@ -89,8 +94,8 @@ decision remains the user's, taken from the screening surface.
   transcript and the user may still accept or reject.
 - **Caller speaks a language the engine cannot transcribe**: the transcript may be empty or
   garbled; the call is still offerable and the user decides.
-- **Caller hangs up mid-transcription**: the transcript captured so far is discarded with the
-  call; nothing is persisted.
+- **Caller hangs up mid-transcription**: the transcript captured so far is persisted with the
+  call; the call is recorded without transfer.
 - **User accepts while the caller is still speaking**: the assistant is disconnected and the
   call transfers; the in-progress fragment is not delivered.
 - **User rejects while the caller is still speaking**: the call is terminated immediately.
@@ -109,7 +114,8 @@ decision remains the user's, taken from the screening surface.
 - Acting on the transcription or the name-match result automatically: no keyword blocking, no
   risk scoring from text, no auto-reject on mismatch.
 - Multi-language transcription beyond the engine's default.
-- Persisting transcripts, audio, or name-match results beyond the call.
+- Persisting call audio. Transcripts, the name-match result, and the assistant's prompt text
+  are persisted with the call; the audio is not.
 - iOS (Android only, per AGENTS.md §10).
 
 ## Completion Criteria
@@ -121,6 +127,8 @@ decision remains the user's, taken from the screening surface.
 - Caller hangup and timeout conclude the call without transfer.
 - Listed and prefix-blocked numbers never reach the assistant.
 - A name mismatch is shown as a warning and does not by itself end the call.
+- The full transcript and the name-match result are persisted with the call and readable only
+  by its owner.
 
 ## Open Questions
 

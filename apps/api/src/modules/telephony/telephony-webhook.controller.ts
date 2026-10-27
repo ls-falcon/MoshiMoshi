@@ -253,7 +253,7 @@ export class TelephonyWebhookController {
           break;
         case 'call.hangup':
           // Spec 018: release the assistant session and its timers.
-          this.assistantScreening.handleHangup(event.callControlId);
+          await this.assistantScreening.handleHangup(event.callControlId);
           // Spec 014: same ownership rule for the dialled leg's own hangup — the
           // bridge ends the caller's leg and the generic handler records that one.
           if (await this.deviceSipBridge.notifyDeviceLegHangup(event.callControlId)) {

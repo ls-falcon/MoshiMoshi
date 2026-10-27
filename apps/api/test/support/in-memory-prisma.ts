@@ -123,6 +123,15 @@ export interface VoicemailRow {
   recorded_at: Date;
 }
 
+export interface ScreeningRow {
+  screening_id: number;
+  call_id: number;
+  tts_user_response: string;
+  full_transcript: string;
+  name_match: string | null;
+  created_at: Date;
+}
+
 export interface TelephonyTokenLogRow {
   token_log_id: number;
   user_id: number;
@@ -174,6 +183,7 @@ export class InMemoryPrisma {
   listMemberships: ListMembershipRow[] = [];
   phoneNumbers: PhoneNumberRow[] = [];
   voicemails: VoicemailRow[] = [];
+  screenings: ScreeningRow[] = [];
 
   private nextUserId = 1;
   private nextLogId = 1;
@@ -184,6 +194,7 @@ export class InMemoryPrisma {
   private nextMembershipId = 1;
   private nextPhoneNumberId = 1;
   private nextVoicemailId = 1;
+  private nextScreeningId = 1;
 
   seedUser(overrides: Partial<UserRow> = {}): UserRow {
     const user: UserRow = {
@@ -689,6 +700,35 @@ export class InMemoryPrisma {
         recorded_at: (args.data.recorded_at as Date) ?? new Date(),
       };
       this.voicemails.push(row);
+      return row;
+    },
+  };
+
+  screening = {
+    findUnique: async (args: {
+      where: { call_id: number };
+    }): Promise<ScreeningRow | null> =>
+      this.screenings.find((row) => row.call_id === args.where.call_id) ?? null,
+
+    upsert: async (args: {
+      where: { call_id: number };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }): Promise<ScreeningRow> => {
+      const existing = this.screenings.find((row) => row.call_id === args.where.call_id);
+      if (existing) {
+        Object.assign(existing, args.update);
+        return existing;
+      }
+      const row: ScreeningRow = {
+        screening_id: this.nextScreeningId++,
+        call_id: args.where.call_id,
+        tts_user_response: (args.create.tts_user_response as string) ?? '',
+        full_transcript: (args.create.full_transcript as string) ?? '',
+        name_match: (args.create.name_match as string | null) ?? null,
+        created_at: new Date(),
+      };
+      this.screenings.push(row);
       return row;
     },
   };

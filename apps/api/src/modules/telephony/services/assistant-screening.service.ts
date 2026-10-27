@@ -49,6 +49,8 @@ interface ScreeningSession {
   silenceTimer: NodeJS.Timeout | null;
   phantomTimer: NodeJS.Timeout | null;
   speakEndFallback: NodeJS.Timeout | null;
+  persistTimer: NodeJS.Timeout | null;
+  promptText: string;
 }
 
 /** Lowercase, strip accents and punctuation, collapse whitespace. */
@@ -82,7 +84,7 @@ export function compareNames(spoken: string, profileName: string): NameMatchResu
 }
 
 /**
- * Spec 018 Tasks 2–4: the assistant screening sequence.
+ * Spec 018 Tasks 2-4: the assistant screening sequence.
  *
  * The greeting is Telnyx `speak`; the transcript is Telnyx `call.transcription`.
  * The session is in memory because it lives for one call, like the offer
@@ -121,6 +123,8 @@ export class AssistantScreeningService {
       silenceTimer: null,
       phantomTimer: null,
       speakEndFallback: null,
+      persistTimer: null,
+      promptText: '',
     };
     this.sessions.set(callControlId, session);
 
@@ -138,6 +142,7 @@ export class AssistantScreeningService {
       await this.finalizeName(callControlId, session);
       return;
     }
+    session.promptText = ASSISTANT_NAME_GREETING;
     this.armPhantom(callControlId, session);
     this.armSpeakEndFallback(callControlId, session);
   }
@@ -221,6 +226,7 @@ export class AssistantScreeningService {
     const fragment: ScreeningTranscriptFragment = { text: text.trim(), sequence: session.sequence++ };
     session.fragments.push(fragment);
     await this.broadcast(callControlId, session);
+    this.schedulePersist(session);
 
     this.clearSilence(session);
     session.silenceTimer = setTimeout(() => {
@@ -234,12 +240,13 @@ export class AssistantScreeningService {
     }
   }
 
-  /** Caller hung up or the user took over: release the session and its timers. */
-  handleHangup(callControlId: string): void {
+  /** Caller hung up or the user took over: persist and release the session. */
+  async handleHangup(callControlId: string): Promise<void> {
     const session = this.sessions.get(callControlId);
     if (!session) {
       return;
     }
+    await this.flushPersist(session);
     this.clearTimers(session);
     this.sessions.delete(callControlId);
   }
@@ -270,6 +277,7 @@ export class AssistantScreeningService {
     this.logger.log(
       `Name comparison for ${callControlId}: "${session.nameText}" vs "${session.profileName}" -> ${session.nameMatch}`,
     );
+    await this.flushPersist(session);
 
     // Spec 018 decision B: notify the user on MATCH, MISMATCH and UNKNOWN.
     await this.answerOffer.beginScreening({
@@ -285,6 +293,7 @@ export class AssistantScreeningService {
     if (!spoken) {
       return;
     }
+    session.promptText = `${session.promptText} ${ASSISTANT_REASON_GREETING}`.trim();
     this.armPhantom(callControlId, session);
     this.armSpeakEndFallback(callControlId, session);
   }
@@ -304,6 +313,54 @@ export class AssistantScreeningService {
     } catch (error) {
       this.logger.debug(
         `Screening update could not be delivered for ${callControlId}: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  private schedulePersist(session: ScreeningSession): void {
+    if (session.persistTimer) {
+      clearTimeout(session.persistTimer);
+    }
+    session.persistTimer = setTimeout(() => {
+      session.persistTimer = null;
+      void this.persistScreening(session);
+    }, 500);
+    session.persistTimer.unref?.();
+  }
+
+  private async flushPersist(session: ScreeningSession): Promise<void> {
+    if (session.persistTimer) {
+      clearTimeout(session.persistTimer);
+      session.persistTimer = null;
+    }
+    await this.persistScreening(session);
+  }
+
+  /** Spec 018 RF-18: the prompt, the name result and the transcript live with the call. */
+  private async persistScreening(session: ScreeningSession): Promise<void> {
+    const fullTranscript = [session.nameText, session.reasonText]
+      .filter((part) => part.length > 0)
+      .join(' ')
+      .trim();
+
+    try {
+      await this.prisma.screening.upsert({
+        where: { call_id: session.callId },
+        create: {
+          call_id: session.callId,
+          tts_user_response: session.promptText,
+          full_transcript: fullTranscript,
+          name_match: session.nameMatch,
+        },
+        update: {
+          tts_user_response: session.promptText,
+          full_transcript: fullTranscript,
+          name_match: session.nameMatch,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not persist screening for call ${session.callId}: ${(error as Error).message}`,
       );
     }
   }
@@ -334,6 +391,7 @@ export class AssistantScreeningService {
     }
 
     this.logger.log(`Phantom silence on ${callControlId}; dropping the screening call.`);
+    await this.flushPersist(session);
     this.clearTimers(session);
     this.sessions.delete(callControlId);
     await this.recordPhantomSilence(session.callId);
@@ -376,6 +434,10 @@ export class AssistantScreeningService {
   private clearTimers(session: ScreeningSession): void {
     this.clearSilence(session);
     this.clearSpeakEndFallback(session);
+    if (session.persistTimer) {
+      clearTimeout(session.persistTimer);
+      session.persistTimer = null;
+    }
     if (session.phantomTimer) {
       clearTimeout(session.phantomTimer);
       session.phantomTimer = null;

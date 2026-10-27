@@ -21,7 +21,8 @@ RF numbers refer to `docs/specs/018-assistant-screening-live-transcription/spec.
   - The reason question follows the comparison, and its transcription appears on the
     decision screen within 1.5 s at p95.
   - Accept transfers the call; Reject terminates it.
-  - No persistence of audio, transcript, or match result beyond the call.
+  - The transcript, the name-match result, and the assistant's prompt text are persisted with
+    the call; the call audio is not.
   RF-2 through RF-4, RF-7, RF-8, RF-13, RF-14 and RF-18 record them.
 - **TTS and STT are Telnyx Voice API features**, not external providers:
   - TTS: `POST /v2/calls/{call_control_id}/actions/speak`.
@@ -108,7 +109,7 @@ produce.
 
 ### Task 4: Orchestration and persistence
 
-- **Covers**: RF-1, RF-3, RF-4, RF-5, RF-6, RF-11, RF-15, RF-16, RF-18, RF-21
+- **Covers**: RF-1, RF-3, RF-4, RF-5, RF-6, RF-11, RF-15, RF-16, RF-18, RF-18a, RF-18b, RF-21
 - **Scope**: Own the webhook-driven screening sequence:
   1. Answer the call on the user's behalf.
   2. Start inbound transcription (Task 3).
@@ -124,9 +125,11 @@ produce.
 
   After either greeting ends, **10 s with no fragment at all** is phantom silence: drop the
   call and record the terminal status. Skip the whole sequence for whitelisted, blacklisted,
-  and prefix-blocked numbers (RF-11). Persist nothing beyond the call (RF-18). The 1.5 s
-  budget caps fragment delivery, never screening itself.
-- **Estimated Time**: 4窶・ h
+  and prefix-blocked numbers (RF-11). Persist the prompt text, the name-match result, and the
+  full transcript with the call through a `Screening` model (1:1 with `Call`), on every
+  fragment and when the screening ends. The call audio is never stored (RF-18, RF-18a). The
+  1.5 s budget caps fragment delivery, never screening itself.
+- **Estimated Time**: 4-5 h
 - **Done when**: A screening-bound call produces both greetings, a live reason transcript, and
   a name-match result; the user is notified even on a mismatch or an unrecognised name; a
   silent caller is dropped after 10 s without blocking screening; listed and prefix-blocked
@@ -238,8 +241,8 @@ Every RF is claimed.
   `language: es`.
 - Task 3: `transcription_start` / `transcription_stop` with inbound-only
   tracking and `call.transcription` parsing.
-- Task 4: `AssistantScreeningService` sequences answer → name greeting →
-  comparison → always-notify → reason greeting, with the 5 s silence window and
+- Task 4: `AssistantScreeningService` sequences answer ・ｽ・ｽ name greeting ・ｽ・ｽ
+  comparison ・ｽ・ｽ always-notify ・ｽ・ｽ reason greeting, with the 5 s silence window and
   the 10 s phantom-silence drop. Gated by `ASSISTANT_SCREENING_ENABLED`.
 - Task 5: name-match and transcript are sent over the realtime channel and
   rendered on `TakeoverOfferScreen`; the decision screen shows the reason
@@ -248,5 +251,6 @@ Every RF is claimed.
   tests for `call.speak.ended` / `call.transcription`, and webhook wiring.
 - Task 7: `TELNYX_TTS_VOICE` and `ASSISTANT_SCREENING_ENABLED` documented in
   `.env.example`; gates green (shared 101, API 742, mobile 424).
+- RF-18 persistence: `Screening` model (1:1 with `Call`, `tts_user_response`, `full_transcript`, `name_match`) added with migration `20261027000000_add_screening`; the assistant upserts it on every fragment and flushes on name comparison, hangup and phantom silence.
 - Remaining: on-device verification of the live transcript and the real Telnyx
   TTS/STT round trip (Task 6 manual check).

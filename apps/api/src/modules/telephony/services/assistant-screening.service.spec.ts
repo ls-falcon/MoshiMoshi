@@ -24,6 +24,9 @@ function harness(profileName = 'Ana Torres') {
     call: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    screening: {
+      upsert: jest.fn().mockResolvedValue({}),
+    },
   };
   const callControl = {
     startTranscription: jest.fn().mockResolvedValue(true),
@@ -102,6 +105,27 @@ describe('AssistantScreeningService (Spec 018)', () => {
       expect.objectContaining({ callControlId: CALL_ID, nameMatch: 'MATCH' }),
     );
     expect(callControl.speak).toHaveBeenLastCalledWith(CALL_ID, expect.stringContaining('motivo'));
+  });
+
+  it('persists the prompt, name match and transcript with the call', async () => {
+    const { service, prisma } = harness();
+
+    await service.start(CALL_ID, USER_ID, 3);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleTranscription(CALL_ID, 'soy ana torres', false);
+    await jest.advanceTimersByTimeAsync(SILENCE_WINDOW_MS + 10);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleTranscription(CALL_ID, 'llamo por la factura', false);
+
+    expect(prisma.screening.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { call_id: 3 },
+        update: expect.objectContaining({
+          full_transcript: expect.stringContaining('ana torres'),
+          name_match: 'MATCH',
+        }),
+      }),
+    );
   });
 
   it('notifies with MISMATCH and keeps the call offerable', async () => {

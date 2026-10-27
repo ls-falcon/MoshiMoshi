@@ -215,13 +215,26 @@ model Call {
 
   user                   User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
   voicemail              Voicemail?
+  screening              Screening?
 
   @@index([user_id])
   @@index([origin_number])
 }
 
-model Voicemail {
-  voicemail_id      Int      @id @default(autoincrement())
+/// Spec 018 RF-18: the assistant's prompt, the advisory name match and the full
+/// transcript captured during screening. One row per call; the audio is never
+/// stored.
+model Screening {
+  screening_id     Int      @id @default(autoincrement())
+  call_id          Int      @unique
+  tts_user_response String  @default("")
+  full_transcript  String   @default("")
+  name_match       String?
+  created_at       DateTime @default(now())
+  call             Call     @relation(fields: [call_id], references: [call_id], onDelete: Cascade)
+}
+
+model Voicemail {  voicemail_id      Int      @id @default(autoincrement())
   call_id           Int      @unique
   transcript_text   String   @default("")
   duration_seconds  Int      @default(0)
