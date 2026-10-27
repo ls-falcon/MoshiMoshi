@@ -19,16 +19,12 @@ describe('CallActionController (Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27)', () =
     controller = new CallActionController(answerOffer as unknown as AnswerOfferService);
   });
 
-  it('answers with the token subject and the device leg (RF-5, RF-27)', async () => {
-    const result = await controller.answer(
-      'v3:call-1',
-      { userLegId: 'v3:user-leg', ephemeralToken: 'tok' },
-      request(42),
-    );
+  it('answers with the token subject (RF-5, RF-27) and no client leg data', async () => {
+    const result = await controller.answer('v3:call-1', request(42));
 
     expect(result.statusCode).toBe(200);
     expect(result.data.outcome).toBe('answered');
-    expect(answerOffer.answer).toHaveBeenCalledWith('v3:call-1', 42, 'v3:user-leg', 'tok');
+    expect(answerOffer.answer).toHaveBeenCalledWith('v3:call-1', 42);
   });
 
   it('declines with the token subject (RF-6, RF-27)', async () => {
@@ -50,7 +46,7 @@ describe('CallActionController (Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27)', () =
     answerOffer.answer.mockResolvedValue({ outcome: 'already_final' });
 
     await expect(
-      controller.answer('v3:call-1', { userLegId: 'l', ephemeralToken: 't' }, request(42)),
+      controller.answer('v3:call-1', request(42)),
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
@@ -58,7 +54,7 @@ describe('CallActionController (Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27)', () =
     answerOffer.answer.mockResolvedValue({ outcome: 'bridge_failed', reason: 'telnyx_rejected' });
 
     await expect(
-      controller.answer('v3:call-1', { userLegId: 'l', ephemeralToken: 't' }, request(42)),
+      controller.answer('v3:call-1', request(42)),
     ).rejects.toBeInstanceOf(BadGatewayException);
   });
 });

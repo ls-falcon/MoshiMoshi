@@ -37,12 +37,32 @@ export interface DeviceTokenApi {
   clearDeviceToken(accessToken: string): Promise<void>;
 }
 
+/** Retries while Firebase/Play Services warm up; exponent starts at 1 s. */
+const TOKEN_RETRY_MAX_ATTEMPTS = 5;
+const TOKEN_RETRY_BACKOFF_STEP_MS = 1_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 /**
  * Registers the device for the lifetime of one session.
  *
  * A fresh instance is created per session, so a token rotation is always applied
  * under the access token that was valid when the session started; re-running the
  * effect on a token change tears the old one down first.
+ *
+ * ## Registration is retried, never single-shot
+ *
+ * The store history shows sessions that ended signed in but undeliverable: a
+ * Metro reload cycle cleared the token server-side and the new session's only
+ * read attempt hit a `getToken()` failure (Play Services not ready after a dev
+ * cold start) or a transient network error on the PATCH, and nothing ever
+ * retried. The initial attempt is therefore followed by a bounded backoff
+ * retry loop; only after it is exhausted does the policy settle for the token
+ * rotation callback.
  */
 export class DeviceTokenSync {
   private unsubscribe: (() => void) | null = null;
@@ -61,22 +81,22 @@ export class DeviceTokenSync {
   }
 
   /**
-   * Stops watching and forgets the token server-side (RF-16).
-   *
-   * Clearing is what makes a signed-out device stop receiving offers; a stale
-   * token that still resolves would wake the wrong handset.
+   * Stops watching for rotations. Local only: a rebuild, reload or remount must
+   * not forget the server-side token (that would leave the account undeliverable
+   * until the next successful registration).
    */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.unsubscribeOnly();
+  }
 
-    if (this.unsubscribe !== null) {
-      try {
-        this.unsubscribe();
-      } catch {
-        // An unsubscribe that throws must not stop the server-side clear.
-      }
-      this.unsubscribe = null;
-    }
+  /**
+   * Sign-out: stop watching **and** forget the token server-side (RF-16). This is
+   * the only path that deletes the row; never call it from an unmount cleanup.
+   */
+  async forget(): Promise<void> {
+    this.stopped = true;
+    this.unsubscribeOnly();
 
     try {
       await this.api.clearDeviceToken(this.accessToken);
@@ -86,12 +106,59 @@ export class DeviceTokenSync {
     }
   }
 
+  private unsubscribeOnly(): void {
+    if (this.unsubscribe !== null) {
+      try {
+        this.unsubscribe();
+      } catch {
+        // An unsubscribe that throws must not stop the server-side clear.
+      }
+      this.unsubscribe = null;
+    }
+  }
+
   private async registerCurrentToken(): Promise<void> {
     // Ask before reading the token: on Android 13+ the notification permission
     // prompt must be shown while the user is present, and a granted permission is
     // what lets the pushed offer actually appear.
     await this.requestPermission();
 
+    await this.registerWithBackoff();
+
+    if (this.stopped) {
+      return;
+    }
+
+    // Subscribed even when every attempt came up empty: a token can become
+    // available later (permission granted, Play Services updated) and fires here.
+    this.unsubscribe = this.messaging.onTokenRefresh((next) => {
+      void this.push(next);
+    });
+  }
+
+  /**
+   * Attempts registration until it sticks or the retry budget is spent.
+   *
+   * Covered failures: `getToken()` rejecting while Play Services connects, a
+   * token not yet minted, and a transient rejection on the backend PATCH. All
+   * three previously left the session silently undeliverable.
+   */
+  private async registerWithBackoff(): Promise<void> {
+    for (let attempt = 0; attempt < TOKEN_RETRY_MAX_ATTEMPTS; attempt += 1) {
+      if (this.stopped) {
+        return;
+      }
+      if (await this.attemptRegistration()) {
+        return;
+      }
+      if (attempt < TOKEN_RETRY_MAX_ATTEMPTS - 1) {
+        await sleep(TOKEN_RETRY_BACKOFF_STEP_MS * 2 ** attempt);
+      }
+    }
+  }
+
+  /** One registration round; returns whether the token reached the backend. */
+  private async attemptRegistration(): Promise<boolean> {
     let token: string | null = null;
     try {
       token = await this.messaging.getToken();
@@ -100,22 +167,19 @@ export class DeviceTokenSync {
     }
 
     if (this.stopped) {
-      return;
+      return true;
     }
 
-    if (token !== null && token.length > 0) {
-      await this.push(token);
+    if (token === null || token.length === 0) {
+      return false;
     }
 
-    if (this.stopped) {
-      return;
+    try {
+      await this.api.registerDeviceToken(this.accessToken, token);
+      return true;
+    } catch {
+      return false;
     }
-
-    // Subscribed even when the first read returned nothing: a token can become
-    // available later (permission granted, Play Services updated) and fires here.
-    this.unsubscribe = this.messaging.onTokenRefresh((next) => {
-      void this.push(next);
-    });
   }
 
   private async requestPermission(): Promise<void> {

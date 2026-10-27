@@ -24,6 +24,7 @@ import type {
   TakeoverSignal,
   TakeoverSignalPort,
 } from './services/takeover-notification.service';
+import type { ScreeningUpdatePayload } from '@moshimoshi/shared';
 
 /**
  * The frame the client receives when a screened call becomes available to take
@@ -39,6 +40,8 @@ export interface TakeoverAvailableFrame {
   callControlId: string;
   callerNumber: string;
   startedAtMs: number;
+  /** Spec 018: advisory name comparison result. */
+  nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
 }
 
 /** Mapped from a {@link TakeoverSignal}; `userId` is routing, not client data. */
@@ -48,6 +51,7 @@ export function toTakeoverFrame(signal: TakeoverSignal): TakeoverAvailableFrame 
     callControlId: signal.callControlId,
     callerNumber: signal.callerNumber,
     startedAtMs: signal.startedAtMs,
+    ...(signal.nameMatch ? { nameMatch: signal.nameMatch } : {}),
   };
 }
 
@@ -70,10 +74,34 @@ interface RealtimeConnection {
   userId: number;
   /** Wall-clock instant the presented access token expires. */
   expiresAtMs: number;
+  /**
+   * Liveness flag for the keepalive sweep. Set to true on connect and on every
+   * `pong`; cleared when a ping is sent, so a socket that never answers is
+   * terminated on the following tick.
+   */
+  isAlive: boolean;
 }
 
 /** How often expired sockets are swept. The token TTL is 15 minutes. */
 export const SESSION_SWEEP_INTERVAL_MS = 60_000;
+
+/**
+ * Keepalive interval, deliberately below every idle timeout on the path.
+ *
+ * A silent WebSocket carries no application frames, so anything between the
+ * phone and the API treats it as dead and closes it: Cloudflare quick tunnels
+ * cut idle connections at ~100 s, and an AWS ALB's idle timeout defaults to 60 s
+ * (configurable to 4000 s). Without a heartbeat the channel is dropped and the
+ * client reconnects on `onclose`, which is why a short-lived development tunnel
+ * logs a fresh `Realtime client connected` roughly every two minutes. 30 s keeps
+ * the socket warm under the strictest of those limits, and is cheap: one tiny
+ * control frame per connection per interval.
+ *
+ * Protocol-level pings are answered by the client automatically — RFC 6455
+ * requires it, and React Native's WebSocket does it — so no mobile change is
+ * needed for this to work.
+ */
+export const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /**
  * Spec 008 RF-1: the per-user realtime channel (`TakeoverSignalPort`).
@@ -101,6 +129,15 @@ export const SESSION_SWEEP_INTERVAL_MS = 60_000;
  * channel. An unauthenticated upgrade is refused with `401` before any state is
  * created. The socket is closed once the token's `exp` passes, so a channel
  * cannot outlive its credential; the client reconnects with a fresh token.
+ *
+ * ## Keepalive
+ *
+ * {@link HEARTBEAT_INTERVAL_MS} explains why a connection is not a "set and
+ * forget" resource: an idle socket is reclaimed by the proxy in front of the API
+ * unless something keeps writing to it. The server pings each connection and
+ * terminates anything that does not pong back, so a half-open socket left behind
+ * by a phone that lost Wi-Fi is also reaped rather than lingering until its token
+ * expires.
  */
 @Injectable()
 export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstrap, OnModuleDestroy {
@@ -115,6 +152,7 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
   private httpServer: HttpServer | null = null;
   private upgradeListener: UpgradeListener | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly config: ConfigService,
@@ -155,6 +193,12 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
       SESSION_SWEEP_INTERVAL_MS,
     );
     this.sweepTimer.unref?.();
+
+    this.heartbeatTimer = setInterval(
+      () => this.pingAliveConnections(),
+      HEARTBEAT_INTERVAL_MS,
+    );
+    this.heartbeatTimer.unref?.();
     this.logger.log(`Realtime WebSocket listening on ${REALTIME_PATH}.`);
   }
 
@@ -162,6 +206,11 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;
+    }
+
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
     }
 
     for (const socket of this.connections.keys()) {
@@ -211,13 +260,35 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
     return delivered;
   }
 
-  /** Registers a client for a user; called once the upgrade has been authorized. */
+  /** Spec 018: push a transcript update to the user's screening surface. */
+  async emitScreeningUpdate(userId: number, payload: ScreeningUpdatePayload): Promise<boolean> {
+    const sockets = this.byUser.get(userId);
+    if (!sockets || sockets.size === 0) {
+      return false;
+    }
+
+    const frame = JSON.stringify(payload);
+    let delivered = false;
+    for (const socket of sockets) {
+      if (socket.readyState === socket.OPEN) {
+        try {
+          socket.send(frame);
+          delivered = true;
+        } catch (error) {
+          this.logger.warn(
+            `Failed to send screening update to user ${userId}: ${(error as Error).message}`,
+          );
+        }
+      }
+    }
+    return delivered;
+  }
   handleConnection(
     socket: WebSocket,
     userId: number,
     expiresAtMs = Number.POSITIVE_INFINITY,
   ): void {
-    const identity: RealtimeConnection = { userId, expiresAtMs };
+    const identity: RealtimeConnection = { userId, expiresAtMs, isAlive: true };
     this.connections.set(socket, identity);
 
     let sockets = this.byUser.get(userId);
@@ -229,6 +300,14 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
 
     socket.on('close', () => this.unregister(socket));
     socket.on('error', () => this.unregister(socket));
+    // The answer to the keepalive ping. Cleared when a ping goes out and set
+    // again here, so a client that has vanished is caught on the next tick.
+    socket.on('pong', () => {
+      const identity = this.connections.get(socket);
+      if (identity) {
+        identity.isAlive = true;
+      }
+    });
     this.logger.debug(`Realtime client connected for user ${userId}.`);
   }
 
@@ -254,6 +333,42 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
       }
     }
     return closed;
+  }
+
+  /**
+   * One keepalive tick. Returns how many sockets were terminated, so the count
+   * is observable in tests without reaching into private state.
+   *
+   * Any frame from the client — the pong, or a real takeover reply — also marks
+   * the socket alive, so a responsive client is never dropped mid-conversation.
+   */
+  pingAliveConnections(): number {
+    let terminated = 0;
+
+    for (const [socket, identity] of this.connections) {
+      if (!identity.isAlive) {
+        // No pong since the last ping: the peer is gone (device asleep, radio
+        // dropped, tunnel cut) and the socket is a half-open shell. `terminate`
+        // rather than `close`, because a close handshake would never be answered.
+        try {
+          socket.terminate();
+        } catch {
+          // Already gone.
+        }
+        this.unregister(socket);
+        terminated++;
+        continue;
+      }
+
+      identity.isAlive = false;
+      try {
+        socket.ping();
+      } catch {
+        // A socket that errors on ping surfaces through 'error'/'close'.
+      }
+    }
+
+    return terminated;
   }
 
   private onConnection(socket: WebSocket, request: IncomingMessage): void {
@@ -292,11 +407,13 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
         return false;
       }
 
-      this.pending.set(request, {
+      const identity: RealtimeConnection = {
         userId: payload.sub,
         expiresAtMs:
           typeof payload.exp === 'number' ? payload.exp * 1000 : Number.POSITIVE_INFINITY,
-      });
+        isAlive: true,
+      };
+      this.pending.set(request, identity);
       return true;
     } catch {
       // Bad signature, expired, or malformed: all indistinguishable to the peer.

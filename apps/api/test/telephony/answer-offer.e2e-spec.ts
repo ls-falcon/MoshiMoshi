@@ -14,6 +14,7 @@ import { TokenService } from '../../src/modules/auth/services/token.service';
 import { CallComfortAudioService } from '../../src/modules/telephony/services/call-comfort-audio.service';
 import { RINGBACK_TONE_ENV } from '../../src/modules/telephony/services/call-comfort-audio.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
+import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx-webrtc.service';
 import { AnswerOfferRegistry } from '../../src/modules/telephony/services/answer-offer.registry';
 import { AnswerOfferService } from '../../src/modules/telephony/services/answer-offer.service';
 import { SCREENING_HANDOFF_PORT } from '../../src/modules/audio/services/robocall-detection.service';
@@ -47,14 +48,31 @@ const VIRTUAL_NUMBER = '+18005550100';
 const ORIGIN_NUMBER = '+51987654343';
 const CALL_CONTROL_ID = 'v3:offer-e2e-1';
 const SECOND_CONTROL_ID = 'v3:offer-e2e-2';
-const VALID_TOKEN = 'header.eyJleHAiOjk5OTk5OTk5OTk5fQ.sig';
-const USER_LEG_ID = 'v3:user-leg-1';
+/** The leg the backend dials for the device; never client-reported (Spec 014). */
+const DEVICE_LEG_ID = 'v3:device-leg-1';
+const CREDENTIAL_ID = '5432345678901234567';
+const SIP_USERNAME = 'gencred_e2e_user';
+const NO_ANSWER_AUDIO_URL = 'https://media.example.test/no-answer.wav';
+
+// The expiry path plays the goodbye asset and waits its five-second grace window
+// before hanging up, which exceeds Jest's default timeout.
+jest.setTimeout(20_000);
 
 class FakeCallControl {
+  readonly dials: Array<{ connectionId: string | undefined; to: string; from?: string }> = [];
   readonly bridges: Array<{ callControlId: string; destination: string }> = [];
   readonly playbacks: Array<{ callControlId: string; url: string }> = [];
   readonly stopped: string[] = [];
   readonly hangups: string[] = [];
+
+  async dialSipEndpoint(
+    connectionId: string,
+    to: string,
+    from?: string,
+  ): Promise<string | null> {
+    this.dials.push({ connectionId, to, from });
+    return DEVICE_LEG_ID;
+  }
 
   async bridgeCall(callControlId: string, destination: string): Promise<boolean> {
     this.bridges.push({ callControlId, destination });
@@ -92,6 +110,12 @@ class FakeCallControl {
   }
 }
 
+class FakeWebRtc {
+  async getCredentialSipUsername(credentialId: string): Promise<string> {
+    return credentialId === CREDENTIAL_ID ? SIP_USERNAME : '';
+  }
+}
+
 interface SocketSpy {
   socket: WebSocket;
   frames: string[];
@@ -123,12 +147,24 @@ describe('Spec 009 answer offer (e2e)', () => {
       origin_number: ORIGIN_NUMBER,
       final_status: 'RINGING',
     });
+    // Spec 014: a live registration row is what lets the bridge find the user's
+    // WebRTC credential; the Answer action dials it instead of trusting a body.
+    // Every test seeds one; tests that refuse the bridge delete it first.
+    prisma.telephonyTokenLogs.push({
+      token_log_id: 1,
+      user_id: userId,
+      token_identifier: CREDENTIAL_ID,
+      issued_at: new Date(),
+      expires_at: new Date(Date.now() + 60_000),
+    });
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(prisma)
       .overrideProvider(TelnyxCallControlService)
       .useValue(callControl)
+      .overrideProvider(TelnyxWebRtcService)
+      .useValue(new FakeWebRtc())
       .compile();
 
     app = moduleRef.createNestApplication({ rawBody: true });
@@ -208,6 +244,42 @@ describe('Spec 009 answer offer (e2e)', () => {
     return prisma.calls.find((call) => call.telnyx_call_control_id === callControlId);
   }
 
+  /**
+   * Spec 014: completing an answer requires the carrier event for the leg the
+   * backend dialled. This posts the signed `call.answered` the device leg
+   * produces, which is also what a real device answering looks like.
+   */
+  function postDeviceLegAnswered(callControlId = DEVICE_LEG_ID) {
+    return postWebhook({
+      data: {
+        event_type: 'call.answered',
+        occurred_at: new Date().toISOString(),
+        payload: {
+          call_control_id: callControlId,
+          from: VIRTUAL_NUMBER,
+          to: `sip:${SIP_USERNAME}@sip.telnyx.com`,
+        },
+      },
+    });
+  }
+
+  /** Waits until the Answer action has actually dialled, so the webhook from the device leg cannot race ahead of it. */
+  async function waitForDial(): Promise<void> {
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && callControl.dials.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    if (callControl.dials.length === 0) {
+      throw new Error('the Answer action never dialled the device leg');
+    }
+  }
+
+  function answerRoute(callControlId = CALL_CONTROL_ID) {
+    return request(app.getHttpServer())
+      .post(`/calls/${callControlId}/answer`)
+      .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`);
+  }
+
   describe('human verdict wiring (RF-2, RF-3, RF-4)', () => {
     it('routes a human verdict to the offer lifecycle (RF-2)', () => {
       expect(app.get(SCREENING_HANDOFF_PORT)).toBe(offerService());
@@ -268,46 +340,67 @@ describe('Spec 009 answer offer (e2e)', () => {
       await app.get(CallComfortAudioService).playRingbackTone(CALL_CONTROL_ID);
       await beginOffer();
 
-      await request(app.getHttpServer())
-        .post(`/calls/${CALL_CONTROL_ID}/answer`)
-        .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`)
-        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
+      const pending = answerRoute();
+      await waitForDial();
+      await postDeviceLegAnswered();
+      await pending;
 
       expect(callControl.stopped).toContain(CALL_CONTROL_ID);
     });
   });
 
   describe('Answer action (RF-5, RF-7, RF-11, RF-14, RF-22)', () => {
-    it('bridges the caller to the device leg and records the answer (RF-5, RF-22)', async () => {
+    it('dials the user WebRTC identity, then bridges both legs on the device answer (RF-5, RF-22)', async () => {
       connect(userId);
       await beginOffer();
 
-      const response = await request(app.getHttpServer())
-        .post(`/calls/${CALL_CONTROL_ID}/answer`)
-        .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`)
-        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
+      const response = await (async () => {
+        const pending = answerRoute();
+        // The dial happens synchronously inside the Answer action; the fake
+        // Call Control allocates DEVICE_LEG_ID, and the carrier answered event
+        // arrives while the action is still waiting for it.
+        await waitForDial();
+        await postDeviceLegAnswered();
+        return pending;
+      })();
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual({ outcome: 'answered' });
+      expect(callControl.dials).toEqual([
+        expect.objectContaining({
+          to: `sip:${SIP_USERNAME}@sip.telnyx.com`,
+          from: VIRTUAL_NUMBER,
+        }),
+      ]);
       expect(callControl.bridges).toEqual([
-        { callControlId: CALL_CONTROL_ID, destination: USER_LEG_ID },
+        { callControlId: CALL_CONTROL_ID, destination: DEVICE_LEG_ID },
       ]);
       expect(callRecord()?.final_status).toBe('ANSWERED');
+    });
+
+    it('reports 502 without touching the caller leg when no registration exists (RF-16)', async () => {
+      connect(userId);
+      await beginOffer();
+      prisma.telephonyTokenLogs = [];
+
+      const response = await answerRoute();
+
+      expect(response.status).toBe(502);
+      expect(callControl.dials).toHaveLength(0);
+      expect(callControl.bridges).toHaveLength(0);
     });
 
     it('answers only once, rejecting a repeat with 409 (RF-11)', async () => {
       connect(userId);
       await beginOffer();
-      const token = accessTokenFor(userId, 'offer@example.com');
 
-      await request(app.getHttpServer())
-        .post(`/calls/${CALL_CONTROL_ID}/answer`)
-        .set('Authorization', `Bearer ${token}`)
-        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
-      const second = await request(app.getHttpServer())
-        .post(`/calls/${CALL_CONTROL_ID}/answer`)
-        .set('Authorization', `Bearer ${token}`)
-        .send({ userLegId: USER_LEG_ID, ephemeralToken: VALID_TOKEN });
+      await (async () => {
+        const pending = answerRoute();
+        await waitForDial();
+        await postDeviceLegAnswered();
+        return pending;
+      })();
+      const second = await answerRoute();
 
       expect(second.status).toBe(409);
       expect(callControl.bridges).toHaveLength(1);
@@ -331,15 +424,25 @@ describe('Spec 009 answer offer (e2e)', () => {
   });
 
   describe('deadline expiry (RF-8, RF-24)', () => {
-    it('hangs up and records a miss when the window elapses', async () => {
+    it('plays the goodbye audio, then hangs up and records a miss', async () => {
       connect(userId);
       await beginOffer();
       registry().settle(CALL_CONTROL_ID, 'expired');
 
       await offerService().handleDeadlineExpired(CALL_CONTROL_ID);
 
+      expect(callControl.playbacks).toContainEqual({
+        callControlId: CALL_CONTROL_ID,
+        url: NO_ANSWER_AUDIO_URL,
+      });
       expect(callControl.hangups).toContain(CALL_CONTROL_ID);
+
+      // The carrier's hangup webhook lands after the goodbye window. It must
+      // keep MISSED and stamp the real end of the call, not relabel it COMPLETED.
+      await postWebhook(hangupEnvelope());
+
       expect(callRecord()?.final_status).toBe('MISSED');
+      expect(callRecord()?.ended_at).toBeInstanceOf(Date);
     });
   });
 

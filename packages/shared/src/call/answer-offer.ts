@@ -1,3 +1,5 @@
+import type { CallerIdentity } from '../identity/caller-identity';
+
 /**
  * Spec 009 RF-10, RF-11, RF-15, RF-25: the answer-offer contract shared by the
  * API and the mobile client.
@@ -53,4 +55,8 @@ export interface AnswerOffer {
   /** ISO instant the offer expires; `offeredAt + ANSWER_OFFER_DEADLINE_MS`. */
   deadlineAt: string;
   state: AnswerOfferState;
+  /** Caller identity/risk shown on the screening surface (Spec 016). */
+  callerIdentity?: CallerIdentity;
+  /** Spec 018: advisory result of the assistant's name comparison. */
+  nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
 }

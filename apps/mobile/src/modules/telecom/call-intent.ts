@@ -1,3 +1,5 @@
+import type { CallerIdentity } from '@moshimoshi/shared';
+
 /**
  * Spec 008 RF-1: waking the app to offer a live call.
  *
@@ -22,12 +24,39 @@
 /** The message `type` that means "a screened call is waiting for you". */
 export const ACTIVE_CALL_TAKEOVER_TYPE = 'active_call_takeover';
 
+function readCallerIdentity(data: Record<string, unknown>): CallerIdentity | undefined {
+  const raw = data.callerIdentity;
+  if (typeof raw !== 'object' || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  const carrier = typeof r.carrier === 'string' ? r.carrier : null;
+  const lineType = r.lineType;
+  const riskScore = r.riskScore;
+  const riskLevel = r.riskLevel;
+  if (typeof lineType !== 'string' || typeof riskScore !== 'number' || typeof riskLevel !== 'string') {
+    return undefined;
+  }
+  return {
+    carrier,
+    lineType: lineType as CallerIdentity['lineType'],
+    riskScore,
+    riskLevel: riskLevel as CallerIdentity['riskLevel'],
+  };
+}
+
 /** What the takeover UI needs, and nothing more (RF-4). */
 export interface ActiveCallTakeoverPayload {
   callControlId: string;
   /** Strict E.164, already normalised by the backend (RF-6). */
   callerNumber: string;
   startedAtMs: number;
+  /** Caller identity/risk (Spec 016), optional. */
+  callerIdentity?: CallerIdentity;
+  /** Spec 018: advisory name-match result. */
+  nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
+  /** Spec 018: accumulated live transcript of the reason. */
+  transcript?: string;
 }
 
 /** The minimum shape of a remote message this module inspects. */
@@ -88,7 +117,14 @@ export function toTakeoverPayload(data: Record<string, unknown>): ActiveCallTake
     callControlId: readString(data, 'callControlId'),
     callerNumber: readString(data, 'callerNumber'),
     startedAtMs: readNumber(data, 'startedAtMs'),
+    callerIdentity: readCallerIdentity(data),
+    nameMatch: readNameMatch(data),
   };
+}
+
+function readNameMatch(data: Record<string, unknown>): 'MATCH' | 'MISMATCH' | 'UNKNOWN' | undefined {
+  const value = data.nameMatch;
+  return value === 'MATCH' || value === 'MISMATCH' || value === 'UNKNOWN' ? value : undefined;
 }
 
 /**

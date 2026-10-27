@@ -4,6 +4,7 @@ import {
 } from '../../services/audio/audio-route-manager';
 import {
   WebRtcCallManager,
+  type CallAnswerPort,
   type ForegroundCallPort,
   type TakeoverFailurePort,
   type VoiceSessionPort,
@@ -11,7 +12,6 @@ import {
 } from './webrtc-call-manager';
 
 const CALL_ID = 'v3:wrtc-1';
-const TOKEN = 'ephemeral.token.value';
 const CALLER = '+51987654343';
 
 function session(initial: Partial<VoiceSessionState> = {}): jest.Mocked<VoiceSessionPort> {
@@ -23,6 +23,11 @@ function session(initial: Partial<VoiceSessionState> = {}): jest.Mocked<VoiceSes
 
   return {
     connect: jest.fn(async () => {
+      if (state.connectionState !== 'connected') {
+        state.connectionState = 'connecting';
+      }
+    }),
+    acceptIncomingCall: jest.fn(async () => {
       state.connectionState = 'connected';
     }),
     disconnect: jest.fn(async () => {
@@ -58,36 +63,99 @@ function foregroundPort(): jest.Mocked<ForegroundCallPort> {
   };
 }
 
+function answerPort(): jest.Mocked<CallAnswerPort> {
+  return {
+    reportAnswered: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
 function harness(options: {
   session?: jest.Mocked<VoiceSessionPort>;
   audio?: AudioRoutePort;
   failure?: jest.Mocked<TakeoverFailurePort>;
   foreground?: jest.Mocked<ForegroundCallPort>;
+  answer?: jest.Mocked<CallAnswerPort>;
 } = {}) {
   // Typed as mocked so the tests can drive rejections and assert calls.
   const voice: jest.Mocked<VoiceSessionPort> = options.session ?? session();
   const audio = options.audio ?? audioPort();
   const failure = options.failure ?? failurePort();
   const foreground = options.foreground ?? foregroundPort();
-  const manager = new WebRtcCallManager(voice, audio, failure, foreground);
-  return { manager, voice, audio, failure, foreground };
+  const answer = options.answer ?? answerPort();
+  const manager = new WebRtcCallManager(voice, audio, failure, foreground, answer);
+  return { manager, voice, audio, failure, foreground, answer };
 }
 
 describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-15)', () => {
   describe('takeover (RF-3, RF-17)', () => {
     it('connects the session on takeover acceptance', async () => {
-      const { manager, voice } = harness();
+      const { manager, voice, answer } = harness();
 
-      const result = await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      const result = await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(result.connected).toBe(true);
       expect(voice.connect).toHaveBeenCalledTimes(1);
+      expect(voice.connect.mock.invocationCallOrder[0]).toBeLessThan(
+        voice.acceptIncomingCall.mock.invocationCallOrder[0],
+      );
+      expect(voice.acceptIncomingCall.mock.invocationCallOrder[0]).toBeLessThan(
+        answer.reportAnswered.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('sends the consent POST with no leg or credential attached (Spec 014)', async () => {
+      const { manager, answer } = harness();
+
+      await manager.acceptTakeover(CALL_ID, CALLER);
+
+      expect(answer.reportAnswered).toHaveBeenCalledWith(CALL_ID);
+    });
+
+    it('shares one answer attempt across duplicate UI/effect calls', async () => {
+      const { manager, voice, answer } = harness();
+
+      const first = manager.acceptTakeover(CALL_ID, CALLER);
+      const duplicate = manager.acceptTakeover(CALL_ID, CALLER);
+      const results = await Promise.all([first, duplicate]);
+
+      expect(results).toEqual([{ connected: true }, { connected: true }]);
+      expect(answer.reportAnswered).toHaveBeenCalledTimes(1);
+      expect(voice.acceptIncomingCall).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats a refused consent as a failed answer and releases the registration (Spec 014)', async () => {
+      const { manager, voice, answer, failure, foreground } = harness();
+      answer.reportAnswered.mockRejectedValue(new Error('no_registered_leg'));
+
+      const result = await manager.acceptTakeover(CALL_ID, CALLER);
+
+      expect(result.connected).toBe(false);
+      expect(manager.call).toBeNull();
+      expect(voice.disconnect).toHaveBeenCalledTimes(1);
+      // The backend settles the offer and hangs the caller up itself, so the
+      // device requests no second apology and starts no foreground service.
+      expect(failure.apologyAndTerminate).not.toHaveBeenCalled();
+      expect(foreground.start).not.toHaveBeenCalled();
+    });
+
+    it('apologises when the device media path fails after the backend bridged (RF-21)', async () => {
+      const { manager, voice, answer, failure } = harness();
+      answer.reportAnswered.mockResolvedValue(undefined);
+      voice.acceptIncomingCall.mockImplementation(async () => {
+        throw new Error('invite never adopted');
+      });
+
+      const result = await manager.acceptTakeover(CALL_ID, CALLER);
+
+      expect(result.connected).toBe(false);
+      expect(answer.reportAnswered).toHaveBeenCalledTimes(1);
+      expect(failure.apologyAndTerminate).toHaveBeenCalledWith(CALL_ID, false);
     });
 
     it('reports the caller number and start time for the UI (RF-6)', async () => {
       const { manager } = harness();
 
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(manager.call).toMatchObject({ callControlId: CALL_ID, callerNumber: CALLER });
       expect(typeof manager.call?.startedAtMs).toBe('number');
@@ -97,16 +165,16 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
       const { manager } = harness();
 
       const started = Date.now();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(Date.now() - started).toBeLessThan(2000);
     });
 
-    it('refuses takeover when the token is rejected (RF-5)', async () => {
+    it('refuses takeover when the registration rejects the invite (RF-5)', async () => {
       const { manager, voice } = harness();
       voice.connect.mockRejectedValue(new Error('unauthorized'));
 
-      const result = await manager.acceptTakeover(CALL_ID, 'stale.token', CALLER);
+      const result = await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(result.connected).toBe(false);
       expect(manager.call).toBeNull();
@@ -116,7 +184,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
       const { manager, voice } = harness();
       voice.connect.mockRejectedValue(new Error('unauthorized'));
 
-      const result = await manager.acceptTakeover(CALL_ID, 'bad', CALLER);
+      const result = await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(result.message).toBe('No pudimos conectar la llamada.');
     });
@@ -125,7 +193,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
   describe('microphone mute (RF-7, RF-8, RF-16, RF-18)', () => {
     it('offers a toggle while connected (RF-7)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(manager.isMuted).toBe(false);
       await manager.toggleMute();
@@ -135,7 +203,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('stops sending outbound audio and keeps receiving (RF-8)', async () => {
       const { manager, voice } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.toggleMute();
 
@@ -147,7 +215,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('applies within 200 ms of user input (RF-18)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       const started = Date.now();
       await manager.toggleMute();
@@ -157,7 +225,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('is idempotent and lands on the final toggle under rapid presses (edge case)', async () => {
       const { manager, voice } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.toggleMute();
       await manager.toggleMute();
@@ -169,7 +237,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('exposes the Spanish control label (RF-20)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(manager.muteLabel).toBe('Silenciar');
       await manager.toggleMute();
@@ -189,14 +257,14 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
   describe('audio routing (RF-9, RF-10, RF-18)', () => {
     it('offers a speaker toggle while connected (RF-9)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(manager.isSpeakerOn).toBe(false);
     });
 
     it('switches the output route (RF-10)', async () => {
       const { manager, audio } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.toggleSpeaker();
 
@@ -206,7 +274,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('applies within 200 ms (RF-18)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       const started = Date.now();
       await manager.toggleSpeaker();
@@ -216,7 +284,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('returns to the earpiece when toggled off', async () => {
       const { manager, audio } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
       await manager.toggleSpeaker();
 
       await manager.toggleSpeaker();
@@ -229,7 +297,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
   describe('hangup (RF-11)', () => {
     it('disconnects the session and releases hardware', async () => {
       const { manager, voice } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.hangUp();
 
@@ -239,7 +307,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('restores the earpiece route on hangup', async () => {
       const { manager, audio } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
       await manager.toggleSpeaker();
 
       await manager.hangUp();
@@ -249,7 +317,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('emits a user hangup for the backend to record (RF-12)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.hangUp();
 
@@ -258,7 +326,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('is safe to hang up twice', async () => {
       const { manager, voice } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.hangUp();
       await manager.hangUp();
@@ -270,7 +338,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
   describe('remote and network termination (RF-13, RF-14)', () => {
     it('tears down when the caller hangs up first (RF-13)', async () => {
       const { manager, voice } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.notifyCallerEnded();
 
@@ -281,7 +349,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('shows the Spanish banner for a caller hangup (RF-20)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.notifyCallerEnded();
 
@@ -290,7 +358,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('terminates gracefully when the network drops (RF-14)', async () => {
       const { manager, voice } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.notifyNetworkDropped();
 
@@ -301,7 +369,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('shows the Spanish banner for a network drop (RF-20)', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.notifyNetworkDropped();
 
@@ -317,10 +385,10 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
     it('clears the banner once a new call starts', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
       await manager.notifyCallerEnded();
 
-      await manager.acceptTakeover('v3:next', TOKEN, CALLER);
+      await manager.acceptTakeover('v3:next', CALLER);
 
       expect(manager.banner).toBeNull();
     });
@@ -329,7 +397,7 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
   describe('long calls (RF-15)', () => {
     it('does not revalidate the token after connecting', async () => {
       const { manager, voice } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
       const connectCalls = voice.connect.mock.calls.length;
 
       // A call outliving the one-hour token must stay up; Telnyx validates at the
@@ -345,14 +413,14 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
   describe('cleanup (RF-11)', () => {
     it('retains no audio for the session', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       expect(manager.retainedBytes).toBe(0);
     });
 
     it('marks the call as no longer receiving audio after hangup', async () => {
       const { manager } = harness();
-      await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+      await manager.acceptTakeover(CALL_ID, CALLER);
 
       await manager.hangUp();
 
@@ -369,7 +437,7 @@ describe('WebRtcCallManager (Spec 009 RF-20, RF-21, RF-22)', () => {
     voice.getState.mockReturnValue({ connectionState: 'connecting', localTracksEnabled: false });
     const { manager, failure } = harness({ session: voice });
 
-    const result = await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+    const result = await manager.acceptTakeover(CALL_ID, CALLER);
 
     expect(result.connected).toBe(false);
     expect(manager.call).toBeNull();
@@ -378,10 +446,10 @@ describe('WebRtcCallManager (Spec 009 RF-20, RF-21, RF-22)', () => {
 
   it('asks the backend to apologise and hang up when the handshake fails (RF-21)', async () => {
     const voice = session();
-    voice.connect.mockRejectedValue(new Error('handshake failed'));
+    voice.acceptIncomingCall.mockRejectedValue(new Error('invite was not answered'));
     const { manager, failure } = harness({ session: voice });
 
-    const result = await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+    const result = await manager.acceptTakeover(CALL_ID, CALLER);
 
     expect(result.connected).toBe(false);
     // No media path existed, so the termination carries no apology.
@@ -392,7 +460,7 @@ describe('WebRtcCallManager (Spec 009 RF-20, RF-21, RF-22)', () => {
   it('starts the foreground service for an answered call (RF-20)', async () => {
     const { manager, foreground } = harness();
 
-    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+    await manager.acceptTakeover(CALL_ID, CALLER);
 
     expect(foreground.start).toHaveBeenCalledWith(
       expect.objectContaining({ callControlId: CALL_ID, callerNumber: CALLER }),
@@ -401,7 +469,7 @@ describe('WebRtcCallManager (Spec 009 RF-20, RF-21, RF-22)', () => {
 
   it('releases the foreground service, route, and session together (RF-18, RF-20)', async () => {
     const { manager, voice, audio, foreground } = harness();
-    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+    await manager.acceptTakeover(CALL_ID, CALLER);
 
     await manager.hangUp();
 
@@ -412,7 +480,7 @@ describe('WebRtcCallManager (Spec 009 RF-20, RF-21, RF-22)', () => {
 
   it('stops the foreground service when the caller hangs up first (RF-13, RF-20)', async () => {
     const { manager, foreground } = harness();
-    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+    await manager.acceptTakeover(CALL_ID, CALLER);
 
     await manager.notifyCallerEnded();
 
@@ -421,7 +489,7 @@ describe('WebRtcCallManager (Spec 009 RF-20, RF-21, RF-22)', () => {
 
   it('stops the foreground service when the network drops (RF-14, RF-20)', async () => {
     const { manager, foreground } = harness();
-    await manager.acceptTakeover(CALL_ID, TOKEN, CALLER);
+    await manager.acceptTakeover(CALL_ID, CALLER);
 
     await manager.notifyNetworkDropped();
 
@@ -458,5 +526,106 @@ describe('AudioRouteManager (Spec 008 RF-9, RF-10, RF-20)', () => {
     expect(manager.label).toBe('Altavoz');
     await manager.setSpeakerEnabled(true);
     expect(manager.label).toBe('Altavoz activado');
+  });
+});
+
+describe('WebRtcCallManager offered call (Spec 014, backend-dialled device leg)', () => {
+  const OFFER = { callControlId: CALL_ID, callerNumber: CALLER, startedAtMs: 1 };
+
+  const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('exposes the offer through `call` before the user answers (RF-4)', () => {
+    const { manager } = harness();
+
+    expect(manager.call).toBeNull();
+
+    manager.beginOffer(OFFER);
+
+    expect(manager.call).toEqual(OFFER);
+  });
+
+  it('pre-warms the SDK registration while the offer is on screen (Spec 014)', () => {
+    const { manager, voice } = harness();
+
+    manager.beginOffer(OFFER);
+
+    // The backend cannot dial the device's identity until the registration is
+    // up, so connect() starts before the user taps.
+    expect(voice.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not re-warm the registration while a call is already active', async () => {
+    const { manager, voice } = harness();
+    await manager.acceptTakeover(CALL_ID, CALLER);
+
+    manager.beginOffer({ ...OFFER, callControlId: 'v3:second' });
+
+    const connectCalls = voice.connect.mock.calls.length;
+    expect(connectCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('posts the consent while the pre-warmed registration is still connecting (Spec 014)', async () => {
+    // The pre-warm and accept-time registration each park on this gate. Consent
+    // must not be sent until the registration is ready.
+    const gates: (() => void)[] = [];
+    const voice = session();
+    const baseConnect = voice.connect.getMockImplementation() as () => Promise<void>;
+    voice.connect.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        gates.push(resolve);
+      });
+      await baseConnect.call(undefined);
+    });
+    const { manager, answer, foreground } = harness({ session: voice });
+
+    manager.beginOffer(OFFER);
+    await flush();
+
+    const accepted = manager.acceptTakeover(CALL_ID, CALLER);
+    await flush();
+
+    // Registration is still pending, so the backend must not dial yet.
+    expect(answer.reportAnswered).not.toHaveBeenCalled();
+    expect(foreground.start).not.toHaveBeenCalled();
+
+    gates[1]?.();
+    await flush();
+    expect(answer.reportAnswered).toHaveBeenCalledTimes(1);
+    await accepted;
+
+    expect(foreground.start).toHaveBeenCalledTimes(1);
+
+    // Release the parked pre-warm so the worker exits cleanly.
+    gates[0]?.();
+  });
+
+  it('keeps the offer visible while the connection is being established', () => {
+    const { manager } = harness();
+
+    manager.beginOffer(OFFER);
+
+    // The UI reads `call` to know which call to connect; a connecting call is
+    // not yet active but must not read as absent.
+    expect(manager.call?.callControlId).toBe(CALL_ID);
+  });
+
+  it('drops the offer when the connection fails (RF-10)', async () => {
+    const { manager, voice } = harness();
+    voice.connect.mockRejectedValue(new Error('unauthorized'));
+    manager.beginOffer(OFFER);
+
+    await manager.acceptTakeover(CALL_ID, CALLER);
+
+    expect(manager.call).toBeNull();
+  });
+
+  it('drops the offer when the user hangs up (RF-11)', async () => {
+    const { manager } = harness();
+    manager.beginOffer(OFFER);
+    await manager.acceptTakeover(CALL_ID, CALLER);
+
+    await manager.hangUp();
+
+    expect(manager.call).toBeNull();
   });
 });

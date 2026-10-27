@@ -35,7 +35,10 @@ export interface VoiceSessionState {
 
 /** The native WebRTC session this manager drives. */
 export interface VoiceSessionPort {
+  /** Establish/retain the Telnyx registration, without waiting for a call invite. */
   connect(): Promise<void>;
+  /** Accept the backend-dialled invite after the user has given consent. */
+  acceptIncomingCall(): Promise<void>;
   disconnect(): Promise<void>;
   setLocalAudioEnabled(enabled: boolean): Promise<void>;
   getState(): VoiceSessionState;
@@ -69,6 +72,26 @@ export interface ForegroundCallPort {
   start(call: ActiveCall): Promise<void>;
   stop(): Promise<void>;
 }
+
+/**
+ * Spec 014 (backend-dialled device leg): reports the user's consent to the
+ * backend so it can dial the device's own WebRTC identity and bridge the caller
+ * onto it. The Answer POST carries no leg id and no credential — the backend
+ * recovers those from its own token audit trail — and resolving means the
+ * carrier reports both legs answered and connected.
+ *
+ * Throwing means the bridge was refused (no live registration, dial failure,
+ * unanswered device); the manager treats that as a failed answer rather than a
+ * live call.
+ */
+export interface CallAnswerPort {
+  reportAnswered(callControlId: string): Promise<void>;
+}
+
+/** No-op wiring for tests and builds without the backend bridge. */
+export const NOOP_CALL_ANSWER: CallAnswerPort = {
+  reportAnswered: async () => undefined,
+};
 
 /** No-op wiring for tests and builds without the native transports. */
 export const NOOP_TAKEOVER_FAILURE: TakeoverFailurePort = {
@@ -107,6 +130,21 @@ export interface TakeoverResult {
 export class WebRtcCallManager {
   private active: ActiveCall | null = null;
 
+  private readonly stateListeners = new Set<() => void>();
+
+  private acceptanceAttempt: {
+    callControlId: string;
+    promise: Promise<TakeoverResult>;
+  } | null = null;
+
+  /**
+   * The offered call, seeded before the user answers (Spec 014 RF-4). The
+   * in-call screen reads `call` on mount to know which `call_control_id` to
+   * connect, so the offer must be visible before `acceptTakeover` runs — a
+   * connecting call is not yet `active`, but it is no longer a secret.
+   */
+  private pending: ActiveCall | null = null;
+
   private muted = false;
 
   private speakerOn = false;
@@ -122,6 +160,7 @@ export class WebRtcCallManager {
     audioPort: AudioRoutePort,
     private readonly failure: TakeoverFailurePort = NOOP_TAKEOVER_FAILURE,
     private readonly foreground: ForegroundCallPort = NOOP_FOREGROUND_CALL,
+    private readonly answer: CallAnswerPort = NOOP_CALL_ANSWER,
   ) {
     this.audio = new AudioRouteManager(audioPort);
     // The SDK fires these from native threads, so they are fire-and-forget
@@ -132,7 +171,37 @@ export class WebRtcCallManager {
   }
 
   get call(): ActiveCall | null {
-    return this.active;
+    return this.active ?? this.pending;
+  }
+
+  /** Subscribe to manager changes that affect the call screen. */
+  subscribe(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
+  private notifyStateChanged(): void {
+    for (const listener of this.stateListeners) {
+      listener();
+    }
+  }
+
+  /**
+   * Seeds the offered call so the in-call screen can read it before connecting
+   * (Spec 014 RF-4). Idempotent and side-effect free: the call only becomes
+   * "active" once `acceptTakeover`'s media path is live.
+   *
+   * Spec 014: this is also where the SDK registration is pre-warmed. The
+   * backend cannot place the device leg until the user's identity is
+   * registered. `connect()` completes at Telnyx login; it must not wait for an
+   * invite because the backend will not dial until the user accepts.
+   */
+  beginOffer(offer: ActiveCall): void {
+    this.pending = offer;
+    this.notifyStateChanged();
+    if (this.active === null) {
+      void this.session.connect().catch(() => undefined);
+    }
   }
 
   get isMuted(): boolean {
@@ -177,32 +246,86 @@ export class WebRtcCallManager {
   /**
    * RF-3, RF-5, RF-17, RF-22: accept the takeover prompt and connect.
    *
-   * The call is only recorded as active once the native session reports
-   * `connected`. A rejection, or a `connect()` that resolves without a live
-   * media path, leaves no call behind, so the UI cannot show a call that was
-   * never established. A failed connect asks the backend to apologise to the
-   * caller and hang up (RF-21); since no media path existed, that termination is
-   * silent.
+   * Spec 014 order — registration, arm invite handling, consent/dial, answer:
+   *
+   * 1. Await the Telnyx login started at {@link beginOffer}.
+   * 2. Arm invite handling before consent, so the backend dial cannot beat the
+   *    client listener.
+   * 3. The Answer POST reports consent and starts the backend's device dial.
+   *    The device accepts that INVITE while the backend waits for its answered
+   *    webhook and bridges the two legs.
+   * 4. Both the invite acceptance and the backend bridge must succeed before the
+   *    app marks the call active.
+   *
+   * If the backend refuses (no live registration, dial failure, unanswered
+   * device), it settles the offer and hangs the caller up itself, so the
+   * device side only clears state — no apology is requested for a leg the
+   * backend already concluded (a double hangup would race its own verdict).
+   * A connect that fails after the backend confirmed the bridge is a device
+   * media failure, and that one does request the apology (RF-21).
    */
   async acceptTakeover(
     callControlId: string,
-    ephemeralToken: string,
+    callerNumber: string,
+  ): Promise<TakeoverResult> {
+    if (this.active?.callControlId === callControlId) {
+      return { connected: true };
+    }
+    if (this.acceptanceAttempt?.callControlId === callControlId) {
+      return this.acceptanceAttempt.promise;
+    }
+
+    const promise = this.performTakeover(callControlId, callerNumber);
+    this.acceptanceAttempt = { callControlId, promise };
+    return promise;
+  }
+
+  private async performTakeover(
+    callControlId: string,
     callerNumber: string,
   ): Promise<TakeoverResult> {
     this.endBanner = null;
     this.endReason = null;
 
-    let connected = false;
     try {
+      // Registration is pre-warmed by beginOffer. Do not ask the backend to dial
+      // until Telnyx login has completed, or the client may miss the INVITE.
       await this.session.connect();
-      connected = this.session.getState().connectionState === 'connected';
     } catch {
-      connected = false;
+      this.active = null;
+      this.pending = null;
+      await this.session.disconnect().catch(() => undefined);
+      return { connected: false, message: CONNECT_FAILED_MESSAGE };
     }
 
-    if (!connected) {
+    // Arm invite handling before consent starts the backend's device dial.
+    const incomingCall = this.session.acceptIncomingCall();
+    void incomingCall.catch(() => undefined);
+
+    try {
+      await this.answer.reportAnswered(callControlId);
+    } catch {
       this.active = null;
-      await this.failure.apologyAndTerminate(callControlId, false);
+      this.pending = null;
+      await this.session.disconnect().catch(() => undefined);
+      return { connected: false, message: CONNECT_FAILED_MESSAGE };
+    }
+
+    try {
+      await incomingCall;
+    } catch {
+      this.active = null;
+      this.pending = null;
+      // The carrier bridge may be up, but this device's media path never came
+      // up, so the silence-safe termination applies (RF-21).
+      await this.failure.apologyAndTerminate(callControlId, false).catch(() => undefined);
+      return { connected: false, message: CONNECT_FAILED_MESSAGE };
+    }
+
+    if (this.session.getState().connectionState !== 'connected') {
+      this.active = null;
+      this.pending = null;
+      await this.failure.apologyAndTerminate(callControlId, false).catch(() => undefined);
       return { connected: false, message: CONNECT_FAILED_MESSAGE };
     }
 
@@ -213,6 +336,7 @@ export class WebRtcCallManager {
     };
     this.muted = false;
     this.speakerOn = false;
+    this.notifyStateChanged();
 
     // RF-20: an answered call survives screen-lock through a foreground service.
     await this.foreground.start(this.active);
@@ -240,7 +364,7 @@ export class WebRtcCallManager {
 
   /** RF-11: the user ended it. Disconnects and releases hardware. */
   async hangUp(): Promise<void> {
-    if (!this.active) {
+    if (this.active === null && this.pending === null) {
       return;
     }
     this.endReason = 'user_hangup';
@@ -249,7 +373,7 @@ export class WebRtcCallManager {
 
   /** RF-13: the caller hung up first. */
   async notifyCallerEnded(): Promise<void> {
-    if (!this.active) {
+    if (this.active === null && this.pending === null) {
       return;
     }
     this.endReason = 'caller_hangup';
@@ -259,7 +383,7 @@ export class WebRtcCallManager {
 
   /** RF-14: connectivity dropped mid-call. */
   async notifyNetworkDropped(): Promise<void> {
-    if (!this.active) {
+    if (this.active === null && this.pending === null) {
       return;
     }
     this.endReason = 'network_drop';
@@ -279,8 +403,10 @@ export class WebRtcCallManager {
    */
   private async teardown(): Promise<void> {
     this.active = null;
+    this.pending = null;
     this.muted = false;
     this.speakerOn = false;
+    this.notifyStateChanged();
     await this.foreground.stop();
     await this.audio.setSpeakerEnabled(false);
     await this.session.disconnect();

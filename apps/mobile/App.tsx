@@ -1,20 +1,21 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppNavigator } from './src/navigation/AppNavigator';
+import { createCallManager } from './src/services/telephony/create-call-manager';
+import './src/global.css';
 
 export default function App() {
   return (
-    <SafeAreaProvider>
-      <View style={styles.root}>
-        <StatusBar style="auto" />
-        <AppNavigator />
-      </View>
-    </SafeAreaProvider>
+    <KeyboardProvider>
+      <SafeAreaProvider>
+        <View className="flex-1 bg-[#fbfaff]">
+          <StatusBar style="dark" />
+          <AppNavigator createCallManager={createCallManager} />
+        </View>
+      </SafeAreaProvider>
+    </KeyboardProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#ffffff' },
-});

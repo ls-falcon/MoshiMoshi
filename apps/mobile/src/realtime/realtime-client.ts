@@ -12,7 +12,8 @@
  * only the default factory, which is the platform `WebSocket`.
  */
 
-import { REALTIME_PATH } from '@moshimoshi/shared';
+import { REALTIME_PATH, isScreeningUpdatePayload } from '@moshimoshi/shared';
+import type { ScreeningUpdatePayload } from '@moshimoshi/shared';
 
 import { API_BASE_URL } from '../config/env';
 import {
@@ -88,6 +89,7 @@ const DEFAULT_SOCKET_FACTORY: RealtimeSocketFactory = { create: createPlatformSo
  */
 export class RealtimeClient {
   private readonly takeoverHandlers = new Set<(payload: ActiveCallTakeoverPayload) => void>();
+  private readonly screeningHandlers = new Set<(payload: ScreeningUpdatePayload) => void>();
   private socket: RealtimeSocket | null = null;
   private tokenProvider: AccessTokenProvider | null = null;
   private stopped = true;
@@ -106,6 +108,11 @@ export class RealtimeClient {
     this.takeoverHandlers.add(handler);
   }
 
+  /** Spec 018: registers a screening-transcript listener. */
+  onScreeningUpdate(handler: (payload: ScreeningUpdatePayload) => void): void {
+    this.screeningHandlers.add(handler);
+  }
+
   /** Begins connecting and reconnecting until {@link stop} is called. */
   start(getAccessToken: AccessTokenProvider): void {
     this.tokenProvider = getAccessToken;
@@ -119,6 +126,7 @@ export class RealtimeClient {
     this.stopped = true;
     this.tokenProvider = null;
     this.takeoverHandlers.clear();
+    this.screeningHandlers.clear();
 
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
@@ -217,6 +225,17 @@ export class RealtimeClient {
     try {
       parsed = JSON.parse(data);
     } catch {
+      return;
+    }
+
+    if (isScreeningUpdatePayload(parsed)) {
+      for (const handler of this.screeningHandlers) {
+        try {
+          handler(parsed);
+        } catch {
+          // One faulty subscriber must not break the others.
+        }
+      }
       return;
     }
 

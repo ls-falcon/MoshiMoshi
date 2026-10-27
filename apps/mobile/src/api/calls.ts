@@ -70,29 +70,24 @@ export interface CallActionAcknowledgement {
   outcome: 'answered' | 'declined';
 }
 
-/** Everything the backend needs to bridge the user's leg to the screened call. */
-export interface AnswerCallRequest {
-  /** The Telnyx call leg for the user's device (from the WebRTC connect flow). */
-  userLegId: string;
-  /** Short-lived Telnyx token the backend presents to bridge that leg. */
-  ephemeralToken: string;
-}
-
 /**
  * Answers an offered call (Spec 009 RF-5).
  *
- * The endpoint is scoped to the authenticated caller and returns `404` when the
- * call is unknown or belongs to someone else, so this client sends no user id of
- * its own. Unwraps the shared envelope so callers see only the wire contract.
+ * Spec 014 (backend-dialled device leg): the body carries nothing but the
+ * user's consent — no leg id, no credential. The backend recovers the
+ * registration it issued from its own token audit trail, dials the device and
+ * bridges after the carrier confirms. The endpoint is scoped to the
+ * authenticated caller and returns `404` when the call is unknown or belongs
+ * to someone else, so this client sends no user id of its own. Unwraps the
+ * shared envelope so callers see only the wire contract.
  */
 export async function answerCall(
   accessToken: string,
   callControlId: string,
-  request: AnswerCallRequest,
 ): Promise<CallActionAcknowledgement> {
   const response = await apiClient.post<ApiResponse<CallActionAcknowledgement>>(
     `/calls/${encodeURIComponent(callControlId)}/answer`,
-    request,
+    undefined,
     { headers: { Authorization: `Bearer ${accessToken}` } },
   );
 

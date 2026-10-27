@@ -19,6 +19,7 @@ import {
 const API_KEY = 'KEY_TEST_MOCK_SECRET';
 const CONNECTION_ID = 'connection-uuid-4321';
 const CREDENTIAL_ID = 'cred-uuid-9876';
+const SIP_USERNAME = 'gencred-e2e-mock';
 const ACCESS_TOKEN = 'eyJhbGciOiJIUzUxMiJ9.payload.signature';
 
 describe('TelnyxWebRtcService', () => {
@@ -49,12 +50,12 @@ describe('TelnyxWebRtcService', () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 201,
-        json: async () => ({ data: { id: CREDENTIAL_ID } }),
+        json: async () => ({ data: { id: CREDENTIAL_ID, sip_username: SIP_USERNAME } }),
       } as Response)
       .mockResolvedValueOnce({
         ok: true,
         status: 201,
-        json: async () => ACCESS_TOKEN,
+        text: async () => ACCESS_TOKEN,
       } as Response);
   }
 
@@ -92,6 +93,28 @@ describe('TelnyxWebRtcService', () => {
 
     expect(result.token).toBe(ACCESS_TOKEN);
     expect(result.credentialId).toBe(CREDENTIAL_ID);
+    expect(result.sipUsername).toBe(SIP_USERNAME);
+  });
+
+  it('accepts a JSON-encoded token body as a provider variant (RF-1)', async () => {
+    fetchSpy
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({ data: { id: CREDENTIAL_ID } }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        text: async () => JSON.stringify(ACCESS_TOKEN),
+      } as Response);
+
+    const result = await service.issueEphemeralToken('+18005550100');
+
+    expect(result.token).toBe(ACCESS_TOKEN);
+    // A provider response without the SIP identity must not fail issuance; the
+    // client is the one that refuses to dial without it.
+    expect(result.sipUsername).toBe('');
   });
 
   it('requests a lifetime that does not exceed 3600 seconds (RF-12)', async () => {

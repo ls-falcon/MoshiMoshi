@@ -21,11 +21,10 @@ import {
   BuildTakeoverPushPayload,
   TakeoverNotificationService,
 } from '../../src/modules/telephony/services/takeover-notification.service';
-import { VoiceBridgeService } from '../../src/modules/telephony/services/voice-bridge.service';
+import { DeviceSipBridgeService } from '../../src/modules/telephony/services/device-sip-bridge.service';
+import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx-webrtc.service';
 import { RealtimeServer } from '../../src/modules/telephony/realtime.server';
 import { SilenceDetectionService } from '../../src/modules/audio/services/silence-detection.service';
-import {
-} from '../../src/modules/telephony/services/voice-bridge.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 
@@ -46,15 +45,27 @@ import { InMemoryPrisma } from '../support/in-memory-prisma';
 const VIRTUAL_NUMBER = '+18005550100';
 const ORIGIN_NUMBER = '+51987654343';
 const CALL_CONTROL_ID = 'v3:active-e2e-1';
-const VALID_TOKEN = 'header.eyJleHAiOjk5OTk5OTk5OTk5fQ.sig';
-/** The WebRTC leg the device reported; runtime state, never configuration. */
-const USER_LEG_ID = 'v3:user-leg-1';
+const DEVICE_LEG_ID = 'v3:device-leg-dialled';
+/** The Telnyx credential id the backend issued for the session's registration. */
+const CREDENTIAL_ID = '5432345678901234567';
+/** The device's own WebRTC identity, as Telnyx reports it. */
+const SIP_USERNAME = 'gencred_e2e_user';
 
 class FakeCallControl {
+  readonly dials: Array<{ connectionId: string; to: string; from?: string }> = [];
   readonly bridges: Array<{ callControlId: string; destination: string }> = [];
   readonly playbacks: Array<{ callControlId: string; url: string }> = [];
   readonly stopped: string[] = [];
   readonly hangups: string[] = [];
+
+  async dialSipEndpoint(
+    connectionId: string,
+    to: string,
+    from?: string,
+  ): Promise<string | null> {
+    this.dials.push({ connectionId, to, from });
+    return DEVICE_LEG_ID;
+  }
 
   async bridgeCall(callControlId: string, destination: string): Promise<boolean> {
     this.bridges.push({ callControlId, destination });
@@ -92,6 +103,12 @@ class FakeCallControl {
   }
 }
 
+class FakeWebRtc {
+  async getCredentialSipUsername(credentialId: string): Promise<string> {
+    return credentialId === CREDENTIAL_ID ? SIP_USERNAME : '';
+  }
+}
+
 describe('Spec 008 active call controls (e2e)', () => {
   let app: INestApplication;
   let prisma: InMemoryPrisma;
@@ -123,6 +140,8 @@ describe('Spec 008 active call controls (e2e)', () => {
       .useValue(prisma)
       .overrideProvider(TelnyxCallControlService)
       .useValue(callControl)
+      .overrideProvider(TelnyxWebRtcService)
+      .useValue(new FakeWebRtc())
       .compile();
 
     app = moduleRef.createNestApplication({ rawBody: true });
@@ -138,8 +157,24 @@ describe('Spec 008 active call controls (e2e)', () => {
     await app.close();
   });
 
-  function bridge(token: string) {
-    return app.get(VoiceBridgeService).bridgeCallToUser(CALL_CONTROL_ID, USER_LEG_ID, token);
+  /**
+   * The device side of Spec 014: the backend herself finds the user's WebRTC
+   * credential in the audit trail, resolves its SIP username and dials it. No
+   * client-supplied leg id or token exists any more.
+   */
+  function seedTelephonyToken(): void {
+    prisma.telephonyTokenLogs.push({
+      token_log_id: 1,
+      user_id: userId,
+      token_identifier: CREDENTIAL_ID,
+      issued_at: new Date(),
+      expires_at: new Date(Date.now() + 60_000),
+    });
+  }
+
+  function bridgeDeviceLeg(): Promise<{ bridged: boolean; reason?: string }> {
+    const bridge = app.get(DeviceSipBridgeService);
+    return bridge.bridgeCallerToUserDevice(CALL_CONTROL_ID, userId);
   }
 
   function activeCallService() {
@@ -221,48 +256,71 @@ describe('Spec 008 active call controls (e2e)', () => {
     });
   });
 
-  describe('voice bridge (RF-3, RF-4, RF-5, RF-17)', () => {
-    it('bridges the caller to the user SIP address', async () => {
-      const result = await bridge(VALID_TOKEN);
+  describe('device SIP bridge (Spec 014, RF-3, RF-4, RF-5, RF-17)', () => {
+    /** Lets the in-flight dial promise settle before assertions fire. */
+    const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+    it('dials the user WebRTC identity and bridges both legs when the device answers', async () => {
+      seedTelephonyToken();
+
+      const pending = bridgeDeviceLeg();
+      await flush();
+      expect(callControl.dials).toEqual([
+        {
+          connectionId: process.env['TELNYX_CALL_CONTROL_APP_ID'],
+          to: `sip:${SIP_USERNAME}@sip.telnyx.com`,
+          from: VIRTUAL_NUMBER,
+        },
+      ]);
+
+      const claimed = await app
+        .get(DeviceSipBridgeService)
+        .notifyDeviceLegAnswered(DEVICE_LEG_ID);
+      expect(claimed).toBe(true);
+
+      const result = await pending;
       expect(result.bridged).toBe(true);
       expect(callControl.bridges).toEqual([
-        { callControlId: CALL_CONTROL_ID, destination: USER_LEG_ID },
+        { callControlId: CALL_CONTROL_ID, destination: DEVICE_LEG_ID },
       ]);
     });
 
-    it('bridges inside the 2.0 s budget from tap (RF-17)', async () => {
+    it('refuses to dial when no live WebRTC registration exists (RF-16)', async () => {
+      const result = await bridgeDeviceLeg();
+
+      expect(result.bridged).toBe(false);
+      expect(result.reason).toBe('no_registered_leg');
+      expect(callControl.dials).toHaveLength(0);
+      expect(callControl.bridges).toHaveLength(0);
+    });
+
+    it('ignores answered events for legs it never dialled', async () => {
+      const claimed = await app
+        .get(DeviceSipBridgeService)
+        .notifyDeviceLegAnswered('v3:stranger-leg');
+
+      expect(claimed).toBe(false);
+    });
+
+    it('bridges inside the 2.0 s budget from the Answer POST (RF-17)', async () => {
+      seedTelephonyToken();
+
       const started = Date.now();
-      await bridge(VALID_TOKEN);
+      const pending = bridgeDeviceLeg();
+      await flush();
+      await app.get(DeviceSipBridgeService).notifyDeviceLegAnswered(DEVICE_LEG_ID);
+      await pending;
 
       expect(Date.now() - started).toBeLessThan(2000);
     });
 
-    it('refuses a malformed token and issues no carrier command (RF-5)', async () => {
-      const result = await bridge('not-a-jwt');
-
-      expect(result.bridged).toBe(false);
-      expect(result.reason).toBe('invalid_token');
-      expect(callControl.bridges).toHaveLength(0);
-    });
-
-    it('refuses an expired token read from its claims (RF-5)', async () => {
-      // exp in the past; the shape guard must reject it without contacting Telnyx.
-      const expired = `header.${Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url')}.sig`;
-
-      const result = await bridge(expired);
-
-      expect(result.bridged).toBe(false);
-      expect(callControl.bridges).toHaveLength(0);
-    });
-
     it('never exposes the master API key through the bridge path (RF-4)', async () => {
-      const service = app.get(VoiceBridgeService);
+      const bridge = app.get(DeviceSipBridgeService);
 
-      await bridge(VALID_TOKEN);
+      await bridge.bridgeCallerToUserDevice(CALL_CONTROL_ID, userId);
 
       expect(
-        JSON.stringify(service).toLowerCase().includes('telnyx_api_key'),
+        JSON.stringify(bridge).toLowerCase().includes('telnyx_api_key'),
       ).toBe(false);
     });
   });
@@ -335,15 +393,16 @@ describe('Spec 008 active call controls (e2e)', () => {
   });
 
   describe('access token shape (RF-4)', () => {
-    it('mints an ephemeral token the bridge would accept', () => {
+    it('mints a JWT access token distinct from any Telnyx credential', () => {
       const issued = tokenService.issueAccessToken({
         user_id: userId,
         email: 'active@example.com',
       });
 
       expect(typeof issued).toBe('string');
-      // The bridge never sees this token: the client presents the Telnyx
-      // ephemeral one. Guarding against the two being confused is the point.
+      // The Answer action never sees this token: the device authenticates with
+      // its own JWT, while Telnyx credentials stay between Telnyx and the
+      // backend. Guarding against the two being confused is the point.
       expect(issued.split('.')).toHaveLength(3);
     });
   });

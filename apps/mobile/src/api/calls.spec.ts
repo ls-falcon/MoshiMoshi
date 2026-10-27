@@ -69,18 +69,15 @@ describe('answer/decline API client', () => {
     mockPost.mockReset();
   });
 
-  it('answers with the user leg and ephemeral token under the bearer header (RF-5)', async () => {
+  it('answers as bare consent: no body, bearer header, envelope unwrapped (RF-5)', async () => {
     mockPost.mockResolvedValue({ data: ACK });
 
-    const result = await answerCall('access-token', 'ctrl-1', {
-      userLegId: 'leg-1',
-      ephemeralToken: 'eph-1',
-    });
+    const result = await answerCall('access-token', 'ctrl-1');
 
     expect(result).toEqual({ outcome: 'answered' });
     expect(mockPost).toHaveBeenCalledWith(
       '/calls/ctrl-1/answer',
-      { userLegId: 'leg-1', ephemeralToken: 'eph-1' },
+      undefined,
       { headers: { Authorization: 'Bearer access-token' } },
     );
   });
@@ -111,8 +108,6 @@ describe('answer/decline API client', () => {
   it('rejects so the caller sees a failed bridge instead of a false success (RF-5)', async () => {
     mockPost.mockRejectedValue(new Error('Request failed with status code 502'));
 
-    await expect(
-      answerCall('access-token', 'ctrl-1', { userLegId: 'leg-1', ephemeralToken: 'eph-1' }),
-    ).rejects.toThrow('502');
+    await expect(answerCall('access-token', 'ctrl-1')).rejects.toThrow('502');
   });
 });

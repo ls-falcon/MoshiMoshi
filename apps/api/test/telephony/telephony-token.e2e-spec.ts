@@ -32,6 +32,7 @@ import { InMemoryPrisma } from '../support/in-memory-prisma';
 const TOKENS_ENDPOINT = '/telephony/tokens';
 const VIRTUAL_NUMBER = '+18005550100';
 const CREDENTIAL_ID = 'cred-e2e-1';
+const SIP_USERNAME = 'gencred-user-e2e';
 const COMMUNICATION_TOKEN = 'eyJhbGciOiJIUzUxMiJ9.e2e.payload.signature';
 const ONE_HOUR_MS = 3600 * 1000;
 const MASTER_KEY = process.env.TELNYX_API_KEY as string;
@@ -50,6 +51,7 @@ class FakeTelnyxWebRtc {
       token: COMMUNICATION_TOKEN,
       credentialId: CREDENTIAL_ID,
       expiresAt: new Date(Date.now() + ONE_HOUR_MS),
+      sipUsername: SIP_USERNAME,
     };
   }
 }
@@ -131,9 +133,11 @@ describe('Spec 003 ephemeral telephony credentials (e2e)', () => {
 
       expect(Object.keys(response.body.data).sort()).toEqual([
         'expiresAt',
+        'sipUsername',
         'token',
         'virtualNumber',
       ]);
+      expect(response.body.data.sipUsername).toBe(SIP_USERNAME);
       expect(serialized).not.toContain(CREDENTIAL_ID);
       expect(serialized).not.toContain(MASTER_KEY);
       expect(serialized).not.toContain(CONNECTION_ID);

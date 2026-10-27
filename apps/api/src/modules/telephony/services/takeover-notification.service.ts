@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ANSWER_OFFER_DEADLINE_MS } from '@moshimoshi/shared';
+import type { NameMatchResult } from '@moshimoshi/shared';
 
 /**
  * Spec 008 RF-1: offering the user a takeover of a screened call.
@@ -39,6 +40,8 @@ export interface TakeoverSignal {
    * falls back to `startedAtMs + ANSWER_OFFER_DEADLINE_MS`.
    */
   deadlineAtMs?: number;
+  /** Spec 018: the advisory result of the assistant's name comparison. */
+  nameMatch?: NameMatchResult;
 }
 
 /** Foreground fast path. Resolves true when at least one client received it. */
@@ -63,6 +66,8 @@ export interface TakeoverPushPayload {
     deadlineAt: number;
     /** Spec 009 RF-10: exactly one Answer and one Decline. */
     actions: TakeoverPushActions;
+    /** Spec 018: advisory name comparison result. */
+    nameMatch?: NameMatchResult;
   };
   android: {
     priority: 'high';
@@ -101,7 +106,10 @@ export const TAKEOVER_PUSH_PORT = Symbol('TAKEOVER_PUSH_PORT');
  */
 export function BuildTakeoverPushPayload(
   signal?: Partial<
-    Pick<TakeoverSignal, 'callControlId' | 'callerNumber' | 'startedAtMs' | 'deadlineAtMs'>
+    Pick<
+      TakeoverSignal,
+      'callControlId' | 'callerNumber' | 'startedAtMs' | 'deadlineAtMs' | 'nameMatch'
+    >
   >,
 ): TakeoverPushPayload {
   const startedAtMs = signal?.startedAtMs ?? 0;
@@ -113,6 +121,7 @@ export function BuildTakeoverPushPayload(
       startedAtMs,
       deadlineAt: signal?.deadlineAtMs ?? startedAtMs + ANSWER_OFFER_DEADLINE_MS,
       actions: { answer: 'answer', decline: 'decline' },
+      ...(signal?.nameMatch ? { nameMatch: signal.nameMatch } : {}),
     },
     android: {
       priority: 'high',
@@ -186,6 +195,7 @@ export class TakeoverNotificationService {
           callerNumber: signal.callerNumber,
           startedAtMs: signal.startedAtMs,
           deadlineAtMs: signal.deadlineAtMs,
+          nameMatch: signal.nameMatch,
         }),
       );
     } catch (error) {

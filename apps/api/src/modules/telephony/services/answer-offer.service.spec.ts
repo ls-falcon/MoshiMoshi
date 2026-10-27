@@ -3,6 +3,7 @@ import { AnswerOfferRegistry } from './answer-offer.registry';
 import {
   AnswerOfferService,
   MISSED_CALL_STATUS,
+  NO_ANSWER_GRACE_MS,
 } from './answer-offer.service';
 
 const CALL_ID = 'v3:offer-1';
@@ -35,10 +36,18 @@ function harness() {
   const notification = {
     notifyTakeoverAvailable: jest.fn().mockResolvedValue({ signalled: true, pushed: true }),
   };
-  const comfortAudio = { stopRingback: jest.fn().mockResolvedValue(true) };
-  const voiceBridge = { bridgeCallToUser: jest.fn().mockResolvedValue({ bridged: true }) };
+  const comfortAudio = {
+    stopRingback: jest.fn().mockResolvedValue(true),
+    playNoAnswerTone: jest.fn().mockResolvedValue(true),
+  };
+  const deviceSipBridge = {
+    bridgeCallerToUserDevice: jest.fn().mockResolvedValue({ bridged: true }),
+  };
   const activeCall = { markAnswered: jest.fn().mockResolvedValue(undefined) };
-  const callControl = { hangupCall: jest.fn().mockResolvedValue(true) };
+  const callControl = {
+    hangupCall: jest.fn().mockResolvedValue(true),
+    stopTranscription: jest.fn().mockResolvedValue(true),
+  };
   const prisma = {
     call: {
       findUnique: jest.fn().mockResolvedValue(callRow()),
@@ -50,13 +59,13 @@ function harness() {
     registry,
     notification as never,
     comfortAudio as never,
-    voiceBridge as never,
+    deviceSipBridge as never,
     activeCall as never,
     callControl as never,
     prisma as never,
   );
 
-  return { service, registry, notification, comfortAudio, voiceBridge, activeCall, callControl, prisma };
+  return { service, registry, notification, comfortAudio, deviceSipBridge, activeCall, callControl, prisma };
 }
 
 describe('AnswerOfferService (Spec 009)', () => {
@@ -107,20 +116,19 @@ describe('AnswerOfferService (Spec 009)', () => {
   });
 
   describe('Answer action (RF-5, RF-7, RF-11, RF-14, RF-22)', () => {
-    it('stops the tone before bridging and records the answer', async () => {
+    it('stops the tone before dialling the device leg and records the answer', async () => {
       const h = harness();
       await h.service.beginScreening(handoff());
 
-      const result = await h.service.answer(CALL_ID, USER, 'v3:user-leg', 'valid.token.sig');
+      const result = await h.service.answer(CALL_ID, USER);
 
       expect(result.outcome).toBe('answered');
-      expect(h.voiceBridge.bridgeCallToUser).toHaveBeenCalledWith(
+      expect(h.deviceSipBridge.bridgeCallerToUserDevice).toHaveBeenCalledWith(
         CALL_ID,
-        'v3:user-leg',
-        'valid.token.sig',
+        USER,
       );
       expect(h.comfortAudio.stopRingback.mock.invocationCallOrder[0]).toBeLessThan(
-        h.voiceBridge.bridgeCallToUser.mock.invocationCallOrder[0],
+        h.deviceSipBridge.bridgeCallerToUserDevice.mock.invocationCallOrder[0],
       );
       expect(h.activeCall.markAnswered).toHaveBeenCalledWith(CALL_ID);
       expect(h.registry.get(CALL_ID)?.state).toBe('answered');
@@ -130,19 +138,22 @@ describe('AnswerOfferService (Spec 009)', () => {
       const h = harness();
       await h.service.beginScreening(handoff());
 
-      await h.service.answer(CALL_ID, USER, 'v3:user-leg', 'valid.token.sig');
-      const second = await h.service.answer(CALL_ID, USER, 'v3:user-leg', 'valid.token.sig');
+      await h.service.answer(CALL_ID, USER);
+      const second = await h.service.answer(CALL_ID, USER);
 
       expect(second.outcome).toBe('already_final');
-      expect(h.voiceBridge.bridgeCallToUser).toHaveBeenCalledTimes(1);
+      expect(h.deviceSipBridge.bridgeCallerToUserDevice).toHaveBeenCalledTimes(1);
     });
 
     it('withdraws the offer when the bridge fails', async () => {
       const h = harness();
-      h.voiceBridge.bridgeCallToUser.mockResolvedValue({ bridged: false, reason: 'telnyx_rejected' });
+      h.deviceSipBridge.bridgeCallerToUserDevice.mockResolvedValue({
+        bridged: false,
+        reason: 'telnyx_rejected',
+      });
       await h.service.beginScreening(handoff());
 
-      const result = await h.service.answer(CALL_ID, USER, 'v3:user-leg', 'valid.token.sig');
+      const result = await h.service.answer(CALL_ID, USER);
 
       expect(result).toEqual({ outcome: 'bridge_failed', reason: 'telnyx_rejected' });
       expect(h.registry.get(CALL_ID)?.state).toBe('withdrawn');
@@ -201,18 +212,51 @@ describe('AnswerOfferService (Spec 009)', () => {
   });
 
   describe('deadline expiry (RF-8, RF-24)', () => {
-    it('hangs up and records a miss when the window elapses', async () => {
+    it('plays the goodbye audio, then hangs up after the grace window', async () => {
+      jest.useFakeTimers();
+      try {
+        const h = harness();
+        await h.service.beginScreening(handoff());
+        h.registry.settle(CALL_ID, 'expired');
+
+        const pending = h.service.handleDeadlineExpired(CALL_ID);
+        await jest.runAllTimersAsync();
+        await pending;
+
+        expect(h.comfortAudio.stopRingback).toHaveBeenCalledWith(CALL_ID);
+        expect(h.comfortAudio.playNoAnswerTone).toHaveBeenCalledWith(CALL_ID);
+        expect(h.callControl.hangupCall).toHaveBeenCalledWith(CALL_ID);
+        expect(h.prisma.call.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ final_status: MISSED_CALL_STATUS }),
+          }),
+        );
+        // The call is still live during the goodbye, so the verdict is written
+        // without an end time and the hangup handler stamps it later.
+        expect(h.prisma.call.update.mock.calls[0][0].data).not.toHaveProperty('ended_at');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('does not wait when the goodbye audio could not be played', async () => {
       const h = harness();
+      h.comfortAudio.playNoAnswerTone.mockResolvedValue(false);
       await h.service.beginScreening(handoff());
       h.registry.settle(CALL_ID, 'expired');
 
       await h.service.handleDeadlineExpired(CALL_ID);
 
-      expect(h.comfortAudio.stopRingback).toHaveBeenCalledWith(CALL_ID);
       expect(h.callControl.hangupCall).toHaveBeenCalledWith(CALL_ID);
       expect(h.prisma.call.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ final_status: MISSED_CALL_STATUS }) }),
+        expect.objectContaining({
+          data: expect.objectContaining({ final_status: MISSED_CALL_STATUS }),
+        }),
       );
+    });
+
+    it('uses a five-second goodbye window', () => {
+      expect(NO_ANSWER_GRACE_MS).toBe(5_000);
     });
   });
 

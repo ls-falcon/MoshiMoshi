@@ -1,60 +1,103 @@
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, BackHandler, Platform, Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { UserProfile } from '@moshimoshi/shared';
 
 import type { AuthenticatedSession, RegistrationSession } from '../api/auth';
+import { signOut } from '../api/auth';
 import { declineCall } from '../api/calls';
+import { setSessionRefreshedHandler, setUnauthorizedHandler } from '../api/client';
 import { clearDeviceToken, registerDeviceToken } from '../api/device-token';
-import { loadSession } from '../auth/session';
+import { fetchUserProfile } from '../api/user';
+import { clearSession, loadSession } from '../auth/session';
 import type { ActiveCallTakeoverPayload } from '../modules/telecom/call-intent';
+import { telecomCall } from '../modules/telecom/telecom-call-port';
 import { RealtimeClient } from '../realtime/realtime-client';
+import { TakeoverCoordinator } from '../services/telephony/takeover-coordinator';
+import type { WebRtcCallManager } from '../services/telephony/webrtc-call-manager';
 import { DeviceTokenSync } from '../services/notifications/device-token.service';
 import { firebaseMessaging } from '../services/notifications/firebase-messaging';
+import {
+  clearCachedProfile,
+  loadCachedProfile,
+  saveCachedProfile,
+} from '../services/storage/profile-cache';
+import { ActiveCallScreen } from '../screens/call/ActiveCallScreen';
 import { CallHistoryScreen } from '../screens/call/CallHistoryScreen';
 import { TakeoverOfferScreen } from '../screens/call/TakeoverOfferScreen';
+import { InitialScreen } from '../screens/auth/InitialScreen';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
+import { BlacklistWhitelistScreen } from '../screens/settings/BlacklistWhitelistScreen';
+import { flushPersonalListSync } from '../services/lists/personal-list-sync';
+import { BlockedPrefixesScreen } from '../screens/settings/BlockedPrefixesScreen';
+import { ConfigurationScreen } from '../screens/settings/ConfigurationScreen';
+import type { ConfigRoute } from '../screens/settings/ConfigurationScreen';
+import { UserStatusScreen } from '../screens/settings/UserStatusScreen';
+import { UserProfileScreen } from '../screens/user/UserProfileScreen';
 
 /**
- * Minimal state-based auth flow (no navigation dependency, per the mobile stack
- * in AGENTS.md §3). Each route is a plain screen with typed callbacks, so the
- * screens stay independent of how they are mounted.
+ * State-based navigation matching the `figmaPrototipes` flow (no navigation
+ * dependency, per the mobile stack in AGENTS.md §3).
  *
- * `history` is reachable from the dashboard rather than replacing it: the
- * dashboard is still the RF-22 landing point pending its own specification, so
- * the call log hangs off it instead of displacing it.
+ * Flow: `initial` (login-or-register landing) -> `login` | `register` -> the
+ * signed-in shell with a bottom navigation bar (history / configuration /
+ * profile). Configuration drills into the prefix, blacklist/whitelist, and user
+ * status sub-screens. A takeover offer from the realtime channel (or a push)
+ * covers the shell until it is answered or declined, then returns the user to
+ * exactly where they were.
  *
- * Registration lands directly on the dashboard. Since 2026-10-05 there is no SMS
+ * Registration lands directly on the shell. Since 2026-10-05 there is no SMS
  * verification step, so the session comes back with the registration response.
  */
 
-/** A signed-in session plus the virtual number assigned at registration. */
-type DashboardSession = AuthenticatedSession & { telnyxNumber?: string };
+/**
+ * A signed-in session plus the assigned virtual number. The number is seeded at
+ * registration, then restored from cache and refreshed via `GET /users/me` so it
+ * survives a cold start and a plain sign-in alike.
+ */
+type DashboardSession = AuthenticatedSession & {
+  firstName?: string;
+  lastName?: string;
+  telnyxNumber?: string | null;
+};
 
-type Route =
-  | { name: 'login' }
-  | { name: 'register' }
-  | { name: 'dashboard'; session: DashboardSession }
-  | { name: 'history'; session: DashboardSession }
-  | { name: 'takeover'; session: DashboardSession; offer: ActiveCallTakeoverPayload };
+export type Tab = 'history' | 'configuration' | 'profile';
+type AuthRoute = 'initial' | 'login' | 'register';
 
 export interface AppNavigatorProps {
-  /**
-   * Builds the realtime channel client. Injectable so navigation can be tested
-   * without opening a socket; production uses the platform WebSocket.
-   */
+  /** Builds the realtime channel client. Injectable so navigation can be tested. */
   createRealtimeClient?: () => RealtimeClient;
   /**
-   * Handles the user answering an offer. Until the native control channel that
-   * carries the user's call leg exists, this is the seam an orchestrator plugs
-   * into; with no handler, answering is a no-op and only declining is wired.
+   * Handles the user answering an offer. When provided it takes precedence over
+   * {@link createCallManager} — the legacy test seam an orchestrator plugs into.
+   * With neither, answering opens the in-call screen on the real media path.
    */
   onAnswerOffer?: (offer: ActiveCallTakeoverPayload, session: DashboardSession) => void;
   /**
+   * Builds the live-call manager that the in-call screen drives (Spec 014
+   * RF-4). Injected so tests exercise the offer flow without the Telnyx SDK; the
+   * production value lives in `create-call-manager.ts` and is passed by `App.tsx`
+   * so this module never imports the native SDK.
+   */
+  createCallManager?: (accessToken: string) => WebRtcCallManager;
+  /**
    * Registers this device for FCM takeover prompts for the lifetime of a session
    * (Spec 009 RF-13/RF-16). Injected so tests exercise the wiring without the
-   * native Firebase module; the default talks to Firebase and the backend.
+   * native Firebase module.
    */
   createDeviceTokenSync?: (accessToken: string) => DeviceTokenSync;
+}
+
+/** Merges the stored profile fields into the in-memory session. */
+function applyProfile(session: DashboardSession, profile: UserProfile): DashboardSession {
+  return {
+    ...session,
+    firstName: profile.firstName,
+    lastName: profile.lastName,
+    telnyxNumber: profile.telnyxNumber,
+  };
 }
 
 const defaultCreateRealtimeClient = () => new RealtimeClient();
@@ -68,29 +111,42 @@ const defaultCreateDeviceTokenSync = (accessToken: string) =>
 export function AppNavigator({
   createRealtimeClient = defaultCreateRealtimeClient,
   onAnswerOffer,
+  createCallManager,
   createDeviceTokenSync = defaultCreateDeviceTokenSync,
 }: AppNavigatorProps = {}) {
-  const [route, setRoute] = useState<Route>({ name: 'login' });
+  const [authRoute, setAuthRoute] = useState<AuthRoute>('initial');
+  const [session, setSession] = useState<DashboardSession | null>(null);
+  const [tab, setTab] = useState<Tab>('history');
+  const [configRoute, setConfigRoute] = useState<ConfigRoute>('configuration');
+  const [offer, setOffer] = useState<ActiveCallTakeoverPayload | null>(null);
+  const [activeCall, setActiveCall] = useState<{
+    offer: ActiveCallTakeoverPayload;
+    manager: WebRtcCallManager;
+  } | null>(null);
   const clientRef = useRef<RealtimeClient | null>(null);
+  /** Latest session, read by the 401 handler without re-registering it. */
+  const sessionRef = useRef<DashboardSession | null>(null);
+  /** The single offer presenter, rebuilt whenever the session changes. */
+  const coordinatorRef = useRef<TakeoverCoordinator | null>(null);
+  /** The current session's device-token sync, so sign-out can forget the row. */
+  const deviceTokenSyncRef = useRef<DeviceTokenSync | null>(null);
+  /** Latest answer handlers, read by the coordinator without re-creating it. */
+  const onAnswerOfferRef = useRef(onAnswerOffer);
+  const createCallManagerRef = useRef(createCallManager);
 
   /**
-   * Boot-time session restore.
-   *
-   * A stored session replaces the login screen as soon as it is read, so a user
-   * with valid tokens does not have to sign in again on every cold start. The
-   * read is async, so the initial render is still the login screen and this is a
-   * no-op when nothing is stored.
+   * Boot-time session restore. A stored session replaces the auth flow as soon as
+   * it is read, so a user with valid tokens does not sign in again on every cold
+   * start. The read is async, so the initial render is still the landing screen.
    */
   useEffect(() => {
     let cancelled = false;
 
-    void loadSession().then((session) => {
-      if (cancelled || session === null) {
+    void loadSession().then((stored) => {
+      if (cancelled || stored === null) {
         return;
       }
-      setRoute((current) =>
-        current.name === 'login' ? { name: 'dashboard', session } : current,
-      );
+      setSession((current) => current ?? stored);
     });
 
     return () => {
@@ -98,15 +154,232 @@ export function AppNavigator({
     };
   }, []);
 
-  const accessToken =
-    route.name === 'login' || route.name === 'register' ? null : route.session.accessToken;
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    onAnswerOfferRef.current = onAnswerOffer;
+    createCallManagerRef.current = createCallManager;
+  }, [onAnswerOffer, createCallManager]);
 
   /**
-   * Opens the per-user realtime channel for the lifetime of the session.
+   * The single session-ending routine. Spec 012's unauthorized response and
+   * Spec 013's user-initiated sign-out both call it, so there is exactly one
+   * place that clears the session, the offer, the cache, and the route, and the
+   * two paths cannot drift.
    *
-   * A takeover frame navigates to the offer screen; the socket is torn down when
-   * the token changes or the navigator unmounts, so a stale channel never
-   * survives a sign-out.
+   * It never awaits a network call, so an unreachable server does not delay or
+   * prevent the return to the initial screen (Spec 013 RF-12, RF-9). It is a
+   * no-op when no session is present (Spec 012 RF-6), and clearing is idempotent
+   * so several concurrent calls collapse into one logout.
+   */
+  const endSession = useCallback(() => {
+    const current = sessionRef.current;
+    if (current === null) {
+      return;
+    }
+    setSession(null);
+    setOffer(null);
+    setActiveCall(null);
+    setTab('history');
+    setConfigRoute('configuration');
+    setAuthRoute('initial');
+    // Spec 009 RF-16: only a real session end forgets the push token. A rebuild
+    // or remount calls `stop()` instead, which leaves the row intact.
+    void deviceTokenSyncRef.current?.forget().catch(() => undefined);
+    deviceTokenSyncRef.current = null;
+    void clearSession().catch(() => undefined);
+    void clearCachedProfile(current.userId).catch(() => undefined);
+  }, []);
+
+  /**
+   * Spec 013 RF-4, RF-9: revoke the presented session server-side, then end the
+   * local session. The revoke is fire-and-forget — awaiting it would delay, or
+   * offline prevent, the return to the initial screen. The push-registration
+   * token is forgotten by the device-token teardown that runs once the session
+   * clears (Spec 009 RF-16, RF-5).
+   */
+  const handleSignOut = useCallback(() => {
+    const current = sessionRef.current;
+    if (current !== null) {
+      void signOut(current.refreshToken).catch(() => undefined);
+    }
+    endSession();
+  }, [endSession]);
+
+  /**
+   * Spec 012: any unauthorized response ends the local session and returns to the
+   * initial screen. The handler is a no-op when no session is present, so a
+   * rejected sign-in (which is also a 401) is left for `LoginScreen` to report
+   * (RF-6). Network failures never reach it (RF-4), and clearing is idempotent, so
+   * several concurrent 401s collapse into one logout (edge case).
+   */
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      endSession();
+    });
+
+    return () => setUnauthorizedHandler(null);
+  }, [endSession]);
+
+  /**
+   * Spec 002 RF-5: when the client silently rotates an expired access token, the
+   * navigator adopts the new pair so every call site that threads
+   * `session.accessToken` (history, prefixes, profile, realtime, device sync)
+   * picks it up on the next render. `sessionRef` is updated synchronously too, so
+   * a read taken before the re-render — the takeover coordinator's `getSession` —
+   * sees the fresh token as well.
+   */
+  useEffect(() => {
+    setSessionRefreshedHandler((refreshed) => {
+      const current = sessionRef.current;
+      if (current === null) {
+        return;
+      }
+      const next: DashboardSession = {
+        ...current,
+        userId: refreshed.userId,
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken,
+      };
+      sessionRef.current = next;
+      setSession(next);
+    });
+
+    return () => setSessionRefreshedHandler(null);
+  }, []);
+
+  const accessToken = session?.accessToken ?? null;
+  const userId = session?.userId ?? null;
+
+  useEffect(() => {
+    if (userId === null) {
+      return undefined;
+    }
+
+    void flushPersonalListSync().catch(() => undefined);
+  }, [userId]);
+
+  /**
+   * Spec 014 RF-4, RF-7 to RF-13: the one place both offer transports converge.
+   *
+   * The realtime frame (foreground) and the FCM push (locked/background) both
+   * carry the same payload, and the coordinator guarantees exactly one surface
+   * per call. The realtime effect below feeds it; the push is handled in
+   * `index.ts` and reaches this coordinator through the same native module.
+   *
+   * It is torn down with the session, so a signed-out device can never be
+   * offered a call it has no means to settle (RF-14).
+   */
+  useEffect(() => {
+    if (accessToken === null) {
+      coordinatorRef.current = null;
+      return undefined;
+    }
+
+    const coordinator = new TakeoverCoordinator({
+      telecom: telecomCall,
+      getSession: () => sessionRef.current,
+      declineCall,
+      showOverlay: (next) => setOffer(next),
+      hideSurface: () => setOffer(null),
+      startConversation: (next) => {
+        const current = sessionRef.current;
+        if (current === null) {
+          return;
+        }
+
+        const legacyHandler = onAnswerOfferRef.current;
+        if (legacyHandler) {
+          legacyHandler(next, current);
+          return;
+        }
+
+        const factory = createCallManagerRef.current;
+        if (!factory) {
+          return;
+        }
+        const manager = factory(current.accessToken);
+        manager.beginOffer({
+          callControlId: next.callControlId,
+          callerNumber: next.callerNumber,
+          startedAtMs: next.startedAtMs,
+        });
+        setActiveCall({ offer: next, manager });
+      },
+    });
+    coordinatorRef.current = coordinator;
+    const detach = coordinator.attach();
+
+    return () => {
+      detach();
+      coordinatorRef.current = null;
+    };
+  }, [accessToken]);
+
+  /**
+   * Spec 014: the notification is the background surface, and it hands the
+   * offer back through the launch intent. Consume it once the session is ready
+   * (cold start) and whenever the app returns to the foreground (the
+   * notification was tapped while the process was alive). Answering from the
+   * notification action answers the native connection first; the coordinator
+   * then starts the WebRTC leg.
+   */
+  useEffect(() => {
+    if (accessToken === null) {
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    const consume = () => {
+      void telecomCall
+        .consumeLaunchOffer()
+        .then((pending) => {
+          if (cancelled || pending === null) {
+            return;
+          }
+          const coordinator = coordinatorRef.current;
+          if (coordinator === null) {
+            return;
+          }
+
+          const next: ActiveCallTakeoverPayload = {
+            callControlId: pending.callControlId,
+            callerNumber: pending.callerNumber,
+            startedAtMs: pending.startedAtMs,
+          };
+          coordinator.adoptOffer(next);
+
+          if (pending.autoAnswer) {
+            void telecomCall
+              .answerIncomingCall(pending.callControlId)
+              .catch(() => undefined)
+              .then(() => coordinator.answer());
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    consume();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        consume();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.remove();
+    };
+  }, [accessToken]);
+
+  /**
+   * Opens the per-user realtime channel for the lifetime of the session. A
+   * takeover frame raises the offer overlay; the socket is torn down when the
+   * token changes or the navigator unmounts, so a stale channel never survives a
+   * sign-out.
    */
   useEffect(() => {
     if (accessToken === null) {
@@ -115,12 +388,23 @@ export function AppNavigator({
 
     const client = createRealtimeClient();
     clientRef.current = client;
-    client.onTakeover((offer) => {
-      setRoute((current) =>
-        current.name === 'login' || current.name === 'register'
-          ? current
-          : { name: 'takeover', session: current.session, offer },
-      );
+    client.onTakeover((incoming) => {
+      // Routed through the coordinator so a realtime frame and an FCM push for
+      // the same call produce one surface, not two (Spec 014 RF-12).
+      void coordinatorRef.current?.presentOffer(incoming);
+    });
+    client.onScreeningUpdate?.((update) => {
+      // Spec 018: append the live transcript to the offer on screen.
+      setOffer((current) => {
+        if (current === null || current.callControlId !== update.callControlId) {
+          return current;
+        }
+        return {
+          ...current,
+          nameMatch: update.nameMatch,
+          transcript: update.fragments.map((fragment) => fragment.text).join(' '),
+        };
+      });
     });
     client.start(() => accessToken);
 
@@ -134,9 +418,8 @@ export function AppNavigator({
 
   /**
    * Keeps the backend's stored FCM token in step with the signed-in session
-   * (Spec 009 RF-13 register, RF-16 forget). Registration is best-effort and
-   * off the call's critical path; a failure only means push cannot wake this
-   * device, which the realtime channel still covers while the app is open.
+   * (Spec 009 RF-13 register, RF-16 forget). Registration is best-effort and off
+   * the call's critical path.
    */
   useEffect(() => {
     if (accessToken === null) {
@@ -144,146 +427,299 @@ export function AppNavigator({
     }
 
     const sync = createDeviceTokenSync(accessToken);
+    deviceTokenSyncRef.current = sync;
     sync.start();
 
     return () => {
       void sync.stop();
+      if (deviceTokenSyncRef.current === sync) {
+        deviceTokenSyncRef.current = null;
+      }
     };
   }, [accessToken, createDeviceTokenSync]);
 
-  if (route.name === 'takeover') {
+  /**
+   * Rehydrates the assigned virtual number after a cold start or a sign-in.
+   *
+   * The number is the backend's to own (AGENTS.md 2.1), so it is never assumed
+   * from local state: the cached copy is shown first for instant, offline
+   * display, then `GET /users/me` refreshes it and re-primes the cache. A failed
+   * fetch leaves the cached value in place rather than blanking the profile.
+   */
+  useEffect(() => {
+    if (userId === null || accessToken === null) {
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    void loadCachedProfile(userId).then((cached) => {
+      if (cancelled || cached === null) {
+        return;
+      }
+      setSession((current) =>
+        current === null ? current : applyProfile(current, cached),
+      );
+    });
+
+    void fetchUserProfile(accessToken)
+      .then((profile) => {
+        if (cancelled) {
+          return undefined;
+        }
+        setSession((current) => (current === null ? current : applyProfile(current, profile)));
+        // Stored under the profile owner's key, which the loader re-checks, so a
+        // response for a different account can never poison this user's cache.
+        return saveCachedProfile(profile);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, accessToken]);
+
+  /**
+   * Android hardware back button. Kept deliberately shallow: it unwinds one
+   * level of the state-based flow (offer -> config sub-screen -> history tab)
+   * and otherwise lets the OS close the app. It is not a navigation history, so
+   * a deep link or native stack (see the migration note above) is still the
+   * right move once detail screens arrive.
+   */
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (offer !== null && session !== null) {
+        // Back on an offer is a decline (RF-7): the coordinator owns the
+        // server-side decline and clearing the surface.
+        void coordinatorRef.current?.decline();
+        return true;
+      }
+
+      if (session === null) {
+        if (authRoute !== 'initial') {
+          setAuthRoute('initial');
+          return true;
+        }
+        return false;
+      }
+
+      if (tab === 'configuration' && configRoute !== 'configuration') {
+        setConfigRoute('configuration');
+        return true;
+      }
+
+      if (tab !== 'history') {
+        setTab('history');
+        return true;
+      }
+
+      return false;
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [offer, session, authRoute, tab, configRoute]);
+
+  if (activeCall !== null && session !== null) {
+    return (
+      <ActiveCallScreen
+        manager={activeCall.manager}
+        offer={activeCall.offer}
+        onClose={() => setActiveCall(null)}
+      />
+    );
+  }
+
+  if (offer !== null && session !== null) {
     return (
       <TakeoverOfferScreen
-        offer={route.offer}
+        offer={offer}
         onAnswer={() => {
-          if (onAnswerOffer === undefined) {
-            return;
-          }
-          onAnswerOffer(route.offer, route.session);
-          setRoute({ name: 'dashboard', session: route.session });
+          // The coordinator hands the offer to the conversation screen, or to
+          // the injected legacy handler, and clears the overlay itself.
+          void coordinatorRef.current?.answer();
         }}
         onDecline={() => {
-          // Fire-and-forget: the backend enforces the deadline and records a
-          // missed call if this best-effort decline never lands.
-          void declineCall(route.session.accessToken, route.offer.callControlId).catch(
-            () => undefined,
-          );
-          setRoute({ name: 'dashboard', session: route.session });
+          // The coordinator declines server-side (fire-and-forget: the backend
+          // enforces the deadline) and clears the overlay.
+          void coordinatorRef.current?.decline();
         }}
       />
     );
   }
 
-  if (route.name === 'register') {
-    return (
-      <RegisterScreen
-        onRegistered={(session: RegistrationSession | null) => {
-          if (session === null) {
-            // Generic acknowledgement for an already-registered email: no session
-            // was issued, so the screen keeps the user here with its explanation.
-            return;
-          }
-          setRoute({
-            name: 'dashboard',
-            session: {
-              accessToken: session.accessToken,
-              refreshToken: session.refreshToken,
-              telnyxNumber: session.user.telnyxNumber,
-            },
-          });
-        }}
-      />
-    );
-  }
+  if (session === null) {
+    if (authRoute === 'register') {
+      return (
+        <RegisterScreen
+          onBackToInitial={() => setAuthRoute('initial')}
+          onRegistered={(registered: RegistrationSession | null) => {
+            if (registered === null) {
+              // Generic acknowledgement for an already-registered email: no
+              // session was issued, so the screen keeps the user here.
+              return;
+            }
+            setSession({
+              userId: registered.user.userId,
+              accessToken: registered.accessToken,
+              refreshToken: registered.refreshToken,
+              firstName: registered.user.firstName,
+              lastName: registered.user.lastName,
+              telnyxNumber: registered.user.telnyxNumber,
+            });
+            setTab('history');
+          }}
+        />
+      );
+    }
 
-  if (route.name === 'history') {
-    return (
-      <CallHistoryScreen
-        accessToken={route.session.accessToken}
-        onBack={() => setRoute({ name: 'dashboard', session: route.session })}
-      />
-    );
-  }
+    if (authRoute === 'login') {
+      return (
+        <LoginScreen
+          onLoggedIn={(next) => {
+            setSession(next);
+            setTab('history');
+          }}
+          onBackToInitial={() => setAuthRoute('initial')}
+          onGoToRegister={() => setAuthRoute('register')}
+        />
+      );
+    }
 
-  if (route.name === 'dashboard') {
     return (
-      <DashboardPlaceholder
-        session={route.session}
-        onOpenHistory={() => setRoute({ name: 'history', session: route.session })}
+      <InitialScreen
+        onGoToLogin={() => setAuthRoute('login')}
+        onGoToRegister={() => setAuthRoute('register')}
       />
     );
   }
 
   return (
-    <LoginScreen
-      onLoggedIn={(session) => setRoute({ name: 'dashboard', session })}
-      onGoToRegister={() => setRoute({ name: 'register' })}
+    <SignedInShell
+      session={session}
+      tab={tab}
+      configRoute={configRoute}
+      onChangeTab={(next) => {
+        setTab(next);
+        setConfigRoute('configuration');
+      }}
+      onChangeConfigRoute={setConfigRoute}
+      onProfileUpdated={(profile) => {
+        setSession((current) => (current === null ? current : applyProfile(current, profile)));
+        void saveCachedProfile(profile).catch(() => undefined);
+      }}
+      onSignOut={handleSignOut}
     />
   );
 }
 
-/**
- * Landing point for RF-22 until a dashboard specification exists. It exists so
- * the auth flow has a real destination rather than a dead end; it is not a
- * functional dashboard and should be replaced, not extended, by that spec.
- *
- * The call-history link is the one exception: Spec 004 requires the history to be
- * reachable, so it is mounted here rather than waiting for the dashboard spec.
- */
-function DashboardPlaceholder({
+function SignedInShell({
   session,
-  onOpenHistory,
+  tab,
+  configRoute,
+  onChangeTab,
+  onChangeConfigRoute,
+  onProfileUpdated,
+  onSignOut,
 }: {
   session: DashboardSession;
-  onOpenHistory: () => void;
+  tab: Tab;
+  configRoute: ConfigRoute;
+  onChangeTab: (tab: Tab) => void;
+  onChangeConfigRoute: (route: ConfigRoute) => void;
+  onProfileUpdated: (profile: UserProfile) => void;
+  onSignOut: () => void;
 }) {
+  const insets = useSafeAreaInsets();
+
+  const content = (() => {
+    if (tab === 'configuration') {
+      if (configRoute === 'blocked-prefixes') {
+        return (
+          <BlockedPrefixesScreen
+            accessToken={session.accessToken}
+            onBack={() => onChangeConfigRoute('configuration')}
+          />
+        );
+      }
+      if (configRoute === 'blacklist-whitelist') {
+        return <BlacklistWhitelistScreen onBack={() => onChangeConfigRoute('configuration')} />;
+      }
+      if (configRoute === 'user-status') {
+        return <UserStatusScreen onBack={() => onChangeConfigRoute('configuration')} />;
+      }
+      return <ConfigurationScreen onNavigate={onChangeConfigRoute} />;
+    }
+
+    if (tab === 'profile') {
+      return (
+        <UserProfileScreen
+          accessToken={session.accessToken}
+          firstName={session.firstName}
+          lastName={session.lastName}
+          telnyxNumber={session.telnyxNumber}
+          onProfileUpdated={onProfileUpdated}
+          onSignOut={onSignOut}
+        />
+      );
+    }
+
+    return <CallHistoryScreen accessToken={session.accessToken} />;
+  })();
+
   return (
-    <View style={styles.dashboard}>
-      <Text style={styles.title}>¡Tu cuenta está verificada!</Text>
-      {session.telnyxNumber ? (
-        <>
-          <Text style={styles.label}>Tu número virtual MoshiMoshi</Text>
-          <Text testID="dashboard-telnyx-number" style={styles.number}>
-            {session.telnyxNumber}
-          </Text>
-        </>
-      ) : (
-        <Text style={styles.label}>Sesión iniciada correctamente.</Text>
-      )}
-
-      <Pressable
-        testID="dashboard-open-history-button"
-        accessibilityRole="button"
-        onPress={onOpenHistory}
-        style={({ pressed }) => [styles.historyLink, pressed && styles.historyLinkPressed]}
-      >
-        <Text style={styles.historyLinkLabel}>Ver historial de llamadas</Text>
-      </Pressable>
-
-      <Text style={styles.hint}>El panel principal llegará en una especificación posterior.</Text>
+    <View className="flex-1 bg-[#f8f7fb]">
+      <View className="flex-1">{content}</View>
+      <BottomNavigation activeTab={tab} onChange={onChangeTab} />
+      <View style={{ height: insets.bottom, backgroundColor: '#ffffff' }} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  dashboard: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    backgroundColor: '#ffffff',
-  },
-  title: { fontSize: 24, fontWeight: '700', textAlign: 'center' },
-  label: { fontSize: 14, color: '#5b6472', marginTop: 24 },
-  number: {
-    fontSize: 22,
-    fontWeight: '600',
-    marginTop: 6,
-    color: '#1f6feb',
-    fontFamily: 'monospace',
-  },
-  historyLink: { marginTop: 28, paddingVertical: 12, paddingHorizontal: 20 },
-  historyLinkPressed: { opacity: 0.7 },
-  historyLinkLabel: { fontSize: 15, color: '#1f6feb', fontWeight: '600' },
-  hint: { fontSize: 13, color: '#8a94a6', marginTop: 24, textAlign: 'center' },
-});
+const TABS: readonly { key: Tab; label: string; icon: string }[] = [
+  { key: 'history', label: 'Llamadas', icon: '📞' },
+  { key: 'configuration', label: 'Configuración', icon: '⚙️' },
+  { key: 'profile', label: 'Perfil', icon: '👤' },
+];
+
+function BottomNavigation({
+  activeTab,
+  onChange,
+}: {
+  activeTab: Tab;
+  onChange: (tab: Tab) => void;
+}) {
+  return (
+    <View className="flex-row items-center justify-around border-t border-[#eae7f0] bg-white px-3 pt-2 pb-2">
+      {TABS.map((item) => {
+        const active = item.key === activeTab;
+        return (
+          <Pressable
+            key={item.key}
+            testID={`tab-${item.key}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            onPress={() => onChange(item.key)}
+            className={`min-w-[92px] items-center rounded-[18px] px-4 py-2 ${
+              active ? 'bg-[#f0edff]' : ''
+            }`}
+          >
+            <Text className={`text-lg ${active ? '' : 'opacity-60'}`}>{item.icon}</Text>
+            <Text
+              className={`mt-1 text-xs font-semibold ${
+                active ? 'text-[#5b49d1]' : 'text-[#8a8695]'
+              }`}
+            >
+              {item.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}

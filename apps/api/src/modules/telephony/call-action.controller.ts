@@ -8,7 +8,6 @@ import {
   Param,
   Post,
   Req,
-  Body,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -16,7 +15,6 @@ import type { ApiResponse as ApiEnvelope } from '@moshimoshi/shared';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
-import { AnswerCallDto } from './dto/answer-call.dto';
 import type { AnswerActionResult } from './services/answer-offer.service';
 import { AnswerOfferService } from './services/answer-offer.service';
 
@@ -64,15 +62,9 @@ export class CallActionController {
   @ApiResponse({ status: 502, description: 'No se pudo conectar la llamada.' })
   async answer(
     @Param('callControlId') callControlId: string,
-    @Body() dto: AnswerCallDto,
     @Req() request: AuthenticatedRequest,
   ): Promise<ApiEnvelope<CallActionAcknowledgement>> {
-    const result = await this.answerOffer.answer(
-      callControlId,
-      request.user.user_id,
-      dto.userLegId,
-      dto.ephemeralToken,
-    );
+    const result = await this.answerOffer.answer(callControlId, request.user.user_id);
 
     return this.acknowledge(result, 'Llamada contestada.');
   }

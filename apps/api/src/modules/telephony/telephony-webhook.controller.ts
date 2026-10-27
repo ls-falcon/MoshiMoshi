@@ -1,13 +1,17 @@
 import { Body, Controller, HttpCode, HttpStatus, Logger, Post, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { ApiResponse } from '@moshimoshi/shared';
 
 import { SignalingPrefixFilterService } from '../filtering/services/signaling-prefix-filter.service';
+import { PersonalListSignalingFilterService } from '../filtering/services/personal-list-signaling-filter.service';
 import { TelnyxWebhookGuard } from './guards/telnyx-webhook.guard';
 import { AnswerOfferService } from './services/answer-offer.service';
+import { AssistantScreeningService } from './services/assistant-screening.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallEventParserService } from './services/call-event-parser.service';
 import { CallStreamingService } from './services/call-streaming.service';
+import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
 import { InboundCallService } from './services/inbound-call.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
 
@@ -15,6 +19,23 @@ export interface CallControlAcknowledgement {
   received: boolean;
   outcome: 'processed' | 'ignored' | 'error';
 }
+
+/**
+ * Temporary manual-testing switch, off by default.
+ *
+ * When `true`, a non-blocked inbound call is answered and offered to the device
+ * immediately, without starting the media stream. The silence gate is armed by
+ * the stream start (`CallStreamingService.answerAndStream` emits
+ * `CALL_STREAM_STARTED_EVENT`), and the offer is only dispatched by the audio
+ * pipeline (silence gate → robocall → `AnswerOfferService`). Starting no stream
+ * therefore disables VAD entirely and removes the silence hangup, while still
+ * letting the phone ring through the real realtime/FCM offer path.
+ *
+ * This exists so the device reception/answer flow can be tested without a
+ * caller having to speak. It bypasses Spec 005/006 and must not be enabled in a
+ * real deployment. The e2e suite forces it off (`test/support/test-env.ts`).
+ */
+export const SCREENING_BYPASS_VAD_ENV = 'SCREENING_BYPASS_VAD';
 
 /**
  * Spec 004 RF-3, RF-6, RF-7, RF-14, RF-16.
@@ -36,9 +57,13 @@ export class TelephonyWebhookController {
     private readonly inboundCallService: InboundCallService,
     private readonly callStreaming: CallStreamingService,
     private readonly prefixFilter: SignalingPrefixFilterService,
+    private readonly personalListFilter: PersonalListSignalingFilterService,
     private readonly callControl: TelnyxCallControlService,
     private readonly comfortAudio: CallComfortAudioService,
     private readonly answerOffer: AnswerOfferService,
+    private readonly assistantScreening: AssistantScreeningService,
+    private readonly deviceSipBridge: DeviceSipBridgeService,
+    private readonly config: ConfigService,
   ) {}
 
   @Post('call-control')
@@ -53,6 +78,35 @@ export class TelephonyWebhookController {
       return this.ack({ received: true, outcome: 'ignored' });
     }
 
+    // Spec 014: when a webhook URL is required on the credential connection, the
+    // device's own parked leg reports its `call.initiated` here. Ingesting it
+    // would find no recipient for the bridge address and issue `reject` on the
+    // app's own leg before the bridge can join it. Acknowledged so Telnyx does
+    // not retry; a payload with no direction still takes the normal path.
+
+    // Only `call.initiated` for non-inbound legs is dangerous (it leads to
+    // `answer` on an outbound leg -> 422). `call.answered`/`call.hangup` for the
+    // device leg must still reach the bridge handlers below.
+    if (event.eventType === 'call.initiated') {
+      if (event.direction !== 'incoming') {
+        return this.ack({ received: true, outcome: 'ignored' });
+      }
+
+      // Defence in depth for a device leg Telnyx reports as inbound.
+      if (this.deviceSipBridge.ownsDeviceLeg(event.callControlId)) {
+        return this.ack({ received: true, outcome: 'ignored' });
+      }
+
+      // Race mitigation: while (or shortly after) a device leg is being dialled,
+      // any call.initiated webhook is the device leg.
+      if (
+        this.deviceSipBridge.isDialInProgress() ||
+        this.deviceSipBridge.wasRecentlyDialing()
+      ) {
+        return this.ack({ received: true, outcome: 'ignored' });
+      }
+    }
+
     try {
       switch (event.eventType) {
         case 'call.initiated': {
@@ -62,6 +116,42 @@ export class TelephonyWebhookController {
           // rejected at signalling. Answering it as well would ring a phone for a
           // destination the platform does not own.
           if ('rejected' in ingested) {
+            break;
+          }
+
+          // Spec 015 RF-14 through RF-18: the personal allow/block lists run
+          // before the prefix filter and outrank every adaptive rule. An
+          // allowlist entry routes to the direct-ring path and skips screening;
+          // a blocklist entry is rejected at signalling without reaching the
+          // handset.
+          //
+          // Testing bypass: set DISABLE_PERSONAL_LISTS=true to skip both lists so
+          // every call follows the normal screening path.
+          const listsDisabled =
+            (this.config.get<string>('DISABLE_PERSONAL_LISTS') ?? '').toLowerCase() === 'true';
+
+          const listDecision = listsDisabled
+            ? { verdict: null as 'ALLOW' | 'BLOCK' | null }
+            : await this.personalListFilter.evaluate(
+                ingested.call.user_id,
+                event.originNumber,
+              );
+
+          if (listDecision.verdict === 'BLOCK') {
+            await this.callControl.rejectCall(event.callControlId, 'CALL_REJECTED');
+            await this.personalListFilter.record(ingested.call.call_id, listDecision);
+            break;
+          }
+
+          if (listDecision.verdict === 'ALLOW') {
+            // Spec 014/017: whitelisted calls ring directly and skip screening.
+            // Answer and play ringback while the device rings; the direct-ring
+            // surface is completed in Spec 017.
+            const answered = await this.callControl.answerCall(event.callControlId);
+            if (!answered) {
+              break;
+            }
+            await this.comfortAudio.playRingbackTone(event.callControlId);
             break;
           }
 
@@ -83,6 +173,43 @@ export class TelephonyWebhookController {
             break;
           }
 
+          // Spec 018: the assistant answers first, asks the recipient's name,
+          // and only then notifies the user. This replaces the acoustic hand-off
+          // when enabled, so the human-takeover offer is not also dispatched.
+          if (this.assistantScreeningEnabled()) {
+            const answered = await this.callControl.answerCall(event.callControlId);
+            if (!answered) {
+              break;
+            }
+            await this.assistantScreening.start(
+              event.callControlId,
+              ingested.call.user_id,
+              ingested.call.call_id,
+            );
+            break;
+          }
+
+          // Manual-testing bypass: answer and offer without starting the media
+          // stream, so no VAD gate exists and silence cannot end the call. The
+          // ringback still plays and the offer goes out over the real channels,
+          // which is exactly what the device reception test needs.
+          if (this.vadBypassed()) {
+            const answered = await this.callControl.answerCall(event.callControlId);
+            if (!answered) {
+              break;
+            }
+            await this.comfortAudio.playRingbackTone(event.callControlId);
+            await this.answerOffer.beginScreening({
+              callControlId: event.callControlId,
+              userId: ingested.call.user_id,
+              // Placeholder: `beginScreening` does not read this field; there is
+              // no acoustic stage in bypass mode to supply a real reason.
+              reason: 'analysis_window_elapsed',
+              audioFrames: [],
+            });
+            break;
+          }
+
           // Spec 005 RF-1: an ingested call is answered and streamed so the
           // post-answer silence gate can observe it.
           await this.callStreaming.answerAndStream(event.callControlId, undefined, {
@@ -97,10 +224,38 @@ export class TelephonyWebhookController {
           await this.comfortAudio.playRingbackTone(event.callControlId);
           break;
         }
+        case 'call.speak.ended':
+          // Spec 018: the assistant's prompt finished; open its answer window.
+          await this.assistantScreening.handleSpeakEnded(event.callControlId);
+          break;
+        case 'call.transcription':
+          // Spec 018: a live transcript fragment arrived.
+          this.logger.log(
+            `call.transcription for ${event.callControlId}: "${event.transcription?.text ?? ''}" final=${event.transcription?.isFinal ?? false}`,
+          );
+          await this.assistantScreening.handleTranscription(
+            event.callControlId,
+            event.transcription?.text ?? '',
+            event.transcription?.isFinal ?? false,
+          );
+          break;
         case 'call.answered':
+          // Spec 014: a leg the backend dialled for the device has no `Call`
+          // row, so the generic ingestion cannot know it. When the bridge is
+          // waiting on this leg, feed it there and skip the generic handler.
+          if (await this.deviceSipBridge.notifyDeviceLegAnswered(event.callControlId)) {
+            break;
+          }
           await this.inboundCallService.handleAnsweredCall(event);
           break;
         case 'call.hangup':
+          // Spec 018: release the assistant session and its timers.
+          this.assistantScreening.handleHangup(event.callControlId);
+          // Spec 014: same ownership rule for the dialled leg's own hangup — the
+          // bridge ends the caller's leg and the generic handler records that one.
+          if (await this.deviceSipBridge.notifyDeviceLegHangup(event.callControlId)) {
+            break;
+          }
           // Released first so the silence gate sees the end of the stream and can
           // classify an early disconnect (Spec 005 RF-8).
           await this.callStreaming.endSession(event.callControlId, 'hangup');
@@ -129,6 +284,16 @@ export class TelephonyWebhookController {
     }
 
     return this.ack({ received: true, outcome: 'processed' });
+  }
+
+  /** True when the manual-testing VAD bypass is enabled. */
+  private vadBypassed(): boolean {
+    return (this.config.get<string>(SCREENING_BYPASS_VAD_ENV) ?? '').toLowerCase() === 'true';
+  }
+
+  /** Spec 018: assistant screening replaces the acoustic hand-off when enabled. */
+  private assistantScreeningEnabled(): boolean {
+    return (this.config.get<string>('ASSISTANT_SCREENING_ENABLED') ?? '').toLowerCase() === 'true';
   }
 
   private ack(

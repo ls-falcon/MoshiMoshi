@@ -1,0 +1,242 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+import { PrismaService } from '../../../prisma/prisma.service';
+import { TelnyxCallControlService } from './telnyx-call-control.service';
+import { TelnyxWebRtcService } from './telnyx-webrtc.service';
+
+/**
+ * Spec 014 (backend-dialled device leg, Option B): the caller is bridged onto a
+ * leg the backend places itself against the user's registered WebRTC identity.
+ *
+ * ## Why the backend dials
+ *
+ * The reference Telnyx WebRTC app receives a call as a plain inbound INVITE. The
+ * backend reproduces that: answering an offer no longer depends on the device
+ * reporting a leg id (the root cause of two failed attempts — a stale SDK
+ * object id once, a self-looped call another time). Instead:
+ *
+ *   1. the artifact the backend always owned — the audit log row of the user's
+ *      latest unexpired credential issuance (Spec 003 RF-8) — is resolved to a
+ *      `gencred` user name via `GET /v2/telephony_credentials/{id}`;
+ *   2. the backend places a Call Control dial to `sip:<gencred>@sip.telnyx.com`,
+ *      which Telnyx delivers as an inbound call to the registered device;
+ *   3. the device accepts it programmatically: the user's Responder tap was the
+ *      consent, and the SDK invite is answered without any further user action;
+ *   4. the dial's `call.answered` webhook identifies the existing leg, and the
+ *      caller is bridged onto it — both legs exist, which is the only thing the
+ *      bridge action accepts.
+ *
+ * The device-side id the user reports is no longer part of the contract: the
+ * backend learns the dial's `call_control_id` from the dial response itself.
+ *
+ * ## Webhook correlation is process state
+ *
+ * The dial response and the answered webhook arrive on different requests. The
+ * correlation map below is the only place they meet, exactly like
+ * `AnswerOfferRegistry` tracks offer state. It is intentionally in memory: the
+ * entire bridge must complete inside one offer window, and a restart mid-window
+ * loses the caller's screened call the same way the offer registry does.
+ */
+
+/** Upper bound between the dial and the device's answer webhook. */
+const DEVICE_ANSWER_TIMEOUT_MS = 10_000;
+
+const DEVICE_SIP_DOMAIN = 'sip.telnyx.com';
+
+/** The Call Control application whose webhook receives the dialled leg's events. */
+export const TELNYX_CALL_CONTROL_APP_ENV = 'TELNYX_CALL_CONTROL_APP_ID';
+
+export type DeviceBridgeFailureReason =
+  | 'no_registered_leg'
+  | 'dial_failed'
+  | 'device_unanswered'
+  | 'telnyx_rejected';
+
+export interface DeviceBridgeResult {
+  bridged: boolean;
+  reason?: DeviceBridgeFailureReason;
+}
+
+interface DeviceLegEntry {
+  callerLegId: string;
+  answered: ((wasAnswered: boolean) => void) | null;
+  hangupHandled: boolean;
+}
+
+@Injectable()
+export class DeviceSipBridgeService {
+  private readonly logger = new Logger(DeviceSipBridgeService.name);
+
+  private readonly deviceLegs = new Map<string, DeviceLegEntry>();
+  private dialInProgress = false;
+  private lastDialAt = 0;
+
+  isDialInProgress(): boolean {
+    return this.dialInProgress;
+  }
+
+  wasRecentlyDialing(): boolean {
+    return Date.now() - this.lastDialAt < 10_000;
+  }
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly telnyxWebRtc: TelnyxWebRtcService,
+    private readonly callControl: TelnyxCallControlService,
+    private readonly config: ConfigService,
+  ) {}
+
+  /**
+   * Dials the user's registered identity and bridges the caller onto the dialled
+   * leg once it answers. Resolves only when the bridge was accepted by Telnyx.
+   */
+  async bridgeCallerToUserDevice(
+    callerLegId: string,
+    userId: number,
+  ): Promise<DeviceBridgeResult> {
+    this.dialInProgress = true;
+    this.lastDialAt = Date.now();
+    try {
+      const sipUsername = await this.latestSipUsername(userId);
+      if (!sipUsername) {
+        return { bridged: false, reason: 'no_registered_leg' };
+      }
+
+      const connectionId = this.callControlAppId();
+      if (!connectionId) {
+        this.logger.error(`Telnyx device dial for user ${userId}: no Call Control app id configured.`);
+        return { bridged: false, reason: 'dial_failed' };
+      }
+
+      const fromNumber = await this.usersVirtualNumber(userId);
+      const deviceLegId = await this.callControl.dialSipEndpoint(
+        connectionId,
+        `sip:${sipUsername}@${DEVICE_SIP_DOMAIN}`,
+        fromNumber,
+      );
+      if (!deviceLegId) {
+        return { bridged: false, reason: 'dial_failed' };
+      }
+
+      const answered = new Promise<boolean>((resolve) => {
+        this.deviceLegs.set(deviceLegId, {
+          callerLegId,
+          answered: resolve,
+          hangupHandled: false,
+        });
+      });
+
+      const deadline = new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), DEVICE_ANSWER_TIMEOUT_MS);
+        timer.unref?.();
+      });
+
+      const wasAnswered = await Promise.race([answered, deadline]);
+      if (!wasAnswered) {
+        this.logger.warn(
+          `The device leg for ${callerLegId} (dialled ${deviceLegId}) was never answered.`,
+        );
+        return { bridged: false, reason: 'device_unanswered' };
+      }
+
+      const bridged = await this.callControl.bridgeCall(deviceLegId, callerLegId);
+      if (!bridged) {
+        return { bridged: false, reason: 'telnyx_rejected' };
+      }
+
+      this.logger.log(`Bridged caller ${callerLegId} onto the device leg ${deviceLegId}.`);
+      return { bridged: true };
+    } finally {
+      this.dialInProgress = false;
+    }
+  }
+
+  /**
+   * Feeds the dialled leg's `call.answered` webhook in. Reports whether the leg
+   * belongs to this service, so the webhook controller can skip the generic
+   * ingestion (a dialled leg has no `Call` row).
+   */
+  async notifyDeviceLegAnswered(deviceLegId: string): Promise<boolean> {
+    const entry = this.deviceLegs.get(deviceLegId);
+    if (!entry) {
+      return false;
+    }
+
+    entry.answered?.(true);
+    entry.answered = null;
+    return true;
+  }
+
+  /**
+   * Feeds the dialled leg's `call.hangup` webhook in: when the device drops, the
+   * caller's leg is ended too — the bridge does not keep it alive on its own.
+   * Reports whether the leg belongs to this service.
+   */
+  async notifyDeviceLegHangup(deviceLegId: string): Promise<boolean> {
+    const entry = this.deviceLegs.get(deviceLegId);
+    if (!entry) {
+      return false;
+    }
+
+    if (!entry.hangupHandled) {
+      entry.hangupHandled = true;
+      await this.callControl.hangupCall(entry.callerLegId);
+      this.logger.log(`Device leg ${deviceLegId} hung up; ended caller leg ${entry.callerLegId}.`);
+    }
+
+    this.deviceLegs.delete(deviceLegId);
+    return true;
+  }
+
+  /** True when the id is (still) a dialled device leg this service owns. */
+  ownsDeviceLeg(deviceLegId: string): boolean {
+    return this.deviceLegs.has(deviceLegId);
+  }
+
+  /**
+   * The user part of the user's current registration: the `sip_username` of the
+   * latest issuance in the audit log. A credential request happens on every
+   * session, so the newest unexpired one is the one the device is registered
+   * with; an expired row means the device has nothing to be dialled on.
+   */
+  private async latestSipUsername(userId: number): Promise<string> {
+    try {
+    const issuance = await this.prisma.telephonyTokenLog.findFirst({
+      where: { user_id: userId },
+      orderBy: { issued_at: 'desc' },
+      select: { token_identifier: true },
+    });
+      if (!issuance) {
+        this.logger.warn(`No telephony credential in the audit log for user ${userId}.`);
+        return '';
+      }
+      return await this.telnyxWebRtc.getCredentialSipUsername(issuance.token_identifier);
+    } catch (error) {
+      this.logger.error(
+        `Failed to resolve the device SIP identity for user ${userId}: ${(error as Error).message}`,
+      );
+      return '';
+    }
+  }
+
+  /** The caller's leg is presented under the user's own virtual number. */
+  private async usersVirtualNumber(userId: number): Promise<string> {
+    try {
+      const user = await this.prisma.user.findFirst({
+        where: { user_id: userId },
+        select: { telnyx_number: true },
+      });
+      return user?.telnyx_number ?? '';
+    } catch (error) {
+      this.logger.error(
+        `Failed to load the virtual number for user ${userId}: ${(error as Error).message}`,
+      );
+      return '';
+    }
+  }
+
+  private callControlAppId(): string {
+    return this.config.get<string>(TELNYX_CALL_CONTROL_APP_ENV) || '';
+  }
+}

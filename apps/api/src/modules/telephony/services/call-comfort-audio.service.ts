@@ -35,6 +35,9 @@ import { TelnyxCallControlService } from './telnyx-call-control.service';
 /** Environment key holding the ringback asset URL. */
 export const RINGBACK_TONE_ENV = 'RINGBACK_TONE_URL';
 
+/** Environment key holding the goodbye asset URL for an unanswered offer. */
+export const NO_ANSWER_AUDIO_ENV = 'NO_ANSWER_AUDIO_URL';
+
 @Injectable()
 export class CallComfortAudioService {
   private readonly logger = new Logger(CallComfortAudioService.name);
@@ -85,8 +88,9 @@ export class CallComfortAudioService {
 
     const started = await this.callControl.startPlayback(callControlId, {
       audioUrl,
-      // loop: 1 repeats the single asset indefinitely until stopped.
-      loop: 1,
+      // `1` plays the clip once; the asset must loop until the offer concludes,
+      // or the caller hears one ring and then dead air for the rest of the window.
+      loop: 'infinity',
     });
 
     if (started) {
@@ -110,6 +114,37 @@ export class CallComfortAudioService {
 
     this.ringing.delete(callControlId);
     return this.callControl.stopPlayback(callControlId);
+  }
+
+  /**
+   * Spec 009 RF-8, RF-24: the goodbye audio for an offer that expired unanswered.
+   *
+   * One-shot and untracked: unlike the ringback nothing needs to stop it, because
+   * the backend hangs up when the grace window ends and the playback dies with
+   * the call. A missing asset degrades to silence, never to a failed hangup.
+   *
+   * @returns true when Telnyx accepted the playback.
+   */
+  async playNoAnswerTone(callControlId: string): Promise<boolean> {
+    const audioUrl = this.configService.get<string>(NO_ANSWER_AUDIO_ENV);
+    if (!audioUrl) {
+      this.logger.warn(
+        `${NO_ANSWER_AUDIO_ENV} is not configured; concluding the unanswered call without goodbye audio.`,
+      );
+      return false;
+    }
+
+    const started = await this.callControl.startPlayback(callControlId, {
+      audioUrl,
+      // One play: the clip itself is as long as the grace window.
+      loop: 1,
+    });
+
+    if (!started) {
+      this.logger.warn(`Telnyx rejected the no-answer playback for ${callControlId}.`);
+    }
+
+    return started;
   }
 
   /** Silences every ringing call, for shutdown. */

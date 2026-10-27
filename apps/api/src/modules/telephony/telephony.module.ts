@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { FilteringModule } from '../filtering/filtering.module';
+import { IdentityModule } from '../identity/identity.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 
@@ -13,25 +14,28 @@ import { CallHistoryService } from './services/call-history.service';
 import { ActiveCallService } from './services/active-call.service';
 import { AnswerOfferRegistry } from './services/answer-offer.registry';
 import { AnswerOfferService } from './services/answer-offer.service';
+import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import { MediaStreamServer } from './media-stream.server';
+import { NoAnswerToneController } from './no-answer-tone.controller';
 import { RealtimeServer } from './realtime.server';
-import {
-  LoggingTakeoverPushService,
-  ShapeOnlyEphemeralTokenGuard,
-} from './telephony-default-ports';
+import { RingbackToneController } from './ringback-tone.controller';
+import { LoggingTakeoverPushService } from './telephony-default-ports';
 import { FirebaseAdminMessagingClient } from './services/firebase-admin-messaging.client';
 import { FcmTakeoverPushService } from './services/fcm-takeover-push.service';
 import {
   TAKEOVER_PUSH_PORT as TAKEOVER_PUSH,
   TAKEOVER_SIGNAL_PORT as TAKEOVER_SIGNAL,
 } from './services/takeover-notification.service';
-import { EPHEMERAL_TOKEN_GUARD as TOKEN_GUARD } from './services/voice-bridge.service';
 import { InboundCallService } from './services/inbound-call.service';
+import {
+  AssistantScreeningService,
+  SCREENING_UPDATE_PORT,
+} from './services/assistant-screening.service';
+import { VoicemailService } from './services/voicemail.service';
 import { TakeoverNotificationService } from './services/takeover-notification.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
-import { VoiceBridgeService } from './services/voice-bridge.service';
 import { TelephonyRateLimiterService } from './services/telephony-rate-limiter.service';
 import { TelephonyService } from './services/telephony.service';
 import { TelnyxWebRtcService } from './services/telnyx-webrtc.service';
@@ -53,8 +57,17 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
  * against `JWT_SECRET` read from config.
  */
 @Module({
-  imports: [ConfigModule, FilteringModule, JwtModule.register({})],
-  controllers: [TelephonyController, TelephonyWebhookController, CallController, CallActionController],
+  imports: [ConfigModule, FilteringModule, IdentityModule, JwtModule.register({})],
+  controllers: [
+    TelephonyController,
+    TelephonyWebhookController,
+    CallController,
+    CallActionController,
+    // Spec 009 RF-19: the public ringback asset Telnyx fetches for comfort audio.
+    RingbackToneController,
+    // Spec 009 RF-8, RF-24: the goodbye asset played when an offer expires.
+    NoAnswerToneController,
+  ],
   providers: [
     TelnyxWebRtcService,
     TelephonyRateLimiterService,
@@ -63,6 +76,7 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     TelnyxCallControlService,
     CallEventParserService,
     InboundCallService,
+    VoicemailService,
     CallHistoryService,
     CallStreamingService,
     // Spec 005 RF-1: the WebSocket server Telnyx pushes call media to. It is a
@@ -71,7 +85,7 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     MediaStreamServer,
     CallComfortAudioService,
     ActiveCallService,
-    VoiceBridgeService,
+    DeviceSipBridgeService,
     TakeoverNotificationService,
     // Spec 009: the offer lifecycle. `AnswerOfferService` satisfies
     // `ScreeningHandoffPort`, so AudioModule binds it to that token; it is
@@ -81,8 +95,10 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     // Spec 008 RF-1: the per-user realtime channel. It satisfies
     // `TakeoverSignalPort`, so it is bound to the port below.
     RealtimeServer,
-    ShapeOnlyEphemeralTokenGuard,
     { provide: TAKEOVER_SIGNAL, useExisting: RealtimeServer },
+    // Spec 018: transcript updates use the same authenticated channel.
+    { provide: SCREENING_UPDATE_PORT, useExisting: RealtimeServer },
+    AssistantScreeningService,
     // Spec 008 RF-1 / Spec 009 RF-16: bind the real FCM transport when a Firebase
     // service account is configured, and the inert logging port otherwise. The
     // fallback is not a stub kept for tidiness: with no credentials an offer is
@@ -96,7 +112,6 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
           : new LoggingTakeoverPushService(),
       inject: [ConfigService, PrismaService],
     },
-    { provide: TOKEN_GUARD, useExisting: ShapeOnlyEphemeralTokenGuard },
     JwtAuthGuard,
   ],
   exports: [

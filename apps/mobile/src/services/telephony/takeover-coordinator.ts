@@ -1,0 +1,216 @@
+import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
+import type { TelecomCallPort } from '../../modules/telecom/telecom-call-port';
+
+/**
+ * Spec 014 Task 4: the single place the two offer transports converge.
+ *
+ * A screened call reaches the device either as a realtime frame (foreground) or
+ * as an FCM push (locked/background). Both carry the same
+ * {@link ActiveCallTakeoverPayload}, and both must produce exactly **one** surface
+ * for the call (RF-12): the system incoming-call screen when the platform can show
+ * it, otherwise the in-app overlay (RF-11).
+ *
+ * The coordinator owns only the presentation and offer lifecycle. The live media
+ * path is the manager's job (the screen connects), and the caller-side settlement
+ * on timeout/hangup is the backend's (Spec 009) — there is no timer here, so a
+ * coordinator that is asleep for a minute cannot end an exception early or late.
+ *
+ * Signed-out is a hard no-op (RF-14): with no session there is nothing to answer,
+ * and presenting would only offer a call the device cannot settle.
+ */
+
+/** The slice of the signed-in session the coordinator needs. */
+export interface TakeoverSessionRef {
+  accessToken: string;
+}
+
+export interface TakeoverCoordinatorDeps {
+  telecom: TelecomCallPort;
+  /** The current session, or null when signed out (RF-14). */
+  getSession: () => TakeoverSessionRef | null;
+  /** Declines the offered call server-side (RF-7). Best-effort. */
+  declineCall: (accessToken: string, callControlId: string) => Promise<unknown>;
+  /** Present the in-app overlay because the system screen is unavailable (RF-11). */
+  showOverlay: (offer: ActiveCallTakeoverPayload) => void;
+  /** Hide every offer surface. */
+  hideSurface: () => void;
+  /** Hand an answered offer to the conversation screen (RF-4). */
+  startConversation: (offer: ActiveCallTakeoverPayload) => void;
+}
+
+export class TakeoverCoordinator {
+  private current: ActiveCallTakeoverPayload | null = null;
+
+  /** Set once a call has been answered or settled, so a late duplicate is ignored. */
+  private handledCallId: string | null = null;
+
+  private subscriptions: (() => void)[] = [];
+
+  constructor(private readonly deps: TakeoverCoordinatorDeps) {}
+
+  /** Subscribes to the system call screen's callbacks. Returns an unsubscribe. */
+  attach(): () => void {
+    this.detach();
+    this.subscriptions = [
+      this.deps.telecom.addListener('answered', (event) => {
+        void this.handleSystemAnswered(event.callControlId);
+      }),
+      this.deps.telecom.addListener('declined', (event) => {
+        void this.handleSystemDeclined(event.callControlId);
+      }),
+      this.deps.telecom.addListener('disconnected', (event) => {
+        this.handleSystemDisconnected(event.callControlId);
+      }),
+    ];
+
+    return () => this.detach();
+  }
+
+  detach(): void {
+    for (const unsubscribe of this.subscriptions) {
+      unsubscribe();
+    }
+    this.subscriptions = [];
+  }
+
+  get currentOffer(): ActiveCallTakeoverPayload | null {
+    return this.current;
+  }
+
+  /**
+   * An offer arrived from either transport (RF-1, RF-2, RF-11, RF-12, RF-14).
+   *
+   * Exactly one surface is produced per call: a second offer while one is being
+   * presented is ignored, and a duplicate of an already-answered or settled call
+   * is ignored. When the system screen is not presentable the overlay is shown
+   * instead.
+   */
+  async presentOffer(offer: ActiveCallTakeoverPayload): Promise<void> {
+    if (this.deps.getSession() === null) {
+      return;
+    }
+    if (this.current !== null || offer.callControlId === this.handledCallId) {
+      return;
+    }
+
+    this.current = offer;
+
+    let presented = false;
+    try {
+      presented = await this.deps.telecom.presentIncomingCall(offer);
+    } catch {
+      presented = false;
+    }
+
+    if (!presented) {
+      this.deps.showOverlay(offer);
+    }
+  }
+
+  /**
+   * Adopts an offer that the native notification already presented. Unlike
+   * {@link presentOffer}, this never asks Telecom to create another call: the
+   * notification (and the native connection behind it) is the surface, and the
+   * app only needs to render the overlay on top of it once it is foreground.
+   *
+   * Idempotent for the same call and ignored for a call already handled or for
+   * a second call while another offer is live (RF-12/RF-13).
+   */
+  adoptOffer(offer: ActiveCallTakeoverPayload): void {
+    if (this.deps.getSession() === null) {
+      return;
+    }
+    if (offer.callControlId === this.handledCallId) {
+      return;
+    }
+    if (this.current !== null && this.current.callControlId !== offer.callControlId) {
+      return;
+    }
+
+    this.current = offer;
+    this.deps.showOverlay(offer);
+  }
+
+  /** The user answered from the in-app overlay (RF-4). Idempotent (RF-13). */
+  async answer(): Promise<void> {
+    const offer = this.current;
+    if (offer === null || this.deps.getSession() === null) {
+      return;
+    }
+
+    await this.handOff(offer);
+  }
+
+  /** The user declined the offer (RF-7). */
+  async decline(): Promise<void> {
+    const offer = this.current;
+    if (offer === null) {
+      return;
+    }
+
+    const session = this.deps.getSession();
+    this.finish(offer);
+    await this.deps.telecom.dismissIncomingCall(offer.callControlId);
+
+    if (session !== null) {
+      // Fire-and-forget: the backend enforces the deadline, so a failed decline
+      // still resolves the offer as missed.
+      void this.deps.declineCall(session.accessToken, offer.callControlId).catch(() => undefined);
+    }
+  }
+
+  /**
+   * The offer is over without an answer (caller hung up or the deadline passed).
+   * The backend already settled it, so there is no decline to send (RF-8, RF-9).
+   */
+  settle(): void {
+    const offer = this.current;
+    if (offer === null) {
+      return;
+    }
+
+    this.finish(offer);
+    void this.deps.telecom.dismissIncomingCall(offer.callControlId);
+  }
+
+  private async handleSystemAnswered(callControlId: string): Promise<void> {
+    const offer = this.current;
+    if (
+      offer === null ||
+      offer.callControlId !== callControlId ||
+      this.deps.getSession() === null
+    ) {
+      return;
+    }
+
+    await this.handOff(offer);
+  }
+
+  private async handleSystemDeclined(callControlId: string): Promise<void> {
+    if (this.current?.callControlId !== callControlId) {
+      return;
+    }
+    await this.decline();
+  }
+
+  private handleSystemDisconnected(callControlId: string): void {
+    if (this.current?.callControlId !== callControlId) {
+      return;
+    }
+    this.settle();
+  }
+
+  /** Marks the offer answered and hands it to the conversation screen. */
+  private async handOff(offer: ActiveCallTakeoverPayload): Promise<void> {
+    this.finish(offer);
+    await this.deps.telecom.dismissIncomingCall(offer.callControlId);
+    this.deps.startConversation(offer);
+  }
+
+  /** Records the call as handled and clears the live surface. */
+  private finish(offer: ActiveCallTakeoverPayload): void {
+    this.handledCallId = offer.callControlId;
+    this.current = null;
+    this.deps.hideSurface();
+  }
+}

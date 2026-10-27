@@ -23,6 +23,12 @@ export interface EphemeralTelnyxToken {
   credentialId: string;
   /** Instant the credential stops being valid. */
   expiresAt: Date;
+  /**
+   * The credential's own SIP identity (Spec 014 RF-4): the address the device
+   * registered with, returned so the client can dial its own loopback leg.
+   * Empty when the provider omits it — the client must fail the leg then.
+   */
+  sipUsername: string;
 }
 
 /**
@@ -87,7 +93,9 @@ export class TelnyxWebRtcService {
         throw await this.providerFailure(credentialResponse, 'credential creation');
       }
 
-      const credential = (await credentialResponse.json()) as { data?: { id?: string } };
+      const credential = (await credentialResponse.json()) as {
+        data?: { id?: string; sip_username?: string };
+      };
       const credentialId = credential.data?.id;
 
       if (!credentialId) {
@@ -107,6 +115,7 @@ export class TelnyxWebRtcService {
         token: await this.readToken(tokenResponse),
         credentialId,
         expiresAt,
+        sipUsername: credential.data?.sip_username ?? '',
       };
     } catch (error) {
       if (error instanceof ServiceUnavailableException) {
@@ -117,6 +126,45 @@ export class TelnyxWebRtcService {
       // is logged, the master key never is (RF-10).
       this.logger.error(`Telnyx telephony credential request failed: ${(error as Error).message}`);
       throw new ServiceUnavailableException(EPHEMERAL_TOKEN_UNAVAILABLE_MESSAGE);
+    }
+  }
+
+  /**
+   * Spec 014 (backend-dialled device leg): reads a credential's own SIP identity
+   * server-side, so the backend can dial `sip:<gencred>@sip.telnyx.com` without
+   * trusting a client-reported address.
+   *
+   * The credential must previously have been issued by this very service (Spec
+   * 003 RF-8 keeps their ids in the audit log), so entering a foreign id only
+   * reads metadata the backend already owned. Failures are logged and reported
+   * as an empty string; the caller treats that as "no registered leg".
+   */
+  async getCredentialSipUsername(credentialId: string): Promise<string> {
+    const url = `${this.baseUrl}/${encodeURIComponent(credentialId)}`;
+
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.apiKey}` },
+      });
+
+      if (!response.ok) {
+        const detail = await this.readProviderDetail(response);
+        this.logger.error(
+          `Telnyx telephony credential lookup for ${credentialId} failed: HTTP ${response.status}${
+            detail ? ` - ${detail}` : ''
+          }`,
+        );
+        return '';
+      }
+
+      const body = (await response.json()) as { data?: { sip_username?: string } };
+      return body.data?.sip_username ?? '';
+    } catch (error) {
+      this.logger.error(
+        `Telnyx telephony credential lookup for ${credentialId} failed: ${(error as Error).message}`,
+      );
+      return '';
     }
   }
 
@@ -145,23 +193,31 @@ export class TelnyxWebRtcService {
   }
 
   /**
-   * The token endpoint answers with a bare JSON string (`"eyJ..."`). Older
-   * shapes wrap it as `{ data: { token } }` or `{ token }`; both are accepted so
-   * a provider response-shape change does not silently yield an empty token.
+   * The token endpoint answers with the bare JWT as `text/plain`. Calling
+   * `response.json()` on that body throws on the leading `e` of `eyJ...`, which
+   * turned every credential mint into a 503 (found on a physical-device run).
+   * A quoted JSON string (`"eyJ..."`) or a wrapper (`{ token }` /
+   * `{ data: { token } }`) is still accepted, so a provider response-shape
+   * change does not silently yield an empty token.
    */
   private async readToken(response: Response): Promise<string> {
-    const body = (await response.json()) as unknown;
-
-    if (typeof body === 'string') {
-      return body;
+    const raw = (await response.text()).trim();
+    if (raw.length === 0) {
+      return '';
     }
 
-    if (body !== null && typeof body === 'object') {
-      const record = body as { token?: unknown; data?: { token?: unknown } };
-      if (typeof record.token === 'string') return record.token;
-      if (typeof record.data?.token === 'string') return record.data.token;
+    try {
+      const body = JSON.parse(raw) as unknown;
+      if (typeof body === 'string') return body;
+      if (body !== null && typeof body === 'object') {
+        const record = body as { token?: unknown; data?: { token?: unknown } };
+        if (typeof record.token === 'string') return record.token;
+        if (typeof record.data?.token === 'string') return record.data.token;
+      }
+    } catch {
+      // Not JSON: the raw body is the JWT itself.
     }
 
-    return '';
+    return raw;
   }
 }

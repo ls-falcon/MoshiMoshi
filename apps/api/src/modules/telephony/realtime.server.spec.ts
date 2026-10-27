@@ -19,7 +19,8 @@ class FakeWebSocket {
   readonly OPEN = 1;
   readyState = 1;
   readonly sent: string[] = [];
-  readonly closeCalls: Array<{ code?: number; reason?: string }> = [];
+  readonly   closeCalls: Array<{ code?: number; reason?: string }> = [];
+  pingCalls = 0;
   terminated = false;
   throwOnSend = false;
   private readonly listeners = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -40,6 +41,10 @@ class FakeWebSocket {
 
   close(code?: number, reason?: string): void {
     this.closeCalls.push({ code, reason });
+  }
+
+  ping(): void {
+    this.pingCalls += 1;
   }
 
   terminate(): void {
@@ -454,6 +459,61 @@ describe('RealtimeServer (Spec 008 RF-1)', () => {
 
       expect(server.closeExpiredConnections(Number.MAX_SAFE_INTEGER)).toBe(0);
       expect(server.connectionCountFor(7)).toBe(1);
+    });
+  });
+
+  describe('keepalive', () => {
+    it('pings every registered socket and terminates none on the first tick', () => {
+      const { server } = createHarness();
+      const first = new FakeWebSocket();
+      const second = new FakeWebSocket();
+      server.handleConnection(first.asWebSocket(), 7);
+      server.handleConnection(second.asWebSocket(), 7);
+
+      expect(server.pingAliveConnections()).toBe(0);
+
+      expect(first.pingCalls).toBe(1);
+      expect(second.pingCalls).toBe(1);
+      expect(first.terminated).toBe(false);
+      expect(second.terminated).toBe(false);
+    });
+
+    it('terminates a socket that never answers a ping on the next tick', () => {
+      const { server } = createHarness();
+      const socket = new FakeWebSocket();
+      server.handleConnection(socket.asWebSocket(), 7);
+
+      server.pingAliveConnections();
+      expect(socket.terminated).toBe(false);
+
+      expect(server.pingAliveConnections()).toBe(1);
+
+      expect(socket.terminated).toBe(true);
+      expect(server.activeConnectionCount).toBe(0);
+      expect(server.connectionCountFor(7)).toBe(0);
+    });
+
+    it('keeps a socket that answers with a pong', () => {
+      const { server } = createHarness();
+      const socket = new FakeWebSocket();
+      server.handleConnection(socket.asWebSocket(), 7);
+
+      server.pingAliveConnections();
+      socket.emit('pong');
+
+      expect(server.pingAliveConnections()).toBe(0);
+      expect(socket.terminated).toBe(false);
+      expect(socket.pingCalls).toBe(2);
+      expect(server.activeConnectionCount).toBe(1);
+    });
+
+    it('clears the heartbeat timer on destroy', () => {
+      const { server } = createHarness();
+      server.handleConnection(new FakeWebSocket().asWebSocket(), 7);
+      server.onApplicationBootstrap();
+
+      expect(() => server.onModuleDestroy()).not.toThrow();
+      expect(server.activeConnectionCount).toBe(0);
     });
   });
 

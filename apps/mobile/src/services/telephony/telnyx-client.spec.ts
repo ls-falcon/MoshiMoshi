@@ -55,6 +55,7 @@ function createFactory() {
 const ACCESS_TOKEN = 'backend-access-token';
 const EPHEMERAL_TOKEN = 'ephemeral-communication-token';
 const VIRTUAL_NUMBER = '+18005550100';
+const SIP_USERNAME = 'gencred-mobile-1';
 
 let nowMs = 0;
 
@@ -63,6 +64,7 @@ function makeGrant(ttlMs = 3_600_000) {
     token: EPHEMERAL_TOKEN,
     expiresAt: new Date(nowMs + ttlMs).toISOString(),
     virtualNumber: VIRTUAL_NUMBER,
+    sipUsername: SIP_USERNAME,
   };
 }
 
@@ -91,7 +93,12 @@ describe('requestEphemeralToken', () => {
 
     const result = await requestEphemeralToken(ACCESS_TOKEN);
 
-    expect(Object.keys(result).sort()).toEqual(['expiresAt', 'token', 'virtualNumber']);
+    expect(Object.keys(result).sort()).toEqual([
+      'expiresAt',
+      'sipUsername',
+      'token',
+      'virtualNumber',
+    ]);
   });
 });
 

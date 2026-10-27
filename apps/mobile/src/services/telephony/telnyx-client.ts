@@ -30,13 +30,27 @@ export const TELEPHONY_TOKENS_PATH = '/telephony/tokens';
 /** The slice of a Telnyx call this client exposes to the UI. */
 export interface TelnyxCall {
   readonly id: string;
+  /** The Telnyx `call_control_id`; the join key the backend bridges on (Spec 014 RF-4). */
+  readonly telnyxCallControlId?: string | null;
+  /** The SDK call state (`ringing`, `active`, `ended`, `dropped`, …). */
+  readonly state?: string;
+  /** `inbound` for a call the SDK received; `outbound` for a leg it placed. */
+  readonly direction?: 'inbound' | 'outbound';
+  /** Accepts an inbound call. Present for delivered invites; absent otherwise. */
+  answer?(): void | Promise<void>;
   hangup?(): void;
+  mute?(): void;
+  unmute?(): void;
 }
 
 /**
  * Structural view of the Telnyx client this module depends on. The native SDK
  * exposes `calls` as a `Map`; tolerating both a `Map` and a plain record keeps
  * the seam honest without pinning the adapter to one SDK build.
+ *
+ * Spec 014 (backend-dialled device leg): the device never places an outbound
+ * call. The backend dials the user's own WebRTC identity and the SDK delivers
+ * it as a genuine inbound invite, so there is no `newCall` on this seam.
  */
 export interface TelnyxRtcClient {
   on(event: string, handler: (...args: unknown[]) => void): void;
@@ -105,6 +119,16 @@ export class TelnyxSession {
     return this.client !== null;
   }
 
+  /**
+   * The ephemeral credential currently in use, or null when none has been
+   * fetched. Spec 014 RF-17: this is the only credential the device ever holds
+   * in memory, and it is never reported back to the backend — the backend
+   * recovers the identity itself from its own token audit trail.
+   */
+  get credential(): EphemeralTelephonyToken | null {
+    return this.grant;
+  }
+
   get activeCalls(): TelnyxCall[] {
     const client = this.client;
     if (!client) {
@@ -127,6 +151,8 @@ export class TelnyxSession {
    */
   async connect(accessToken: string): Promise<void> {
     if (this.client) {
+      // Idempotent under the RF-9 reusable-registration contract: a second
+      // connect while a leg is settling must never re-open the WebSocket.
       return;
     }
 
@@ -134,6 +160,18 @@ export class TelnyxSession {
     const client = this.createClient({ login_token: grant.token });
 
     client.on('telnyx.notification', (notification) => this.emit(notification));
+    // The SDK emits call state changes on their own event, not as
+    // `telnyx.notification`. Without this bridge a remote hangup never reaches
+    // the session and the in-call screen stays up.
+    client.on('telnyx.call.stateChanged', (call, state) => {
+      const id =
+        (call as { callId?: string; id?: string } | null)?.callId ??
+        (call as { id?: string } | null)?.id;
+      this.emit({ type: 'callUpdate', call: { id, state } });
+    });
+    client.on('telnyx.call.removed', (callId) => {
+      this.emit({ type: 'callUpdate', call: { id: callId, state: 'ended' } });
+    });
     client.on('telnyx.error', (error) => this.emit(error));
 
     this.client = client;

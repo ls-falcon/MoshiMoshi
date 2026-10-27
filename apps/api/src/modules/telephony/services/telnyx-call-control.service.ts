@@ -64,10 +64,11 @@ export class TelnyxCallControlService {
    * the outbound leg would mix our own (currently silent) playback into the audio
    * the silence gate scores.
    *
-   * `stream_codec: 'L16'` is required, not cosmetic: it is 16-bit linear PCM, the
-   * format {@link VadProcessorService} and the robocall DSP decode. Telnyx's
-   * default is PCMU (8-bit mu-law at 8 kHz), which those decoders would read as
-   * noise.
+   * `stream_codec: 'L16'` is requested as a preference, not a guarantee. Telnyx
+   * only transcodes inbound streaming between PCMU and PCMA, so an inbound PSTN
+   * call (always G.711) is streamed in its own codec and this request is a
+   * no-op. The transport decodes whatever actually arrives (see
+   * `decodeMediaFrame`), so the DSP is handed 16-bit PCM either way.
    *
    * @returns true when Telnyx accepted the command, false on any failure.
    */
@@ -89,10 +90,13 @@ export class TelnyxCallControlService {
   /**
    * Spec 005 RF-3: `POST /v2/calls/{call_control_id}/actions/hangup`.
    *
+   * A call that already ended answers 422 "no longer active". That is the normal
+   * outcome when the caller hangs up first, so it is not an error.
+   *
    * @returns true when Telnyx accepted the command, false on any failure.
    */
   async hangupCall(callControlId: string): Promise<boolean> {
-    return this.postAction(callControlId, 'hangup', {});
+    return this.postAction(callControlId, 'hangup', {}, { tolerateInactiveCall: true });
   }
 
   /**
@@ -103,7 +107,7 @@ export class TelnyxCallControlService {
    */
   async startPlayback(
     callControlId: string,
-    options: { audioUrl: string; loop?: number },
+    options: { audioUrl: string; loop?: number | 'infinity' },
   ): Promise<boolean> {
     return this.postAction(callControlId, 'playback_start', {
       audio_url: options.audioUrl,
@@ -111,9 +115,14 @@ export class TelnyxCallControlService {
     });
   }
 
-  /** Spec 008 RF-2: `POST /v2/calls/{call_control_id}/actions/playback_stop`. */
+  /**
+   * Spec 008 RF-2: `POST /v2/calls/{call_control_id}/actions/playback_stop`.
+   *
+   * A hangup webhook can race a stop on a leg that is already gone; that 422 is
+   * expected and must not be logged as a carrier failure.
+   */
   async stopPlayback(callControlId: string): Promise<boolean> {
-    return this.postAction(callControlId, 'playback_stop', {});
+    return this.postAction(callControlId, 'playback_stop', {}, { tolerateInactiveCall: true });
   }
 
   /**
@@ -130,11 +139,127 @@ export class TelnyxCallControlService {
     });
   }
 
+  /**
+   * Spec 014 (backend-dialled device leg): `POST /v2/calls` — a dial, not a bridge.
+   *
+   * The backend places the device's leg itself: `to` is the user's own WebRTC
+   * SIP identity (`sip:<gencred>@sip.telnyx.com`), the same INVITE a client
+   * receives in the reference WebRTC app. The connection is the account's Call
+   * Control app, whose `webhook_event_url` delivers the leg's `call.answered`
+   * back here, which is what makes the bridge of two *existing* legs possible
+   * without any client-reported ids.
+   *
+   * @returns the new leg's `call_control_id`, or null when Telnyx refused.
+   */
+  async dialSipEndpoint(connectionId: string, to: string, from: string): Promise<string | null> {
+    if (!connectionId || !to) {
+      return null;
+    }
+
+    const url = this.baseUrl;
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          connection_id: connectionId,
+          to,
+          from,
+        }),
+      });
+
+      if (!response.ok) {
+        const detail = await this.readProviderDetail(response);
+        this.logger.error(
+          `Telnyx device leg dial for ${from} -> ${to} failed: HTTP ${response.status}${
+            detail ? ` - ${detail}` : ''
+          }`,
+        );
+        return null;
+      }
+
+      const body = (await response.json()) as { data?: { call_control_id?: string } };
+      const callControlId = body.data?.call_control_id ?? null;
+      if (!callControlId) {
+        this.logger.error('Telnyx device leg dial returned no call_control_id.');
+      }
+      return callControlId;
+    } catch (error) {
+      this.logger.error(
+        `Telnyx device leg dial for ${from} -> ${to} failed: ${(error as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Spec 018 RF-2: `POST /v2/calls/{call_control_id}/actions/speak`.
+   *
+   * The voice is configured (`TELNYX_TTS_VOICE`), never hard-coded, and the
+   * payload is plain text with `language: "es"`. A failed speak is silence, not a
+   * reason to drop the call.
+   */
+  async speak(callControlId: string, text: string): Promise<boolean> {
+    const voice = this.configService.get<string>('TELNYX_TTS_VOICE') || '';
+    return this.postAction(callControlId, 'speak', {
+      payload: text,
+      voice,
+      language: 'es',
+      payload_type: 'text',
+    });
+  }
+
+  /**
+   * Spec 018 RF-6: start inbound-only real-time transcription.
+   *
+   * `inbound_track` keeps the assistant's own TTS out of the transcript. The
+   * stream itself arrives as `call.transcription` webhooks.
+   */
+  async startTranscription(callControlId: string): Promise<boolean> {
+    const engine = this.configService.get<string>('TELNYX_STT_ENGINE') || 'Telnyx';
+    const model =
+      this.configService.get<string>('TELNYX_STT_MODEL') ||
+      'openai/whisper-large-v3-turbo';
+
+    const started = await this.postAction(callControlId, 'transcription_start', {
+      // The Call Control command requires these top-level fields.
+      language: 'es',
+      transcription_engine: engine,
+      model,
+      // Kept for engines that read the richer config block.
+      transcription_engine_config: {
+        language: 'es',
+        model,
+        interim_results: true,
+      },
+      transcription_tracks: 'inbound',
+    });
+    if (started) {
+      this.logger.log(`Transcription started for ${callControlId} (${engine}:${model}).`);
+    }
+    return started;
+  }
+
+  /** Spec 018: stop the transcription on reject, hangup or transfer. */
+  async stopTranscription(callControlId: string): Promise<boolean> {
+    return this.postAction(
+      callControlId,
+      'transcription_stop',
+      {},
+      { tolerateInactiveCall: true },
+    );
+  }
+
   /** Shared transport for the simple command actions above. */
   private async postAction(
     callControlId: string,
     action: string,
     body: Record<string, unknown>,
+    options: { tolerateInactiveCall?: boolean } = {},
   ): Promise<boolean> {
     const url = `${this.baseUrl}/${encodeURIComponent(callControlId)}/actions/${action}`;
 
@@ -150,6 +275,18 @@ export class TelnyxCallControlService {
 
       if (!response.ok) {
         const detail = await this.readProviderDetail(response);
+
+        if (
+          options.tolerateInactiveCall &&
+          response.status === 422 &&
+          /no longer active/i.test(detail)
+        ) {
+          this.logger.debug(
+            `Telnyx ${action} for ${callControlId} skipped: the call is already inactive.`,
+          );
+          return false;
+        }
+
         this.logger.error(
           `Telnyx ${action} for ${callControlId} failed: HTTP ${response.status}${
             detail ? ` - ${detail}` : ''

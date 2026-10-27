@@ -1,46 +1,46 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { WebRtcCallManager } from '../../services/telephony/webrtc-call-manager';
+import {
+  CONNECT_FAILED_MESSAGE,
+  type WebRtcCallManager,
+} from '../../services/telephony/webrtc-call-manager';
 
 /**
  * Spec 008 RF-6, RF-7, RF-9, RF-11, RF-13, RF-20 and Spec 009 RF-21, RF-22: the
- * live call interface.
+ * live call interface. Restyled to match `figmaPrototipes` (Tailwind via
+ * NativeWind v4).
  *
  * All copy is Spanish because the user reads it (RF-20); stored statuses stay
  * English.
  *
- * ## The call is not shown as active until it actually is (Spec 009 RF-22)
- *
- * `acceptTakeover` resolves only once the native session reports `connected`. The
- * screen mirrors that: while the connection is being established it renders the
- * connecting state, and the in-call controls appear only after the manager has a
- * live call. This is why the takeover effect owns a `status` rather than deriving
- * "active" from the presence of a call object.
- *
- * ## The duration is measured from the call, not the render
- *
- * RF-6 wants an accurate timer, and a timer that starts when the component mounts
- * drifts on every re-render. It is anchored to `startedAtMs` from the manager and
- * recomputed from that value each tick, so it stays correct across re-renders,
- * backgrounding, and a screen remount.
- *
- * ## Why the screen drives no audio itself
- *
- * Mute, routing, hangup, and the apology-on-failed-connect path are delegated to
- * the manager, which owns the policy and the latency budgets. The screen only
- * reflects state, so the two cannot disagree about what the user is hearing.
+ * The call is not shown as active until it actually is (Spec 009 RF-22):
+ * `acceptTakeover` resolves only once the native session reports `connected`, so
+ * the in-call controls appear only after the manager has a live call. The
+ * duration is anchored to `startedAtMs` from the manager and recomputed from that
+ * value each tick, so it stays correct across re-renders and remounts.
  */
 
 export const IN_CALL_LABEL = 'Llamada en curso';
 export const CLOSE_LABEL = 'Cerrar';
 export const CONNECTING_LABEL = 'Conectando…';
+export const CALL_ENDED_LABEL = 'Llamada finalizada';
+
+export interface ActiveCallOffer {
+  callControlId: string;
+  callerNumber: string;
+}
 
 export interface ActiveCallScreenProps {
   manager: WebRtcCallManager;
-  /** Short-lived ephemeral credential (Spec 003). Never the master key (RF-4). */
-  accessToken: string;
+  /**
+   * The offer the screen was opened for. Kept separately from `manager.call`
+   * because a failed connect clears the manager's offer, and reading the id
+   * back from there would send an empty `call_control_id` to the API (a 404
+   * instead of the real error).
+   */
+  offer: ActiveCallOffer;
   onClose?: () => void;
 }
 
@@ -54,41 +54,49 @@ export function formatElapsed(totalSeconds: number): string {
 
 type CallScreenStatus = 'connecting' | 'active' | 'failed';
 
-export function ActiveCallScreen({
-  manager,
-  accessToken,
-  onClose,
-}: ActiveCallScreenProps) {
+export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenProps) {
   const insets = useSafeAreaInsets();
   const activeCall = manager.call;
   const [elapsed, setElapsed] = useState(0);
   const [status, setStatus] = useState<CallScreenStatus>('connecting');
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [, setManagerRevision] = useState(0);
+
+  useEffect(
+    () => manager.subscribe(() => setManagerRevision((revision) => revision + 1)),
+    [manager],
+  );
 
   useEffect(() => {
     let cancelled = false;
 
-    void manager.acceptTakeover(
-      activeCall?.callControlId ?? '',
-      accessToken,
-      activeCall?.callerNumber ?? '',
-    ).then((result) => {
-      if (cancelled) return;
-      if (result.connected) {
-        setStatus('active');
-        setConnectError(null);
-      } else {
-        // RF-21: the manager asked the backend to apologise and hang up; the
-        // screen only reflects that the user's leg never came up.
+    // Spec 014: the Answer POST is consent only — no leg, no credential. The
+    // backend dials the device's own WebRTC identity; the session adopts the
+    // inbound leg it produces.
+    void manager
+      .acceptTakeover(offer.callControlId, offer.callerNumber)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.connected) {
+          setStatus('active');
+          setConnectError(null);
+        } else {
+          // RF-21: the manager asked the backend to apologise and hang up; the
+          // screen only reflects that the user's leg never came up.
+          setStatus('failed');
+          setConnectError(result.message ?? null);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
         setStatus('failed');
-        setConnectError(result.message ?? null);
-      }
-    });
+        setConnectError(CONNECT_FAILED_MESSAGE);
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [manager, accessToken, activeCall?.callControlId, activeCall?.callerNumber]);
+  }, [manager, offer.callControlId, offer.callerNumber]);
 
   useEffect(() => {
     if (!activeCall) {
@@ -108,10 +116,40 @@ export function ActiveCallScreen({
 
   if (status === 'failed') {
     return (
-      <View style={styles.centered}>
-        <Text testID="active-call-error" style={styles.error}>
+      <View className="flex-1 items-center justify-center bg-[#fbfaff] p-6">
+        <Text testID="active-call-error" className="text-center text-[15px] text-[#b42318]">
           {connectError}
         </Text>
+        {onClose ? (
+          <Pressable
+            testID="active-call-error-close-button"
+            accessibilityRole="button"
+            onPress={onClose}
+            className="mt-6 rounded-2xl px-4 py-2.5 active:bg-[#efedf4]"
+          >
+            <Text className="text-[15px] font-semibold text-[#5b6472]">{CLOSE_LABEL}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (activeCall === null && manager.lastEndReason !== null) {
+    return (
+      <View className="flex-1 items-center justify-center bg-[#fbfaff] p-6">
+        <Text testID="active-call-ended" className="text-center text-[17px] font-semibold text-[#171525]">
+          {manager.banner ?? CALL_ENDED_LABEL}
+        </Text>
+        {onClose ? (
+          <Pressable
+            testID="active-call-ended-close-button"
+            accessibilityRole="button"
+            onPress={onClose}
+            className="mt-6 rounded-2xl px-4 py-2.5 active:bg-[#efedf4]"
+          >
+            <Text className="text-[15px] font-semibold text-[#5b6472]">{CLOSE_LABEL}</Text>
+          </Pressable>
+        ) : null}
       </View>
     );
   }
@@ -120,8 +158,8 @@ export function ActiveCallScreen({
   // is established.
   if (status === 'connecting' || !activeCall) {
     return (
-      <View style={styles.centered}>
-        <Text testID="active-call-connecting" style={styles.number}>
+      <View className="flex-1 items-center justify-center bg-[#fbfaff] p-6">
+        <Text testID="active-call-connecting" className="text-2xl font-semibold text-[#171525]">
           {CONNECTING_LABEL}
         </Text>
       </View>
@@ -129,22 +167,25 @@ export function ActiveCallScreen({
   }
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + 32 }]}>
-      <Text style={styles.title}>{IN_CALL_LABEL}</Text>
-      <Text testID="active-call-number" style={styles.number}>
+    <View
+      className="flex-1 items-center bg-[#fbfaff] px-6"
+      style={{ paddingTop: insets.top + 32 }}
+    >
+      <Text className="text-xl font-bold text-[#11181c]">{IN_CALL_LABEL}</Text>
+      <Text testID="active-call-number" className="mt-4 text-[30px] font-semibold text-[#11181c]">
         {activeCall.callerNumber}
       </Text>
-      <Text testID="active-call-duration" style={styles.duration}>
+      <Text testID="active-call-duration" className="mt-2 text-lg text-[#5b6472]">
         {formatElapsed(elapsed)}
       </Text>
 
       {manager.banner ? (
-        <Text testID="active-call-banner" style={styles.banner}>
+        <Text testID="active-call-banner" className="mt-4 px-6 text-center text-sm text-[#b42318]">
           {manager.banner}
         </Text>
       ) : null}
 
-      <View style={styles.controls}>
+      <View className="mt-12 flex-row gap-4">
         <Control
           testID="active-call-mute"
           label={manager.muteLabel}
@@ -170,9 +211,9 @@ export function ActiveCallScreen({
           testID="active-call-close-button"
           accessibilityRole="button"
           onPress={onClose}
-          style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
+          className="mt-10 rounded-2xl px-4 py-2.5 active:bg-[#efedf4]"
         >
-          <Text style={styles.closeLabel}>{CLOSE_LABEL}</Text>
+          <Text className="text-[15px] font-semibold text-[#5b6472]">{CLOSE_LABEL}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -199,46 +240,17 @@ function Control({
       accessibilityState={{ selected: active }}
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.control,
-        active && styles.controlActive,
-        destructive && styles.controlDestructive,
-        pressed && styles.pressed,
-      ]}
+      className={`rounded-full px-5 py-4 active:opacity-70 ${
+        destructive ? 'bg-[#fee4e2]' : active ? 'bg-[#cfe0ff]' : 'bg-[#eef2f7]'
+      }`}
     >
-      <Text style={[styles.controlLabel, destructive && styles.controlLabelDestructive]}>
+      <Text
+        className={`text-[15px] font-semibold ${
+          destructive ? 'text-[#b42318]' : 'text-[#11181c]'
+        }`}
+      >
         {label}
       </Text>
     </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, alignItems: 'center', paddingTop: 64, backgroundColor: '#ffffff' },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  title: { fontSize: 20, fontWeight: '700', color: '#11181c' },
-  number: { fontSize: 30, fontWeight: '600', marginTop: 16, color: '#11181c', fontFamily: 'monospace' },
-  duration: { fontSize: 18, marginTop: 8, color: '#5b6472', fontFamily: 'monospace' },
-  banner: {
-    fontSize: 14,
-    color: '#b42318',
-    marginTop: 16,
-    textAlign: 'center',
-    paddingHorizontal: 24,
-  },
-  controls: { flexDirection: 'row', marginTop: 48, gap: 16 },
-  control: {
-    paddingVertical: 16,
-    paddingHorizontal: 22,
-    borderRadius: 999,
-    backgroundColor: '#eef2f7',
-  },
-  controlActive: { backgroundColor: '#cfe0ff' },
-  controlDestructive: { backgroundColor: '#fee4e2' },
-  controlLabel: { fontSize: 15, fontWeight: '600', color: '#11181c' },
-  controlLabelDestructive: { color: '#b42318' },
-  pressed: { opacity: 0.7 },
-  closeButton: { marginTop: 40, paddingVertical: 10, paddingHorizontal: 18 },
-  closeLabel: { fontSize: 15, color: '#5b6472', fontWeight: '600' },
-  error: { fontSize: 15, color: '#b42318', textAlign: 'center' },
-});

@@ -1,7 +1,16 @@
 import { DeviceTokenSync } from './device-token.service';
 
-/** Drains the microtask queue so `start()`'s fire-and-forget chain settles. */
-const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/**
+ * Drains the microtask queue so `start()`'s fire-and-forget chain settles.
+ * Deliberately timer-free: a `setTimeout`-based flush deadlocks under
+ * `jest.useFakeTimers()` and the leaked fake-timer state cascades into the
+ * following tests.
+ */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) {
+    await Promise.resolve();
+  }
+};
 
 function harness(options: { token?: string | null; rejectGet?: boolean } = {}) {
   const listeners: ((token: string) => void)[] = [];
@@ -56,40 +65,96 @@ describe('DeviceTokenSync (Spec 009 RF-13, RF-16)', () => {
   });
 
   it('waits for a token rather than failing when none is available yet', async () => {
-    const { sync, api, messaging } = harness({ token: null });
+    jest.useFakeTimers();
+    try {
+      const { sync, api, messaging } = harness({ token: null });
 
-    sync.start();
-    await flush();
-    await flush();
+      sync.start();
+      await flush();
+      // The full retry budget is spent, then the rotation watch is set.
+      await jest.advanceTimersByTimeAsync(16_000);
 
-    expect(api.registerDeviceToken).not.toHaveBeenCalled();
-    // Still watching: a token can appear later (permission granted, Play updated).
-    expect(messaging.onTokenRefresh).toHaveBeenCalledTimes(1);
+      expect(api.registerDeviceToken).not.toHaveBeenCalled();
+      // Still watching: a token can appear later (permission granted, Play updated).
+      expect(messaging.onTokenRefresh).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('survives a getToken rejection without registering or throwing', async () => {
-    const { sync, api } = harness({ rejectGet: true });
+    jest.useFakeTimers();
+    try {
+      const { sync, api, messaging } = harness({ rejectGet: true });
 
-    expect(() => sync.start()).not.toThrow();
-    await flush();
-    await flush();
+      expect(() => sync.start()).not.toThrow();
+      await jest.advanceTimersByTimeAsync(16_000);
 
-    expect(api.registerDeviceToken).not.toHaveBeenCalled();
+      expect(api.registerDeviceToken).not.toHaveBeenCalled();
+      expect(messaging.onTokenRefresh).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
-  it('never rejects on a failed registration', async () => {
-    const { sync, api } = harness();
-    api.registerDeviceToken.mockRejectedValue(new Error('network down'));
+  it('retries a failed getToken until the token becomes available (dev cold start)', async () => {
+    jest.useFakeTimers();
+    try {
+      const { sync, api, messaging } = harness({ token: null });
+      let reads = 0;
+      (messaging.getToken as jest.Mock).mockImplementation(async () => {
+        reads += 1;
+        if (reads === 1) {
+          throw new Error('Play Services not ready');
+        }
+        return 'device-token-abc';
+      });
 
-    sync.start();
-    await flush();
-    await flush();
-    await flush();
-    // The failure is swallowed; a broken push must not surface as an app error.
-    expect(api.registerDeviceToken).toHaveBeenCalled();
+      sync.start();
+      await flush();
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(api.registerDeviceToken).toHaveBeenCalledWith('access-token', 'device-token-abc');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
-  it('unsubscribes and forgets the token server-side on stop (RF-16)', async () => {
+  it('never rejects on a failed registration and re-attempts within the budget', async () => {
+    jest.useFakeTimers();
+    try {
+      const { sync, api } = harness();
+      api.registerDeviceToken.mockRejectedValue(new Error('network down'));
+
+      sync.start();
+      await jest.advanceTimersByTimeAsync(16_000);
+
+      // Bounded: 5 attempts at most (1 s, 2 s, 4 s, 8 s backoff in between).
+      expect(api.registerDeviceToken).toHaveBeenCalledTimes(5);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('registers as soon as a retrying PATCH finally succeeds', async () => {
+    jest.useFakeTimers();
+    try {
+      const { sync, api } = harness();
+      api.registerDeviceToken
+        .mockRejectedValueOnce(new Error('network blip'))
+        .mockResolvedValueOnce(undefined);
+
+      sync.start();
+      await flush();
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(api.registerDeviceToken).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('unsubscribes on stop without forgetting the server-side token', async () => {
     const { sync, api, unsubscribe } = harness();
 
     sync.start();
@@ -97,6 +162,19 @@ describe('DeviceTokenSync (Spec 009 RF-13, RF-16)', () => {
     await flush();
 
     await sync.stop();
+
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(api.clearDeviceToken).not.toHaveBeenCalled();
+  });
+
+  it('forgets the token server-side only on explicit sign-out (RF-16)', async () => {
+    const { sync, api, unsubscribe } = harness();
+
+    sync.start();
+    await flush();
+    await flush();
+
+    await sync.forget();
 
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(api.clearDeviceToken).toHaveBeenCalledWith('access-token');
@@ -130,13 +208,13 @@ describe('DeviceTokenSync (Spec 009 RF-13, RF-16)', () => {
     expect(messaging.onTokenRefresh).not.toHaveBeenCalled();
   });
 
-  it('does not let a throwing unsubscribe stop the server-side clear', async () => {
+  it('does not let a throwing unsubscribe stop the server-side clear on forget', async () => {
     const { sync, api } = harness();
     (sync as unknown as { unsubscribe: () => void }).unsubscribe = () => {
       throw new Error('unsubscribe failed');
     };
 
-    await expect(sync.stop()).resolves.toBeUndefined();
+    await expect(sync.forget()).resolves.toBeUndefined();
     expect(api.clearDeviceToken).toHaveBeenCalledWith('access-token');
   });
 });

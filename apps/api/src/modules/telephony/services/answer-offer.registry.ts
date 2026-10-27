@@ -55,6 +55,10 @@ export interface CreateAnswerOfferInput {
   callControlId: string;
   userId: number;
   originNumber: string;
+  /** Caller identity (Spec 016), optional. */
+  callerIdentity?: import('@moshimoshi/shared').CallerIdentity;
+  /** Spec 018: advisory name-match result. */
+  nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
   /** Defaults to now. */
   offeredAt?: Date;
   /** Defaults to `offeredAt + ANSWER_OFFER_DEADLINE_MS`. */
@@ -113,6 +117,8 @@ export class AnswerOfferRegistry extends EventEmitter implements OnModuleDestroy
       offeredAt: offeredAt.toISOString(),
       deadlineAt: deadlineAt.toISOString(),
       state: 'offered',
+      callerIdentity: input.callerIdentity,
+      nameMatch: input.nameMatch,
     };
 
     const delayMs = Math.max(0, deadlineAt.getTime() - offeredAt.getTime());
