@@ -25,6 +25,9 @@ export type {
 
 export type { ApiResponse } from './api/response';
 
+/** The signed-in account's public profile, returned by `GET /users/me`. */
+export type { UserProfile, UserProfileUpdate } from './user/profile';
+
 export type { EphemeralTelephonyToken } from './telephony/token';
 
 /** Spec 008 RF-1: the per-user realtime channel path, shared by both platforms. */
@@ -47,3 +50,48 @@ export type {
   AnswerOfferState,
   AnswerAction,
 } from './call/answer-offer';
+
+/** Spec 015: the personal allow/block lists shared by the API and the device. */
+export {
+  MAX_PERSONAL_LIST_ENTRIES,
+  PERSONAL_LIST_ERROR_MESSAGES,
+  isPersonalListKind,
+  parseListNumber,
+} from './lists/personal-list';
+export type {
+  PersonalListEntry,
+  PersonalListErrorCode,
+  PersonalListKind,
+  ParsedListNumber,
+} from './lists/personal-list';
+
+/** Spec 015 RF-24: the keyed, non-reversible membership hash. */
+export {
+  derivePersonalListKey,
+  hashListedNumber,
+} from './lists/hash';
+
+/** Spec 016: caller identity, line type and preventive risk level. */
+export {
+  CARRIER_LABELS,
+  RISK_BAND_LOW_MAX,
+  RISK_BAND_MEDIUM_MAX,
+  RISK_LEVEL_LABELS,
+  clampRiskScore,
+  riskLevelFor,
+} from './identity/caller-identity';
+export type { CallerIdentity, CallerLineType, RiskLevel } from './identity/caller-identity';
+
+/** Spec 018: assistant screening, name verification and live transcription. */
+export {
+  ASSISTANT_NAME_GREETING,
+  ASSISTANT_REASON_GREETING,
+  NAME_MATCH_LABELS,
+  SCREENING_TRANSCRIPT_TYPE,
+  isScreeningUpdatePayload,
+} from './screening/assistant-screening';
+export type {
+  NameMatchResult,
+  ScreeningTranscriptFragment,
+  ScreeningUpdatePayload,
+} from './screening/assistant-screening';

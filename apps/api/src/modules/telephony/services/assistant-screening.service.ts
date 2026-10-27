@@ -1,0 +1,413 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+import {
+  ASSISTANT_NAME_GREETING,
+  ASSISTANT_REASON_GREETING,
+  SCREENING_TRANSCRIPT_TYPE,
+} from '@moshimoshi/shared';
+import type {
+  NameMatchResult,
+  ScreeningTranscriptFragment,
+  ScreeningUpdatePayload,
+} from '@moshimoshi/shared';
+
+import { PrismaService } from '../../../prisma/prisma.service';
+import { AnswerOfferService } from './answer-offer.service';
+import { TelnyxCallControlService } from './telnyx-call-control.service';
+
+/** Spec 018: the name/reason answer closes after this much silence. */
+export const SILENCE_WINDOW_MS = 5_000;
+
+/** Spec 018: no speech at all after a greeting drops the call. */
+export const PHANTOM_SILENCE_MS = 10_000;
+
+/** Spec 018: terminal status for a caller who never spoke to the assistant. */
+export const PHANTOM_SILENCE_STATUS = 'PHANTOM_SILENCE';
+
+/** Fallback when `call.speak.ended` is late or missing (observed in the wild). */
+export const SPEAK_END_FALLBACK_MS = 4_000;
+
+export interface ScreeningUpdatePort {
+  emitScreeningUpdate(userId: number, payload: ScreeningUpdatePayload): Promise<boolean>;
+}
+
+export const SCREENING_UPDATE_PORT = Symbol('SCREENING_UPDATE_PORT');
+
+type Phase = 'awaiting_name_speech' | 'name' | 'awaiting_reason_speech' | 'reason';
+
+interface ScreeningSession {
+  userId: number;
+  callId: number;
+  profileName: string;
+  phase: Phase;
+  nameText: string;
+  reasonText: string;
+  nameMatch: NameMatchResult;
+  fragments: ScreeningTranscriptFragment[];
+  sequence: number;
+  silenceTimer: NodeJS.Timeout | null;
+  phantomTimer: NodeJS.Timeout | null;
+  speakEndFallback: NodeJS.Timeout | null;
+}
+
+/** Lowercase, strip accents and punctuation, collapse whitespace. */
+export function normalizeSpokenName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Spec 018 RF-3, RF-4: advisory comparison of the spoken name against the
+ * recipient's profile name. A partial match (both tokens present) counts as a
+ * match; an empty transcript is `UNKNOWN`, never a silent rejection.
+ */
+export function compareNames(spoken: string, profileName: string): NameMatchResult {
+  const heard = normalizeSpokenName(spoken);
+  const expected = normalizeSpokenName(profileName);
+  if (heard.length === 0 || expected.length === 0) {
+    return 'UNKNOWN';
+  }
+  if (heard === expected) {
+    return 'MATCH';
+  }
+  const expectedTokens = expected.split(' ').filter((token) => token.length > 0);
+  const heardTokens = new Set(heard.split(' '));
+  return expectedTokens.every((token) => heardTokens.has(token)) ? 'MATCH' : 'MISMATCH';
+}
+
+/**
+ * Spec 018 Tasks 2–4: the assistant screening sequence.
+ *
+ * The greeting is Telnyx `speak`; the transcript is Telnyx `call.transcription`.
+ * The session is in memory because it lives for one call, like the offer
+ * registry. The user is notified after the name comparison, always, and the
+ * reason transcript is forwarded to the decision screen.
+ */
+@Injectable()
+export class AssistantScreeningService {
+  private readonly logger = new Logger(AssistantScreeningService.name);
+  private readonly sessions = new Map<string, ScreeningSession>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly callControl: TelnyxCallControlService,
+    private readonly answerOffer: AnswerOfferService,
+    @Inject(SCREENING_UPDATE_PORT) private readonly updates: ScreeningUpdatePort,
+    private readonly config: ConfigService,
+  ) {}
+
+  async start(callControlId: string, userId: number, callId: number): Promise<void> {
+    if (this.sessions.has(callControlId)) {
+      return;
+    }
+
+    const profileName = await this.profileNameFor(userId);
+    const session: ScreeningSession = {
+      userId,
+      callId,
+      profileName,
+      phase: 'awaiting_name_speech',
+      nameText: '',
+      reasonText: '',
+      nameMatch: 'UNKNOWN',
+      fragments: [],
+      sequence: 0,
+      silenceTimer: null,
+      phantomTimer: null,
+      speakEndFallback: null,
+    };
+    this.sessions.set(callControlId, session);
+
+    const transcriptionStarted = await this.callControl.startTranscription(callControlId);
+    this.logger.log(`Assistant screening started for ${callControlId} (user ${userId}).`);
+    if (!transcriptionStarted) {
+      this.logger.error(
+        `transcription_start was refused for ${callControlId}; no transcript will arrive.`,
+      );
+    }
+    const spoken = await this.callControl.speak(callControlId, ASSISTANT_NAME_GREETING);
+    if (!spoken) {
+      this.logger.warn(`Name greeting could not be spoken for ${callControlId}.`);
+      // No prompt means no answer to wait for; offer the call with UNKNOWN.
+      await this.finalizeName(callControlId, session);
+      return;
+    }
+    this.armPhantom(callControlId, session);
+    this.armSpeakEndFallback(callControlId, session);
+  }
+
+  /** `call.speak.ended`: the prompt finished, so the answer window can open. */
+  async handleSpeakEnded(callControlId: string): Promise<void> {
+    const session = this.sessions.get(callControlId);
+    if (!session) {
+      return;
+    }
+
+    this.clearSpeakEndFallback(session);
+    this.logger.log(`Speak ended for ${callControlId}; opening the ${session.phase} window.`);
+    if (session.phase === 'name' || session.phase === 'reason') {
+      // The fallback may have opened the window first; restart the silence
+      // budget from the real prompt end.
+      this.armPhantom(callControlId, session);
+      return;
+    }
+    this.openAnswerWindow(callControlId, session);
+  }
+
+  private openAnswerWindow(callControlId: string, session: ScreeningSession): void {
+    if (session.phase === 'awaiting_name_speech') {
+      session.phase = 'name';
+      this.armPhantom(callControlId, session);
+      return;
+    }
+    if (session.phase === 'awaiting_reason_speech') {
+      session.phase = 'reason';
+      this.armPhantom(callControlId, session);
+    }
+  }
+
+  private armSpeakEndFallback(callControlId: string, session: ScreeningSession): void {
+    this.clearSpeakEndFallback(session);
+    session.speakEndFallback = setTimeout(() => {
+      session.speakEndFallback = null;
+      this.logger.warn(
+        `No call.speak.ended for ${callControlId}; opening the ${session.phase} window by fallback.`,
+      );
+      this.openAnswerWindow(callControlId, session);
+    }, SPEAK_END_FALLBACK_MS);
+    session.speakEndFallback.unref?.();
+  }
+
+  private clearSpeakEndFallback(session: ScreeningSession): void {
+    if (session.speakEndFallback) {
+      clearTimeout(session.speakEndFallback);
+      session.speakEndFallback = null;
+    }
+  }
+
+  /** `call.transcription`: append, broadcast, and reset the silence window. */
+  async handleTranscription(
+    callControlId: string,
+    text: string,
+    isFinal: boolean,
+  ): Promise<void> {
+    const session = this.sessions.get(callControlId);
+    if (!session || text.trim().length === 0) {
+      return;
+    }
+    if (session.phase !== 'name' && session.phase !== 'reason') {
+      this.logger.warn(
+        `Transcription for ${callControlId} dropped: phase ${session.phase} has no open window.`,
+      );
+      return;
+    }
+
+    this.logger.log(
+      `Transcription for ${callControlId} (phase ${session.phase}): ${text}`,
+    );
+
+    if (session.phase === 'name') {
+      session.nameText = `${session.nameText} ${text}`.trim();
+    } else {
+      session.reasonText = `${session.reasonText} ${text}`.trim();
+    }
+
+    const fragment: ScreeningTranscriptFragment = { text: text.trim(), sequence: session.sequence++ };
+    session.fragments.push(fragment);
+    await this.broadcast(callControlId, session);
+
+    this.clearSilence(session);
+    session.silenceTimer = setTimeout(() => {
+      void this.onSilence(callControlId);
+    }, this.silenceWindowMs());
+    session.silenceTimer.unref?.();
+
+    if (isFinal && session.phase === 'reason') {
+      // A final reason fragment still waits for the silence window so a pause
+      // mid-sentence is not mistaken for the end of the answer.
+    }
+  }
+
+  /** Caller hung up or the user took over: release the session and its timers. */
+  handleHangup(callControlId: string): void {
+    const session = this.sessions.get(callControlId);
+    if (!session) {
+      return;
+    }
+    this.clearTimers(session);
+    this.sessions.delete(callControlId);
+  }
+
+  private async onSilence(callControlId: string): Promise<void> {
+    const session = this.sessions.get(callControlId);
+    if (!session) {
+      return;
+    }
+    session.silenceTimer = null;
+
+    if (session.phase === 'name') {
+      await this.finalizeName(callControlId, session);
+    }
+  }
+
+  private async finalizeName(
+    callControlId: string,
+    session: ScreeningSession,
+  ): Promise<void> {
+    if (session.phase === 'awaiting_reason_speech' || session.phase === 'reason') {
+      return;
+    }
+
+    this.clearTimers(session);
+    session.nameMatch = compareNames(session.nameText, session.profileName);
+    session.phase = 'awaiting_reason_speech';
+    this.logger.log(
+      `Name comparison for ${callControlId}: "${session.nameText}" vs "${session.profileName}" -> ${session.nameMatch}`,
+    );
+
+    // Spec 018 decision B: notify the user on MATCH, MISMATCH and UNKNOWN.
+    await this.answerOffer.beginScreening({
+      callControlId,
+      userId: session.userId,
+      reason: 'analysis_window_elapsed',
+      nameMatch: session.nameMatch,
+      audioFrames: [],
+    });
+    await this.broadcast(callControlId, session);
+
+    const spoken = await this.callControl.speak(callControlId, ASSISTANT_REASON_GREETING);
+    if (!spoken) {
+      return;
+    }
+    this.armPhantom(callControlId, session);
+    this.armSpeakEndFallback(callControlId, session);
+  }
+
+  private async broadcast(
+    callControlId: string,
+    session: ScreeningSession,
+  ): Promise<void> {
+    const payload: ScreeningUpdatePayload = {
+      type: SCREENING_TRANSCRIPT_TYPE,
+      callControlId,
+      nameMatch: session.nameMatch,
+      fragments: [...session.fragments],
+    };
+    try {
+      await this.updates.emitScreeningUpdate(session.userId, payload);
+    } catch (error) {
+      this.logger.debug(
+        `Screening update could not be delivered for ${callControlId}: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  private armPhantom(callControlId: string, session: ScreeningSession): void {
+    if (session.phantomTimer) {
+      clearTimeout(session.phantomTimer);
+    }
+    session.phantomTimer = setTimeout(() => {
+      void this.onPhantomSilence(callControlId);
+    }, this.phantomSilenceMs());
+    session.phantomTimer.unref?.();
+  }
+
+  private async onPhantomSilence(callControlId: string): Promise<void> {
+    const session = this.sessions.get(callControlId);
+    if (!session) {
+      return;
+    }
+    session.phantomTimer = null;
+
+    const spokeInPhase =
+      session.phase === 'name'
+        ? session.nameText.length > 0
+        : session.reasonText.length > 0;
+    if (spokeInPhase) {
+      return;
+    }
+
+    this.logger.log(`Phantom silence on ${callControlId}; dropping the screening call.`);
+    this.clearTimers(session);
+    this.sessions.delete(callControlId);
+    await this.recordPhantomSilence(session.callId);
+    await this.callControl.stopTranscription(callControlId).catch(() => undefined);
+    await this.callControl.hangupCall(callControlId);
+  }
+
+  /**
+   * Writes the terminal status before hanging up so the generic hangup handler
+   * cannot rewrite the call as COMPLETED (Spec 018). Only a non-terminal row is
+   * touched, so a verdict written by another stage wins.
+   */
+  private async recordPhantomSilence(callId: number): Promise<void> {
+    try {
+      await this.prisma.call.updateMany({
+        where: {
+          call_id: callId,
+          final_status: { in: ['RINGING', 'FORWARDED_SCREENING'] },
+        },
+        data: {
+          final_status: PHANTOM_SILENCE_STATUS,
+          ended_at: new Date(),
+          duration_seconds: 0,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not record phantom silence for call ${callId}: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  private clearSilence(session: ScreeningSession): void {
+    if (session.silenceTimer) {
+      clearTimeout(session.silenceTimer);
+      session.silenceTimer = null;
+    }
+  }
+
+  private clearTimers(session: ScreeningSession): void {
+    this.clearSilence(session);
+    this.clearSpeakEndFallback(session);
+    if (session.phantomTimer) {
+      clearTimeout(session.phantomTimer);
+      session.phantomTimer = null;
+    }
+  }
+
+  private silenceWindowMs(): number {
+    return this.positiveInt('TELNYX_NAME_SILENCE_MS', SILENCE_WINDOW_MS);
+  }
+
+  private phantomSilenceMs(): number {
+    return this.positiveInt('TELNYX_PHANTOM_SILENCE_MS', PHANTOM_SILENCE_MS);
+  }
+
+  private positiveInt(key: string, fallback: number): number {
+    const raw = this.config.get<string>(key);
+    if (raw === undefined || raw === null || raw.trim() === '') {
+      return fallback;
+    }
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  }
+
+  private async profileNameFor(userId: number): Promise<string> {
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { user_id: userId },
+        select: { first_name: true, last_name: true },
+      });
+      return `${user?.first_name ?? ''} ${user?.last_name ?? ''}`.trim();
+    } catch {
+      return '';
+    }
+  }
+}
