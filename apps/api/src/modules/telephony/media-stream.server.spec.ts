@@ -267,19 +267,35 @@ describe('media-stream.server', () => {
       expect(streaming.attachSocket).not.toHaveBeenCalled();
     });
 
-    it('delivers a decoded media payload to the transport', () => {
+    it('decodes a G.711 media payload to canonical 16 kHz PCM for the transport', () => {
       const { server, streaming } = createHarness();
       const socket = new FakeWebSocket();
       server.handleConnection(socket.asWebSocket(), request());
-      socket.emit('message', startFrame('call-1'));
+      socket.emit('message', startFrame('call-1', { encoding: 'PCMU', sample_rate: 8000 }));
 
       const transport = streaming.attachSocket.mock.calls[0][1] as WebSocketMediaSocket;
       const deliver = jest.spyOn(transport, 'deliver');
 
-      const payload = Buffer.from([9, 8, 7]).toString('base64');
+      // 0xFF is mu-law digital silence: two bytes -> two samples -> four after
+      // the 2x upsample -> eight zero bytes.
+      const payload = Buffer.from([0xff, 0xff]).toString('base64');
       socket.emit('message', mediaFrame(payload));
 
-      expect(deliver).toHaveBeenCalledWith(Buffer.from([9, 8, 7]));
+      expect(deliver).toHaveBeenCalledWith(Buffer.alloc(8));
+    });
+
+    it('delivers silence for a codec the decoder does not understand', () => {
+      const { server, streaming } = createHarness();
+      const socket = new FakeWebSocket();
+      server.handleConnection(socket.asWebSocket(), request());
+      socket.emit('message', startFrame('call-1', { encoding: 'G722', sample_rate: 8000 }));
+
+      const transport = streaming.attachSocket.mock.calls[0][1] as WebSocketMediaSocket;
+      const deliver = jest.spyOn(transport, 'deliver');
+
+      socket.emit('message', mediaFrame(Buffer.from([1, 2, 3]).toString('base64')));
+
+      expect(deliver).toHaveBeenCalledWith(Buffer.alloc(0));
     });
 
     it('delivers an empty buffer when a media frame carries no payload', () => {

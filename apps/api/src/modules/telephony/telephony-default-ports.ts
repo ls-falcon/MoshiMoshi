@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 
 import { BuildTakeoverPushPayload } from './services/takeover-notification.service';
 import type { TakeoverPushPayload } from './services/takeover-notification.service';
-import type { EphemeralTokenGuard } from './services/voice-bridge.service';
 
 /**
  * Default ports for the Spec 008 integrations whose native and network
@@ -49,29 +48,10 @@ export class LoggingTakeoverPushService {
  * **not** verify the signature: that is Telnyx's job at the WebRTC handshake, and
  * duplicating verification here would require shipping the signing material to
  * this process, which is exactly what RF-4 forbids.
+ *
+ * Retired with the Spec 014 backend-dialled device leg: the Answer action no
+ * longer carries a client token for the backend to pre-validate. Kept out of the
+ * module because the realtime path already verifies its own credentials.
  */
-@Injectable()
-export class ShapeOnlyEphemeralTokenGuard implements EphemeralTokenGuard {
-  validate(token: string): { valid: true } | { valid: false; reason: string } {
-    const segments = token.split('.');
-    if (segments.length !== 3 || segments.some((segment) => segment.length === 0)) {
-      return { valid: false, reason: 'malformed' };
-    }
-
-    try {
-      const payload = JSON.parse(
-        Buffer.from(segments[1], 'base64url').toString('utf8'),
-      ) as { exp?: number };
-      if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
-        return { valid: false, reason: 'expired' };
-      }
-    } catch {
-      // An opaque token with no readable claims is passed through; Telnyx
-      // remains the authority on validity.
-    }
-
-    return { valid: true };
-  }
-}
 
 export { BuildTakeoverPushPayload };

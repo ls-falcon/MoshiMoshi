@@ -63,6 +63,23 @@ class FakeTelnyxCallControl {
   async hangupCall(): Promise<boolean> {
     return true;
   }
+
+  // Spec 009 RF-1: the answered call also starts the ringback tone, so playback
+  // must exist. Like the methods above, a missing one would surface as an
+  // `outcome: "error"` acknowledgement instead of the expected "processed".
+  readonly playbacks: Array<{ callControlId: string; url: string }> = [];
+
+  async startPlayback(
+    callControlId: string,
+    options: { audioUrl: string },
+  ): Promise<boolean> {
+    this.playbacks.push({ callControlId, url: options.audioUrl });
+    return true;
+  }
+
+  async stopPlayback(): Promise<boolean> {
+    return true;
+  }
 }
 
 interface EnvelopeOptions {

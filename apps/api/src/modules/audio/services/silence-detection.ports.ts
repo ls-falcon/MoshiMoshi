@@ -24,8 +24,16 @@ export const PHANTOM_SILENCE_STATUS = 'PHANTOM_SILENCE';
 /** Terminal status for a call the far end dropped before speaking (RF-8). */
 export const CALLER_ABANDONED_STATUS = 'CALLER_ABANDONED';
 
-/** Exact silence budget in milliseconds (RF-3, RF-10). */
-export const SILENCE_THRESHOLD_MS = 2500;
+/**
+ * Exact silence budget in milliseconds (RF-3, RF-10).
+ *
+ * Temporarily raised from 2500 ms to 10 s for manual testing on a physical
+ * phone: at 2.5 s the gate terminated a real call before the human on the other
+ * end had finished saying "hello", so the offer never surfaced and no
+ * notification was produced. The spec value is restored before release — this is
+ * not a settled requirement, and the 2.5 s budget is what RF-10 tests.
+ */
+export const SILENCE_THRESHOLD_MS = 10_000;
 
 export interface IncomingCallAlert {
   callControlId: string;

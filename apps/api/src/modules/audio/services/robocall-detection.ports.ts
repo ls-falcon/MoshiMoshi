@@ -33,6 +33,8 @@ export interface ScreeningHandoff {
    * audio being unanalysable (RF-7).
    */
   reason: 'analysis_window_elapsed' | 'unanalysable_audio';
+  /** Spec 018: the assistant's advisory name comparison, when it ran. */
+  nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
   /** Speech captured during analysis, released once the hand-off is queued. */
   audioFrames: Buffer[];
 }

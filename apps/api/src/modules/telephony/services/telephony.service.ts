@@ -82,6 +82,10 @@ export class TelephonyService {
         token: issued.token,
         expiresAt: issued.expiresAt.toISOString(),
         virtualNumber: user.telnyx_number,
+        // The client dials its own credential's SIP identity to place its
+        // bridgeable leg (Spec 014 RF-4). It is the address the issued token
+        // registers with, so it is not a master credential (RF-2, RF-3).
+        sipUsername: issued.sipUsername ?? '',
       },
       message: TELEPHONY_TOKEN_SUCCESS_MESSAGE,
     };

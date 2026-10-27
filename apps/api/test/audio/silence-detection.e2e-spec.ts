@@ -12,6 +12,7 @@ import { PrismaService } from '../../src/prisma/prisma.service';
 import {
   CALL_ALERT_PORT,
   ROBOCALL_HANDOFF_PORT,
+  SILENCE_THRESHOLD_MS,
   SilenceDetectionService,
 } from '../../src/modules/audio/services/silence-detection.service';
 import type {
@@ -36,11 +37,12 @@ import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
  * Call Control API, the user alert channel, and robocall analysis are the only
  * boundaries replaced.
  *
- * Unlike the unit suite, the 2.5 s threshold is measured with **real** timers
+ * Unlike the unit suite, the silence budget is measured with **real** timers
  * rather than fake ones. Faking timers here would mean stubbing the very clock the
  * requirement is written against, and a green test would prove nothing about
- * elapsed time. The cost is that this file waits about 2.6 s for the termination
- * assertions, which is an acceptable trade for an end-to-end guarantee.
+ * elapsed time. The cost is that this file waits out the whole
+ * {@link SILENCE_THRESHOLD_MS} for the termination assertions, which is an
+ * acceptable trade for an end-to-end guarantee.
  */
 
 const WEBHOOK = '/webhooks/telnyx/call-control';
@@ -49,8 +51,12 @@ const VIRTUAL_NUMBER = '+18005550100';
 const ORIGIN_NUMBER = '+51999999999';
 const SAMPLE_RATE = 16000;
 
-/** Comfortably past the 2,500 ms threshold (RF-10). */
-const SETTLE_MS = 2600;
+/** Comfortably past the silence threshold (RF-10). */
+const SETTLE_MS = SILENCE_THRESHOLD_MS + 600;
+
+// Real timers, and a budget that is now 10 s for manual on-device testing, so
+// the default 5 s per-test timeout no longer covers a termination assertion.
+jest.setTimeout(SILENCE_THRESHOLD_MS + 20_000);
 
 class FakeCallControl {
   readonly answers: string[] = [];

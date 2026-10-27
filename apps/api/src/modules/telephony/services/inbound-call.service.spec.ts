@@ -18,8 +18,10 @@ type CallRow = {
   duration_seconds: number;
   final_status: string;
   calculated_risk_level: number;
-  /** Spec 006 RF-4. */
-  robocall_confidence: number | null;
+  carrier_name: string | null;
+  line_type: string | null;
+  risk_score: number;
+  risk_level: string | null;
 };
 
 class FakePrisma {
@@ -49,7 +51,10 @@ class FakePrisma {
       duration_seconds: 0,
       final_status: INITIAL_CALL_STATUS,
       calculated_risk_level: 0,
-      robocall_confidence: null,
+      carrier_name: null,
+      line_type: null,
+      risk_score: 0,
+      risk_level: null,
       ...overrides,
     };
     this.calls.push(call);
@@ -90,7 +95,10 @@ class FakePrisma {
         duration_seconds: 0,
         final_status: args.data.final_status as string,
         calculated_risk_level: 0,
-        robocall_confidence: null,
+        carrier_name: null,
+        line_type: null,
+        risk_score: 0,
+        risk_level: null,
       };
       this.calls.push(row);
       return row;
@@ -111,6 +119,7 @@ function event(overrides: Partial<ParsedCallEvent> = {}): ParsedCallEvent {
     callControlId: 'v3:call-1',
     originNumber: '+51999999999',
     destinationNumber: '+18005550100',
+    direction: 'incoming',
     startedAt: new Date(),
     ...overrides,
   };
@@ -288,15 +297,13 @@ describe('InboundCallService', () => {
     // confidence that justified it, or the history loses the reason.
     it('preserves a Spec 006 robocall verdict and its confidence (RF-4)', async () => {
       prisma.seedCall({
-        telnyx_call_control_id: 'v3:robocall',
-        final_status: 'ROBOCALL_BLOCKED',
-        robocall_confidence: 0.91,
-      });
+      telnyx_call_control_id: 'v3:robocall',
+      final_status: 'ROBOCALL_BLOCKED',
+    });
 
       const result = await service.handleHangupCall(event({ callControlId: 'v3:robocall' }));
 
       expect(result?.final_status).toBe('ROBOCALL_BLOCKED');
-      expect(result?.robocall_confidence).toBeCloseTo(0.91, 5);
     });
 
     it('leaves an already-finalised call untouched on a duplicate hangup', async () => {

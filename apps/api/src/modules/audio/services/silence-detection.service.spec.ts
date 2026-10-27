@@ -141,7 +141,7 @@ describe('SilenceDetectionService (Spec 005 RF-3, RF-4, RF-5, RF-6, RF-7, RF-8)'
   });
 
   describe('silence threshold (RF-3, RF-10)', () => {
-    it('hangs up at exactly 2,500 ms of silence', async () => {
+    it('hangs up at exactly SILENCE_THRESHOLD_MS of silence', async () => {
       await startStream(h, CALL_A);
       feedSilence(h.bus, CALL_A, 125);
 
@@ -153,8 +153,12 @@ describe('SilenceDetectionService (Spec 005 RF-3, RF-4, RF-5, RF-6, RF-7, RF-8)'
       expect(h.callControl.hangupCall).toHaveBeenCalledWith(CALL_A);
     });
 
-    it('exposes the threshold as 2500 ms (RF-10)', () => {
-      expect(SILENCE_THRESHOLD_MS).toBe(2500);
+    // RF-10 specifies 2,500 ms. That budget is temporarily 10 s for manual
+    // on-device testing (see the constant's comment); this assertion pins the
+    // value that is actually in force so the change stays deliberate and visible,
+    // and must go back to 2500 before release.
+    it('exposes the threshold as 10,000 ms (temporary manual-testing budget)', () => {
+      expect(SILENCE_THRESHOLD_MS).toBe(10_000);
     });
 
     it('does not hang up before the threshold', async () => {
@@ -212,7 +216,7 @@ describe('SilenceDetectionService (Spec 005 RF-3, RF-4, RF-5, RF-6, RF-7, RF-8)'
       expect(PHANTOM_SILENCE_STATUS).toBe('PHANTOM_SILENCE');
     });
 
-    it('records a duration within 3 seconds (completion criteria)', async () => {
+    it('records a duration bounded by the silence budget', async () => {
       await startStream(h, CALL_A);
       feedSilence(h.bus, CALL_A, 125);
       await jest.advanceTimersByTimeAsync(SILENCE_THRESHOLD_MS);
@@ -220,7 +224,12 @@ describe('SilenceDetectionService (Spec 005 RF-3, RF-4, RF-5, RF-6, RF-7, RF-8)'
       const update = h.calls.update.mock.calls.at(-1)?.[0] as {
         data: { duration_seconds: number; ended_at: Date };
       };
-      expect(update.data.duration_seconds).toBeLessThanOrEqual(3);
+      // At RF-10's 2,500 ms budget this is the 3-second completion criterion.
+      // Expressed against the constant so the temporary manual-testing budget
+      // does not turn the assertion into a lie.
+      expect(update.data.duration_seconds).toBeLessThanOrEqual(
+        Math.ceil(SILENCE_THRESHOLD_MS / 1000) + 1,
+      );
       expect(update.data.ended_at).toBeInstanceOf(Date);
     });
 

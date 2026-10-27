@@ -14,9 +14,27 @@ export const SUPPORTED_CALL_EVENTS = [
   'call.initiated',
   'call.answered',
   'call.hangup',
+  // Spec 018: the assistant's prompt finished playing, and a transcription
+  // fragment is available.
+  'call.speak.ended',
+  'call.transcription',
 ] as const;
 
 export type SupportedCallEvent = (typeof SUPPORTED_CALL_EVENTS)[number];
+
+/** Spec 018: one transcription fragment delivered by Telnyx. */
+export interface ParsedTranscription {
+  text: string;
+  confidence: number;
+  isFinal: boolean;
+}
+
+/**
+ * Telnyx `payload.direction`, normalized. `unknown` covers a missing or
+ * unexpected value so a payload without the field behaves exactly as before
+ * (fails open toward ingestion); only an explicit `outgoing` is ever dropped.
+ */
+export type CallEventDirection = 'incoming' | 'outgoing' | 'unknown';
 
 /**
  * Tokens Telnyx (and carriers) use to report an unavailable caller id. Compared
@@ -41,7 +59,11 @@ export interface ParsedCallEvent {
   originNumber: string;
   /** Strict E.164, or `''` when the destination is absent/unnormalizable. */
   destinationNumber: string;
+  /** Telnyx leg direction (Spec 014: the device's own leg is `outgoing`). */
+  direction: CallEventDirection;
   startedAt: Date;
+  /** Spec 018: present only for `call.transcription`. */
+  transcription?: ParsedTranscription;
 }
 
 interface TelnyxCallControlEnvelope {
@@ -53,6 +75,12 @@ interface TelnyxCallControlEnvelope {
       from?: unknown;
       to?: unknown;
       start_time?: unknown;
+      direction?: unknown;
+      transcription_data?: {
+        transcript?: unknown;
+        confidence?: unknown;
+        is_final?: unknown;
+      };
     };
   };
 }
@@ -92,10 +120,35 @@ export class CallEventParserService {
       callControlId,
       originNumber: this.normalizeOrigin(payload.from),
       destinationNumber: this.normalizeDestination(payload.to),
+      direction: this.parseDirection(payload.direction),
       startedAt: this.parseTimestamp(
         payload.start_time ?? data.occurred_at,
       ),
+      transcription: this.parseTranscription(payload.transcription_data),
     };
+  }
+
+  private parseTranscription(
+    raw: { transcript?: unknown; confidence?: unknown; is_final?: unknown } | undefined,
+  ): ParsedTranscription | undefined {
+    if (!raw || typeof raw.transcript !== 'string') {
+      return undefined;
+    }
+    return {
+      text: raw.transcript,
+      confidence: typeof raw.confidence === 'number' ? raw.confidence : 0,
+      isFinal: raw.is_final === true,
+    };
+  }
+
+  private parseDirection(raw: unknown): CallEventDirection {
+    if (raw === 'incoming') {
+      return 'incoming';
+    }
+    if (raw === 'outgoing') {
+      return 'outgoing';
+    }
+    return 'unknown';
   }
 
   /**

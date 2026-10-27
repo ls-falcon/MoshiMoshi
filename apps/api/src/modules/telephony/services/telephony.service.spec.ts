@@ -18,6 +18,7 @@ import { TOKEN_REQUEST_LIMIT, TelephonyRateLimiterService } from './telephony-ra
 
 const VIRTUAL_NUMBER = '+18005550100';
 const CREDENTIAL_ID = 'cred-uuid-9876';
+const SIP_USERNAME = 'gencred-test-42';
 const COMMUNICATION_TOKEN = 'eyJhbGciOiJIUzUxMiJ9.payload.signature';
 
 describe('TelephonyService', () => {
@@ -35,6 +36,7 @@ describe('TelephonyService', () => {
       token: COMMUNICATION_TOKEN,
       credentialId: CREDENTIAL_ID,
       expiresAt: new Date('2026-01-01T01:00:00.000Z'),
+      sipUsername: SIP_USERNAME,
     };
 
     prisma = {
@@ -72,6 +74,7 @@ describe('TelephonyService', () => {
       token: COMMUNICATION_TOKEN,
       expiresAt: '2026-01-01T01:00:00.000Z',
       virtualNumber: VIRTUAL_NUMBER,
+      sipUsername: SIP_USERNAME,
     });
     expect(response.message).toMatch(/token de telefonía/i);
 
@@ -85,7 +88,13 @@ describe('TelephonyService', () => {
 
     const response = await service.issueEphemeralToken(7);
 
-    expect(Object.keys(response.data).sort()).toEqual(['expiresAt', 'token', 'virtualNumber']);
+    expect(Object.keys(response.data).sort()).toEqual([
+      'expiresAt',
+      'sipUsername',
+      'token',
+      'virtualNumber',
+    ]);
+    expect(response.data.sipUsername).toBe(SIP_USERNAME);
     expect(JSON.stringify(response.data)).not.toContain(CREDENTIAL_ID);
   });
 

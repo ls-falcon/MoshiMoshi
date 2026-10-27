@@ -44,6 +44,7 @@ function event(callControlId: string): ParsedCallEvent {
     callControlId,
     originNumber: ORIGIN,
     destinationNumber: '', // resolved to the seeded recipient below
+    direction: 'incoming',
     startedAt: new Date(),
   };
 }

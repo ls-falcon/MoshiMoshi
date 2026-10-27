@@ -14,6 +14,7 @@ import type { RawData, WebSocket } from 'ws';
 
 import { CallStreamingService, MediaSocket } from './services/call-streaming.service';
 import { MEDIA_STREAM_PATH, MEDIA_STREAM_TOKEN_ENV } from './media-stream.constants';
+import { decodeMediaFrame, SUPPORTED_ENCODINGS } from './media-audio-codec';
 import { attachWebSocketUpgrade, upgradeRequestPath } from './ws-upgrade';
 import type { UpgradeListener } from './ws-upgrade';
 
@@ -114,6 +115,10 @@ export class WebSocketMediaSocket implements MediaSocket {
 interface ConnectionState {
   callControlId: string | null;
   transport: WebSocketMediaSocket | null;
+  /** `media_format.encoding` from the `start` frame, upper-cased. */
+  encoding: string;
+  /** `media_format.sample_rate` from the `start` frame, in Hz. */
+  sampleRate: number;
 }
 
 /**
@@ -129,14 +134,16 @@ interface ConnectionState {
  * keeps the transport self-contained.
  *
  * Telnyx opens this socket because `TelnyxCallControlService.startStreaming`
- * asked it to. This class owns exactly one concern: turning Telnyx's JSON frames
- * into the `Buffer` chunks {@link CallStreamingService} republishes as
- * `call:frame` events. It never interprets audio and never owns the call
- * lifecycle.
+ * asked it to. This class owns one concern: turning Telnyx's JSON frames into the
+ * canonical 16-bit PCM `Buffer` chunks {@link CallStreamingService} republishes as
+ * `call:frame` events. It normalizes the transport encoding (G.711 -> PCM) but
+ * never interprets the signal itself, and never owns the call lifecycle.
  *
  * Frames handled (media streaming v1):
- *   - `start`  - binds a session via `start.call_control_id`.
- *   - `media`  - `media.payload` is base64 of a raw RTP payload.
+ *   - `start`  - binds a session via `start.call_control_id`, and records the
+ *     `media_format` so `media` payloads can be decoded.
+ *   - `media`  - `media.payload` is base64 of a raw RTP payload; decoded here to
+ *     16-bit PCM at 16 kHz by {@link decodeMediaFrame}.
  *   - `stop`   - lifecycle only; the hangup webhook releases the session.
  *   - `connected`, `dtmf`, `mark`, `error` - no audio for the gate.
  */
@@ -207,7 +214,13 @@ export class MediaStreamServer implements OnApplicationBootstrap, OnModuleDestro
       return;
     }
 
-    this.connections.set(socket, { callControlId: null, transport: null });
+    this.connections.set(socket, {
+      callControlId: null,
+      transport: null,
+      // Telnyx's documented default when the format is not yet known.
+      encoding: 'PCMU',
+      sampleRate: 8000,
+    });
     socket.on('message', (raw: RawData) => this.onFrame(socket, raw));
     this.logger.debug('Telnyx media WebSocket connected.');
   }
@@ -255,7 +268,7 @@ export class MediaStreamServer implements OnApplicationBootstrap, OnModuleDestro
       return;
     }
 
-    this.warnOnUnexpectedFormat(frame.start?.media_format);
+    this.noteFormat(state, frame.start?.media_format);
 
     const transport = new WebSocketMediaSocket(socket);
     state.callControlId = callControlId;
@@ -279,29 +292,33 @@ export class MediaStreamServer implements OnApplicationBootstrap, OnModuleDestro
       return;
     }
 
-    state.transport.deliver(Buffer.from(payload, 'base64'));
+    // Decode the stream's codec (G.711 in practice) to canonical 16 kHz PCM, so
+    // every downstream frame is in the format the DSP decodes. An unsupported
+    // codec decodes to an empty buffer, which the gate reads as silence.
+    state.transport.deliver(
+      decodeMediaFrame(state.encoding, state.sampleRate, Buffer.from(payload, 'base64')),
+    );
   }
 
   /**
-   * Warns when Telnyx hands us a format the DSP cannot decode.
+   * Records the stream's codec so `media` payloads can be decoded, and reports a
+   * codec the DSP cannot decode.
    *
-   * `stream_codec: 'L16'` should deliver 16-bit linear PCM at 16 kHz, which is
-   * what {@link VadProcessorService} and the robocall DSP read. Anything else
-   * would be scored as noise, so this is reported loudly instead of failing
-   * quietly later.
+   * Inbound PSTN media is G.711 (PCMU/PCMA at 8 kHz): Telnyx only transcodes
+   * between those two, so `stream_codec: 'L16'` is not honoured and the call's
+   * own codec is streamed instead. {@link decodeMediaFrame} handles PCMU, PCMA
+   * and L16; anything else (G.722, OPUS, AMR-WB) is reported loudly and decoded
+   * to silence rather than scored as noise.
    */
-  private warnOnUnexpectedFormat(format?: TelnyxMediaFormat): void {
-    if (!format) {
-      return;
-    }
+  private noteFormat(state: ConnectionState, format?: TelnyxMediaFormat): void {
+    state.encoding = (format?.encoding ?? 'PCMU').toUpperCase();
+    state.sampleRate = format?.sample_rate ?? 8000;
 
-    const encoding = (format.encoding ?? '').toUpperCase();
-    const sampleRate = format.sample_rate ?? 0;
-    if (encoding !== 'L16' || sampleRate !== 16000) {
+    if (!SUPPORTED_ENCODINGS.has(state.encoding)) {
       this.logger.error(
-        `Media arrived as ${format.encoding ?? 'unknown'} @ ${sampleRate || '?'}Hz; ` +
-          'the silence gate decodes 16-bit PCM at 16 kHz (L16). ' +
-          'Check that Telnyx accepted stream_codec=L16.',
+        `Media arrived as ${state.encoding} @ ${state.sampleRate}Hz; ` +
+          'the silence gate can only decode PCMU, PCMA and L16, so frames are ' +
+          'treated as silence.',
       );
     }
   }

@@ -88,6 +88,13 @@ describe('CallEventParserService (Spec 004 RF-3, RF-4)', () => {
     expect(parsed.destinationNumber).toBe('+18005550100');
   });
 
+  it('normalizes the direction and treats a missing or unknown one as unknown (Spec 014)', () => {
+    expect(service.parse(envelope({ direction: 'incoming' })).direction).toBe('incoming');
+    expect(service.parse(envelope({ direction: 'outgoing' })).direction).toBe('outgoing');
+    expect(service.parse(envelope({ direction: 'sideways' })).direction).toBe('unknown');
+    expect(service.parse(envelope()).direction).toBe('unknown');
+  });
+
   it('flags an unsupported event type and still parses what it can', () => {
     const raw = envelope();
     raw.data.event_type = 'call.bridged';
@@ -165,6 +172,7 @@ describe('CallEventParserService (Spec 004 RF-3, RF-4)', () => {
       expect(parsed.originNumber).toBe('+12025550133');
       expect(parsed.destinationNumber).toBe('+12025550131');
       expect(parsed.originNumber).not.toBe(ANONYMOUS_ORIGIN);
+      expect(parsed.direction).toBe('incoming');
     });
 
     it('parses the published v2-prefixed and v3-prefixed call control ids', () => {
@@ -199,8 +207,31 @@ describe('CallEventParserService (Spec 004 RF-3, RF-4)', () => {
 
       expect(answeredEvent.supported).toBe(true);
       expect(hangupEvent.supported).toBe(true);
-      // A non-call-control event is acknowledged but not claimed as supported.
-      expect(speakEvent.supported).toBe(false);
+      // Spec 018: the assistant's prompt-ended event is now claimed.
+      expect(speakEvent.supported).toBe(true);
+    });
+
+    it('parses call.transcription data (Spec 018)', () => {
+      const parsed = service.parse({
+        data: {
+          event_type: 'call.transcription',
+          payload: {
+            call_control_id: 'v3:a',
+            transcription_data: {
+              transcript: 'hola, busco a ana',
+              confidence: 0.92,
+              is_final: true,
+            },
+          },
+        },
+      });
+
+      expect(parsed.supported).toBe(true);
+      expect(parsed.transcription).toEqual({
+        text: 'hola, busco a ana',
+        confidence: 0.92,
+        isFinal: true,
+      });
     });
 
     it('tolerates a payload with no start_time by falling back to occurred_at (RF-3)', () => {
