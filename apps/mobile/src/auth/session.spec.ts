@@ -7,6 +7,7 @@ import {
   loadSession,
   saveSession,
 } from './session';
+import { USER_ID_KEY } from '../services/storage/token-storage';
 
 jest.mock('expo-secure-store', () => ({
   setItemAsync: jest.fn(),
@@ -33,17 +34,19 @@ describe('session storage', () => {
     });
   });
 
-  it('writes both tokens to secure storage (RF-22)', async () => {
-    await saveSession({ accessToken: 'access', refreshToken: 'refresh' });
+  it('writes the user id and both tokens to secure storage (RF-22)', async () => {
+    await saveSession({ userId: 7, accessToken: 'access', refreshToken: 'refresh' });
 
+    expect(setItemAsync).toHaveBeenCalledWith(USER_ID_KEY, '7');
     expect(setItemAsync).toHaveBeenCalledWith(ACCESS_TOKEN_KEY, 'access');
     expect(setItemAsync).toHaveBeenCalledWith(REFRESH_TOKEN_KEY, 'refresh');
   });
 
   it('round-trips a saved session', async () => {
-    await saveSession({ accessToken: 'access', refreshToken: 'refresh' });
+    await saveSession({ userId: 7, accessToken: 'access', refreshToken: 'refresh' });
 
     await expect(loadSession()).resolves.toEqual({
+      userId: 7,
       accessToken: 'access',
       refreshToken: 'refresh',
     });
@@ -59,17 +62,29 @@ describe('session storage', () => {
     await expect(loadSession()).resolves.toBeNull();
   });
 
+  it('returns null when the user id is missing', async () => {
+    store.set(ACCESS_TOKEN_KEY, 'access');
+    store.set(REFRESH_TOKEN_KEY, 'refresh');
+
+    await expect(loadSession()).resolves.toBeNull();
+  });
+
   it('refuses to store an empty token', async () => {
-    await expect(saveSession({ accessToken: '', refreshToken: 'refresh' })).rejects.toThrow();
-    await expect(saveSession({ accessToken: 'access', refreshToken: '' })).rejects.toThrow();
+    await expect(
+      saveSession({ userId: 7, accessToken: '', refreshToken: 'refresh' }),
+    ).rejects.toThrow();
+    await expect(
+      saveSession({ userId: 7, accessToken: 'access', refreshToken: '' }),
+    ).rejects.toThrow();
     expect(setItemAsync).not.toHaveBeenCalled();
   });
 
-  it('deletes both tokens on clear', async () => {
-    await saveSession({ accessToken: 'access', refreshToken: 'refresh' });
+  it('deletes the user id and both tokens on clear', async () => {
+    await saveSession({ userId: 7, accessToken: 'access', refreshToken: 'refresh' });
 
     await clearSession();
 
+    expect(deleteItemAsync).toHaveBeenCalledWith(USER_ID_KEY);
     expect(deleteItemAsync).toHaveBeenCalledWith(ACCESS_TOKEN_KEY);
     expect(deleteItemAsync).toHaveBeenCalledWith(REFRESH_TOKEN_KEY);
     await expect(loadSession()).resolves.toBeNull();

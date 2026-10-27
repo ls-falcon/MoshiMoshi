@@ -4,6 +4,7 @@ import {
   clearTokens,
   getAccessToken,
   getRefreshToken,
+  getUserId,
   saveTokens,
 } from '../services/storage/token-storage';
 
@@ -18,28 +19,30 @@ import {
 export { ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY };
 
 export interface StoredSession {
+  userId: number;
   accessToken: string;
   refreshToken: string;
 }
 
-/** Persists both tokens. Refuses to write a partial session. */
+/** Persists the session credentials. Refuses to write a partial session. */
 export async function saveSession(session: StoredSession): Promise<void> {
   await saveTokens(session);
 }
 
-/** Returns the stored session, or `null` when either half is missing. */
+/** Returns the stored session, or `null` when any piece is missing. */
 export async function loadSession(): Promise<StoredSession | null> {
+  const userId = await getUserId();
   const accessToken = await getAccessToken();
   const refreshToken = await getRefreshToken();
 
-  if (!accessToken || !refreshToken) {
+  if (userId === null || !accessToken || !refreshToken) {
     return null;
   }
 
-  return { accessToken, refreshToken };
+  return { userId, accessToken, refreshToken };
 }
 
-/** Removes both tokens, for sign-out or a forced re-registration. */
+/** Removes all session credentials, for sign-out or a forced re-registration. */
 export async function clearSession(): Promise<void> {
   await clearTokens();
 }

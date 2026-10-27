@@ -61,6 +61,12 @@ const REFRESH_SUCCESS_MESSAGE = 'Sesión renovada correctamente.';
 const SIGN_OUT_SUCCESS_MESSAGE = 'Sesión cerrada correctamente.';
 
 export interface SessionTokens {
+  /**
+   * The account the session belongs to. Returned alongside the tokens so the
+   * client can key per-user local state (e.g. its cached profile) without
+   * decoding the access token.
+   */
+  userId: number;
   accessToken: string;
   refreshToken: string;
 }
@@ -152,7 +158,7 @@ export class AuthService {
       { secret, expiresIn: this.refreshTtl },
     );
 
-    return { accessToken, refreshToken };
+    return { userId: user.user_id, accessToken, refreshToken };
   }
 
   /**
@@ -219,7 +225,7 @@ export class AuthService {
 
     return {
       statusCode: 200,
-      data: { accessToken, refreshToken },
+      data: { userId: user.user_id, accessToken, refreshToken },
       message: SIGN_IN_SUCCESS_MESSAGE,
     };
   }
@@ -291,7 +297,7 @@ export class AuthService {
 
     return {
       statusCode: 200,
-      data: { accessToken, refreshToken: rotated.token },
+      data: { userId: user.user_id, accessToken, refreshToken: rotated.token },
       message: REFRESH_SUCCESS_MESSAGE,
     };
   }

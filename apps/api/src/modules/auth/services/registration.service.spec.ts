@@ -23,6 +23,8 @@ import { RegisterUserDto } from '../dto/register-user.dto';
 type UserRow = {
   user_id: number;
   email: string;
+  first_name: string;
+  last_name: string;
   destination_personal_number: string;
   password_hash: string;
   telnyx_number: string | null;
@@ -47,6 +49,8 @@ function makeUser(overrides: Partial<UserRow> = {}): UserRow {
   return {
     user_id: 1,
     email: 'user@example.com',
+    first_name: 'Ana',
+    last_name: 'Quispe',
     destination_personal_number: PHONE,
     password_hash: '$argon2id$hash',
     telnyx_number: null,
@@ -60,6 +64,8 @@ function makeUser(overrides: Partial<UserRow> = {}): UserRow {
 function dto(overrides: Partial<RegisterUserDto> = {}): RegisterUserDto {
   return {
     email: 'user@example.com',
+    firstName: 'Ana',
+    lastName: 'Quispe',
     password: 'correct horse battery',
     countryCode: 'PE',
     telephoneNumber: PHONE,
@@ -150,6 +156,8 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
         user: {
           userId: 1,
           email: 'user@example.com',
+          firstName: 'Ana',
+          lastName: 'Quispe',
           telnyxNumber: '+18005550100',
           isVerified: true,
         },
@@ -181,6 +189,20 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
       expect(passwordHasher.hashPassword).toHaveBeenCalledWith('plaintext-secret');
       expect(users[0].password_hash).toBe('$argon2id$hashed');
       expect(JSON.stringify(users[0])).not.toContain('plaintext-secret');
+    });
+
+    it('persists the first and last name (Spec 011 RF-2)', async () => {
+      const { service, users } = harness();
+
+      const result = await service.register(
+        dto({ firstName: 'María José', lastName: 'Quispe Ñaña' }),
+        IP,
+      );
+
+      expect(users[0].first_name).toBe('María José');
+      expect(users[0].last_name).toBe('Quispe Ñaña');
+      expect(result.data?.user.firstName).toBe('María José');
+      expect(result.data?.user.lastName).toBe('Quispe Ñaña');
     });
 
     it('returns a Spanish confirmation', async () => {

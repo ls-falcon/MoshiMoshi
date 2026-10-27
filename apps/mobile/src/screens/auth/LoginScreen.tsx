@@ -2,12 +2,11 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
-  ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { extractApiErrorMessage, extractApiStatus, loginAccount } from '../../api/auth';
@@ -19,12 +18,9 @@ import { validateLoginInput } from './loginValidation';
 import type { LoginErrors } from './loginValidation';
 
 /**
- * Sign-in screen (RF-15, RF-16, RF-17, RF-21).
- *
- * Rules live in `loginValidation` (pure), the request in `api/auth`, and the
- * lockout countdown derivation in `loginLockout` (pure). On success the rotating
- * pair is written to hardware-backed storage (RF-22) before the navigator is told
- * to leave the auth flow (RF-17).
+ * Sign-in screen (RF-15, RF-16, RF-17, RF-21). Restyled to match the
+ * `figmaPrototipes` design (Tailwind via NativeWind v4); the rules, request, and
+ * lockout derivation are unchanged.
  *
  * A 429 is rendered as an active Spanish countdown (RF-16). The countdown is a
  * display hint: the button stays disabled while it runs, and the server remains
@@ -34,12 +30,14 @@ import type { LoginErrors } from './loginValidation';
 export interface LoginScreenProps {
   onLoggedIn: (session: AuthenticatedSession) => void;
   onGoToRegister: () => void;
+  /** Optional: returns to the landing screen. Hidden when omitted. */
+  onBackToInitial?: () => void;
 }
 
 const SUBMIT_FALLBACK = 'No pudimos iniciar sesión. Inténtalo de nuevo.';
 const HTTP_TOO_MANY_REQUESTS = 429;
 
-export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
+export function LoginScreen({ onLoggedIn, onGoToRegister, onBackToInitial }: LoginScreenProps) {
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -80,6 +78,7 @@ export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
       const response = await loginAccount(result.payload);
       // RF-17/RF-22: persist before navigating so a cold start finds a session.
       await saveTokens({
+        userId: response.data.userId,
         accessToken: response.data.accessToken,
         refreshToken: response.data.refreshToken,
       });
@@ -105,19 +104,36 @@ export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
     : null;
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 24 }]}
+    <KeyboardAwareScrollView
+      style={{ flex: 1, backgroundColor: '#fbfaff' }}
+      contentContainerStyle={{ padding: 24, paddingTop: insets.top + 16, paddingBottom: 48 }}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.title}>Iniciar sesión</Text>
-      <Text style={styles.subtitle}>Ingresa tus credenciales para acceder a MoshiMoshi.</Text>
+      {onBackToInitial ? (
+        <Pressable
+          testID="login-back-button"
+          accessibilityRole="button"
+          accessibilityLabel="Volver"
+          onPress={onBackToInitial}
+          className="-ml-2 mb-4 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+        >
+          <Text className="text-xl text-[#373242]">←</Text>
+        </Pressable>
+      ) : null}
 
-      <Text style={styles.label}>Correo electrónico</Text>
+      <View className="h-16 w-16 items-center justify-center rounded-[20px] bg-brand">
+        <Text className="text-2xl text-white">📞</Text>
+      </View>
+      <Text className="mt-6 text-[30px] font-bold text-[#171525]">Iniciar sesión</Text>
+      <Text className="mb-5 mt-1.5 text-[15px] text-[#716e7d]">
+        Ingresa tus credenciales para acceder a MoshiMoshi.
+      </Text>
+
+      <Text className="mb-1.5 mt-4 text-sm font-semibold text-[#4a4654]">Correo electrónico</Text>
       <TextInput
         testID="login-email-input"
         accessibilityLabel="Correo electrónico"
-        style={styles.input}
+        className="rounded-2xl border border-[#e2dfe8] bg-white px-4 py-3 text-base text-[#24212d]"
         value={email}
         onChangeText={setEmail}
         onBlur={() => {
@@ -131,17 +147,17 @@ export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
         placeholderTextColor="#9aa4b2"
       />
       {errors.email ? (
-        <Text testID="login-email-error" style={styles.error}>
+        <Text testID="login-email-error" className="mt-3 text-center text-sm text-[#b42318]">
           {errors.email}
         </Text>
       ) : null}
 
-      <Text style={styles.label}>Contraseña</Text>
-      <View style={styles.passwordRow}>
+      <Text className="mb-1.5 mt-4 text-sm font-semibold text-[#4a4654]">Contraseña</Text>
+      <View className="flex-row items-center">
         <TextInput
           testID="login-password-input"
           accessibilityLabel="Contraseña"
-          style={[styles.input, styles.passwordInput]}
+          className="flex-1 rounded-2xl border border-[#e2dfe8] bg-white px-4 py-3 text-base text-[#24212d]"
           value={password}
           onChangeText={setPassword}
           onBlur={() => {
@@ -158,13 +174,15 @@ export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
           accessibilityRole="button"
           accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
           onPress={() => setShowPassword((visible) => !visible)}
-          style={({ pressed }) => [styles.toggle, pressed && styles.buttonPressed]}
+          className="ml-2 rounded-2xl border border-[#e2dfe8] bg-white px-3 py-3 active:opacity-75"
         >
-          <Text style={styles.toggleLabel}>{showPassword ? 'Ocultar' : 'Mostrar'}</Text>
+          <Text className="text-sm font-semibold text-[#5b49d1]">
+            {showPassword ? 'Ocultar' : 'Mostrar'}
+          </Text>
         </Pressable>
       </View>
       {errors.password ? (
-        <Text testID="login-password-error" style={styles.error}>
+        <Text testID="login-password-error" className="mt-3 text-center text-sm text-[#b42318]">
           {errors.password}
         </Text>
       ) : null}
@@ -175,26 +193,24 @@ export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
         accessibilityState={{ disabled: submitting || locked }}
         disabled={submitting || locked}
         onPress={handleSubmit}
-        style={({ pressed }) => [
-          styles.button,
-          locked && styles.buttonMuted,
-          pressed && styles.buttonPressed,
-        ]}
+        className={`mt-7 h-[54px] items-center justify-center rounded-[17px] active:scale-[0.985] ${
+          locked ? 'bg-[#b5aaf2]' : 'bg-brand'
+        }`}
       >
         {submitting ? (
           <ActivityIndicator color="#ffffff" testID="login-submit-spinner" />
         ) : (
-          <Text style={styles.buttonLabel}>Iniciar sesión</Text>
+          <Text className="text-base font-semibold text-white">Iniciar sesión</Text>
         )}
       </Pressable>
 
       {lockoutText ? (
-        <Text testID="login-lockout" style={styles.error}>
+        <Text testID="login-lockout" className="mt-3 text-center text-sm text-[#b42318]">
           {lockoutText}
         </Text>
       ) : null}
       {submitError ? (
-        <Text testID="login-error" style={styles.error}>
+        <Text testID="login-error" className="mt-3 text-center text-sm text-[#b42318]">
           {submitError}
         </Text>
       ) : null}
@@ -203,51 +219,12 @@ export function LoginScreen({ onLoggedIn, onGoToRegister }: LoginScreenProps) {
         testID="login-goto-register"
         accessibilityRole="button"
         onPress={onGoToRegister}
-        style={({ pressed }) => [styles.linkButton, pressed && styles.buttonPressed]}
+        className="mt-5 items-center py-2 active:opacity-75"
       >
-        <Text style={styles.link}>¿No tienes cuenta? Crear una</Text>
+        <Text className="text-[15px] font-semibold text-[#5b49d1]">
+          ¿No tienes cuenta? Crear una
+        </Text>
       </Pressable>
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#ffffff' },
-  content: { padding: 24, paddingBottom: 48 },
-  title: { fontSize: 28, fontWeight: '700' },
-  subtitle: { fontSize: 15, color: '#5b6472', marginTop: 6, marginBottom: 20 },
-  label: { fontSize: 14, fontWeight: '600', marginTop: 16, marginBottom: 6 },
-  input: {
-    borderWidth: 1,
-    borderColor: '#d0d7de',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    color: '#11181c',
-  },
-  passwordRow: { flexDirection: 'row', alignItems: 'center' },
-  passwordInput: { flex: 1 },
-  toggle: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    marginLeft: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#d0d7de',
-  },
-  toggleLabel: { fontSize: 14, color: '#1f6feb', fontWeight: '600' },
-  error: { fontSize: 14, color: '#b42318', marginTop: 12, textAlign: 'center' },
-  button: {
-    marginTop: 28,
-    paddingVertical: 15,
-    borderRadius: 10,
-    backgroundColor: '#1f6feb',
-    alignItems: 'center',
-  },
-  buttonMuted: { backgroundColor: '#9dbbf2' },
-  buttonPressed: { opacity: 0.75 },
-  buttonLabel: { color: '#ffffff', fontSize: 16, fontWeight: '600' },
-  linkButton: { marginTop: 20, alignItems: 'center', paddingVertical: 8 },
-  link: { fontSize: 15, color: '#1f6feb', fontWeight: '600' },
-});

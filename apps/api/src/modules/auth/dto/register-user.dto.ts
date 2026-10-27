@@ -11,6 +11,8 @@ import {
 import { Transform } from 'class-transformer';
 import { SUPPORTED_COUNTRY_CODES, isValidE164, normalizePhoneNumber } from '@moshimoshi/shared';
 
+import { IsPersonName } from '../../../common/person-name.decorator';
+
 /**
  * Country assumed when a client submits a national-format telephone number and
  * does not say which country it is in. Overridable per deployment with the
@@ -71,6 +73,14 @@ export class RegisterUserDto {
   @IsNotEmpty({ message: 'El correo electrónico es requerido' })
   @IsEmail({}, { message: 'El correo electrónico debe tener un formato válido' })
   email!: string;
+
+  /** Spec 011 RF-1: the account holder's first name, trimmed, 1-50 characters. */
+  @IsPersonName('El nombre')
+  firstName!: string;
+
+  /** Spec 011 RF-1: the account holder's last name, trimmed, 1-50 characters. */
+  @IsPersonName('Los apellidos', true)
+  lastName!: string;
 
   @IsNotEmpty({ message: 'La contraseña es requerida' })
   @IsString({ message: 'La contraseña debe ser una cadena de texto' })

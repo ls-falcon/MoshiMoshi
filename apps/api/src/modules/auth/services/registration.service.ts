@@ -71,6 +71,9 @@ const UNKNOWN_IP = 'unknown';
 export interface RegisteredUserDto {
   userId: number;
   email: string;
+  /** Spec 011: captured at registration so the profile has them immediately. */
+  firstName: string;
+  lastName: string;
   telnyxNumber: string;
   isVerified: true;
 }
@@ -131,6 +134,9 @@ export class RegistrationService {
       user = await this.prisma.user.create({
         data: {
           email: dto.email,
+          // Spec 011 RF-2: already trimmed by the DTO's `@Transform`.
+          first_name: dto.firstName,
+          last_name: dto.lastName,
           destination_personal_number: dto.telephoneNumber,
           password_hash: passwordHash,
           // Kept for the login, token, and telephony gates. Always true from here on.
@@ -177,6 +183,8 @@ export class RegistrationService {
         user: {
           userId: user.user_id,
           email: user.email,
+          firstName: user.first_name,
+          lastName: user.last_name,
           telnyxNumber,
           isVerified: true,
         },

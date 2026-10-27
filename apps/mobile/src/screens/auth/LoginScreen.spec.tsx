@@ -22,7 +22,7 @@ const saveTokensMock = saveTokens as jest.MockedFunction<typeof saveTokens>;
 
 const EMAIL = 'user@example.com';
 const PASSWORD = 'correct horse battery';
-const SESSION = { accessToken: 'access.token', refreshToken: 'a'.repeat(64) };
+const SESSION = { userId: 7, accessToken: 'access.token', refreshToken: 'a'.repeat(64) };
 const LOCKOUT =
   'Tu cuenta está bloqueada temporalmente por demasiados intentos fallidos. Inténtalo de nuevo en 15 minutos.';
 

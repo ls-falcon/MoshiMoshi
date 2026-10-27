@@ -14,6 +14,10 @@ import { apiClient } from './client';
 
 export interface RegistrationRequest {
   email: string;
+  /** Spec 011: the account holder's first name, trimmed before submit. */
+  firstName: string;
+  /** Spec 011: the account holder's last name, trimmed before submit. */
+  lastName: string;
   password: string;
   countryCode: string;
   telephoneNumber: string;
@@ -28,6 +32,7 @@ export interface SignInRequest {
 
 /** The rotating session pair a successful sign-in returns (RF-1, RF-17). */
 export interface AuthenticatedSession {
+  userId: number;
   accessToken: string;
   refreshToken: string;
 }
@@ -36,6 +41,9 @@ export interface AuthenticatedSession {
 export interface RegisteredUser {
   userId: number;
   email: string;
+  /** Spec 011: seeded into the session so the profile has names at once. */
+  firstName: string;
+  lastName: string;
   telnyxNumber: string;
   isVerified: true;
 }
@@ -69,6 +77,24 @@ export async function loginAccount(
   payload: SignInRequest): Promise<ApiResponse<AuthenticatedSession>> {
   const response = await apiClient.post<ApiResponse<AuthenticatedSession>>('/auth/login', payload);
   return response.data;
+}
+
+/**
+ * Ends the presented session server-side (Spec 013 RF-4), revoking the refresh
+ * token per Spec 002 RF-11.
+ *
+ * Best-effort by design: a user-initiated sign-out must never be blocked by an
+ * unreachable server, so a failed revocation is swallowed and the caller
+ * proceeds to clear the local session (Spec 013 RF-9). A stale token that never
+ * reached the server is harmless — it is revoked on the next successful call or
+ * expires on its own.
+ */
+export async function signOut(refreshToken: string): Promise<void> {
+  try {
+    await apiClient.post('/auth/logout', { refreshToken });
+  } catch {
+    // Best-effort: the local session ends regardless of the server's answer.
+  }
 }
 
 /**

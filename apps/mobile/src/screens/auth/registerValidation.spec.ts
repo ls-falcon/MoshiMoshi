@@ -2,6 +2,8 @@ import { validateRegistrationInput } from './registerValidation';
 
 const base = {
   email: 'user@example.com',
+  firstName: 'Ana',
+  lastName: 'Quispe',
   password: 'SecurePassword123',
   countryCode: 'PE',
   telephoneNumber: '999999999',
@@ -15,6 +17,8 @@ describe('validateRegistrationInput', () => {
     expect(result.errors).toEqual({});
     expect(result.payload).toEqual({
       email: 'user@example.com',
+      firstName: 'Ana',
+      lastName: 'Quispe',
       password: 'SecurePassword123',
       countryCode: 'PE',
       telephoneNumber: '+51999999999',
@@ -54,11 +58,37 @@ describe('validateRegistrationInput', () => {
     const result = validateRegistrationInput({
       ...base,
       email: '  user@example.com  ',
+      firstName: '  Ana  ',
+      lastName: '  Quispe  ',
       telephoneNumber: '  999999999  ',
     });
 
     expect(result.payload?.email).toBe('user@example.com');
+    expect(result.payload?.firstName).toBe('Ana');
+    expect(result.payload?.lastName).toBe('Quispe');
     expect(result.payload?.telephoneNumber).toBe('+51999999999');
+  });
+
+  it('reports a missing first name in Spanish', () => {
+    expect(validateRegistrationInput({ ...base, firstName: '' }).errors.firstName).toBe(
+      'El nombre es requerido',
+    );
+  });
+
+  it('reports a whitespace-only last name in Spanish', () => {
+    expect(validateRegistrationInput({ ...base, lastName: '   ' }).errors.lastName).toBe(
+      'Los apellidos son requeridos',
+    );
+  });
+
+  it('reports a first name longer than 50 characters in Spanish', () => {
+    const result = validateRegistrationInput({ ...base, firstName: 'a'.repeat(51) });
+
+    expect(result.errors.firstName).toBe('El nombre no puede tener más de 50 caracteres');
+  });
+
+  it('accepts a name of exactly 50 characters', () => {
+    expect(validateRegistrationInput({ ...base, firstName: 'a'.repeat(50) }).valid).toBe(true);
   });
 
   it('accepts a password of exactly eight characters', () => {
@@ -104,13 +134,21 @@ describe('validateRegistrationInput', () => {
   it('returns every invalid field at once and no payload', () => {
     const result = validateRegistrationInput({
       email: 'bad',
+      firstName: '',
+      lastName: '',
       password: 'x',
       countryCode: 'PE',
       telephoneNumber: 'bad',
     });
 
     expect(result.valid).toBe(false);
-    expect(Object.keys(result.errors).sort()).toEqual(['email', 'password', 'telephoneNumber']);
+    expect(Object.keys(result.errors).sort()).toEqual([
+      'email',
+      'firstName',
+      'lastName',
+      'password',
+      'telephoneNumber',
+    ]);
     expect(result.payload).toBeUndefined();
   });
 });

@@ -4,6 +4,7 @@ import {
   extractApiStatus,
   loginAccount,
   registerAccount,
+  signOut,
 } from './auth';
 
 jest.mock('./client', () => ({ apiClient: { post: jest.fn() } }));
@@ -25,6 +26,8 @@ describe('auth API client', () => {
 
     const payload = {
       email: 'user@example.com',
+      firstName: 'Ana',
+      lastName: 'Quispe',
       password: 'SecurePassword123',
       countryCode: 'PE',
       telephoneNumber: '+51999999999',
@@ -39,7 +42,7 @@ describe('auth API client', () => {
   it('posts the sign-in credentials and returns the session pair (RF-15, RF-17)', async () => {
     const envelope = {
       statusCode: 200,
-      data: { accessToken: 'access.jwt', refreshToken: 'a'.repeat(64) },
+      data: { userId: 7, accessToken: 'access.jwt', refreshToken: 'a'.repeat(64) },
       message: 'Inicio de sesión exitoso.',
     };
     mockPost.mockResolvedValue({ data: envelope });
@@ -48,6 +51,21 @@ describe('auth API client', () => {
 
     await expect(loginAccount(payload)).resolves.toEqual(envelope);
     expect(mockPost).toHaveBeenCalledWith('/auth/login', payload);
+  });
+
+  it('posts the refresh token to the logout route (Spec 013 RF-4)', async () => {
+    mockPost.mockResolvedValue({
+      data: { statusCode: 200, data: null, message: 'Sesión cerrada correctamente.' },
+    });
+
+    await expect(signOut('a'.repeat(64))).resolves.toBeUndefined();
+    expect(mockPost).toHaveBeenCalledWith('/auth/logout', { refreshToken: 'a'.repeat(64) });
+  });
+
+  it('swallows a failed revocation so the local sign-out proceeds (Spec 013 RF-9)', async () => {
+    mockPost.mockRejectedValue(new Error('Network Error'));
+
+    await expect(signOut('a'.repeat(64))).resolves.toBeUndefined();
   });
 });
 

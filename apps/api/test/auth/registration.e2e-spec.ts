@@ -91,6 +91,8 @@ describe('Registration (e2e, no SMS verification)', () => {
   }
 
   const valid = {
+    firstName: 'Ana',
+    lastName: 'Quispe',
     email: 'user@example.com',
     password: PASSWORD,
     countryCode: 'PE',
@@ -105,9 +107,22 @@ describe('Registration (e2e, no SMS verification)', () => {
       expect(response.body.data).toMatchObject({
         accessToken: expect.any(String),
         refreshToken: expect.any(String),
-        user: { email: 'user@example.com', telnyxNumber: POOL_NUMBER, isVerified: true },
+        user: {
+          email: 'user@example.com',
+          firstName: 'Ana',
+          lastName: 'Quispe',
+          telnyxNumber: POOL_NUMBER,
+          isVerified: true,
+        },
       });
       expect(response.body.message).toBe('Tu cuenta fue creada correctamente.');
+    });
+
+    it('persists the first and last name (Spec 011 RF-2)', async () => {
+      await register(valid);
+
+      expect(prisma.users[0].first_name).toBe('Ana');
+      expect(prisma.users[0].last_name).toBe('Quispe');
     });
 
     it('normalizes a national number to E.164 before storage', async () => {

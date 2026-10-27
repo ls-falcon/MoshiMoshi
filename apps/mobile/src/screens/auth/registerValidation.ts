@@ -17,9 +17,13 @@ export const DEFAULT_COUNTRY_CODE = 'PE';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
+/** Spec 011 RF-1: mirrors `PERSON_NAME_MAX_LENGTH` on the API. */
+const MAX_NAME_LENGTH = 50;
 
 export interface RegistrationInput {
   email: string;
+  firstName: string;
+  lastName: string;
   password: string;
   countryCode: string;
   telephoneNumber: string;
@@ -27,12 +31,16 @@ export interface RegistrationInput {
 
 export interface RegistrationErrors {
   email?: string;
+  firstName?: string;
+  lastName?: string;
   password?: string;
   telephoneNumber?: string;
 }
 
 export interface RegistrationPayload {
   email: string;
+  firstName: string;
+  lastName: string;
   password: string;
   countryCode: string;
   telephoneNumber: string;
@@ -69,6 +77,8 @@ function resolveCountryCode(raw: string): string {
  */
 export function validateRegistrationInput(input: RegistrationInput): RegistrationValidation {
   const email = input.email.trim();
+  const firstName = input.firstName.trim();
+  const lastName = input.lastName.trim();
   const password = input.password;
   const telephoneNumber = input.telephoneNumber.trim();
   const countryCode = resolveCountryCode(input.countryCode);
@@ -79,6 +89,18 @@ export function validateRegistrationInput(input: RegistrationInput): Registratio
     errors.email = 'El correo electrónico es requerido';
   } else if (!EMAIL_PATTERN.test(email)) {
     errors.email = 'El correo electrónico debe tener un formato válido';
+  }
+
+  if (firstName.length === 0) {
+    errors.firstName = 'El nombre es requerido';
+  } else if (firstName.length > MAX_NAME_LENGTH) {
+    errors.firstName = `El nombre no puede tener más de ${MAX_NAME_LENGTH} caracteres`;
+  }
+
+  if (lastName.length === 0) {
+    errors.lastName = 'Los apellidos son requeridos';
+  } else if (lastName.length > MAX_NAME_LENGTH) {
+    errors.lastName = `Los apellidos no pueden tener más de ${MAX_NAME_LENGTH} caracteres`;
   }
 
   if (password.length === 0) {
@@ -107,6 +129,8 @@ export function validateRegistrationInput(input: RegistrationInput): Registratio
     errors,
     payload: {
       email,
+      firstName,
+      lastName,
       password,
       countryCode,
       telephoneNumber: normalizedTelephoneNumber ?? telephoneNumber,

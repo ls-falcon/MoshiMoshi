@@ -28,6 +28,8 @@ function sessionResponse() {
       user: {
         userId: 1,
         email: VALID_EMAIL,
+        firstName: VALID_FIRST_NAME,
+        lastName: VALID_LAST_NAME,
         telnyxNumber: '+18005550100',
         isVerified: true as const,
       },
@@ -37,6 +39,8 @@ function sessionResponse() {
 }
 
 const VALID_EMAIL = 'user@example.com';
+const VALID_FIRST_NAME = 'Ana';
+const VALID_LAST_NAME = 'Quispe';
 const VALID_PASSWORD = 'supersecret';
 const VALID_PHONE = '999999999';
 const NORMALIZED_PE_PHONE = '+51999999999';
@@ -48,6 +52,8 @@ function renderScreen() {
 }
 
 function fillValidForm() {
+  fireEvent.changeText(screen.getByTestId('register-firstname-input'), VALID_FIRST_NAME);
+  fireEvent.changeText(screen.getByTestId('register-lastname-input'), VALID_LAST_NAME);
   fireEvent.changeText(screen.getByTestId('register-email-input'), VALID_EMAIL);
   fireEvent.changeText(screen.getByTestId('register-password-input'), VALID_PASSWORD);
   fireEvent.changeText(screen.getByTestId('register-phone-input'), VALID_PHONE);
@@ -80,6 +86,12 @@ describe('RegisterScreen', () => {
 
     fireEvent.press(screen.getByTestId('register-submit-button'));
 
+    expect(screen.getByTestId('register-firstname-error').props.children).toBe(
+      'El nombre es requerido',
+    );
+    expect(screen.getByTestId('register-lastname-error').props.children).toBe(
+      'Los apellidos son requeridos',
+    );
     expect(screen.getByTestId('register-email-error').props.children).toBe(
       'El correo electrónico es requerido',
     );
@@ -117,12 +129,15 @@ describe('RegisterScreen', () => {
     await waitFor(() => expect(onRegistered).toHaveBeenCalled());
     expect(registerAccountMock).toHaveBeenCalledWith({
       email: VALID_EMAIL,
+      firstName: VALID_FIRST_NAME,
+      lastName: VALID_LAST_NAME,
       password: VALID_PASSWORD,
       countryCode: 'PE',
       telephoneNumber: NORMALIZED_PE_PHONE,
     });
     // Session is stored before the app advances, so a cold start is signed in.
     expect(saveSessionMock).toHaveBeenCalledWith({
+      userId: 1,
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
     });

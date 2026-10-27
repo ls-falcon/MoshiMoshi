@@ -421,7 +421,11 @@ describe('AuthService', () => {
       const result = await service.signIn(credentials);
 
       expect(result.statusCode).toBe(200);
-      expect(result.data).toEqual({ accessToken: 'access-signed', refreshToken: 'refresh-opaque' });
+      expect(result.data).toEqual({
+        userId: 7,
+        accessToken: 'access-signed',
+        refreshToken: 'refresh-opaque',
+      });
     });
 
     it('returns the standard API envelope', async () => {
@@ -603,7 +607,11 @@ describe('AuthService', () => {
       const result = await service.refreshSession(presented);
 
       expect(result.statusCode).toBe(200);
-      expect(result.data).toEqual({ accessToken: 'access-signed', refreshToken: 'refresh-opaque' });
+      expect(result.data).toEqual({
+        userId: 7,
+        accessToken: 'access-signed',
+        refreshToken: 'refresh-opaque',
+      });
     });
 
     it('looks the presented token up by its hash, never the raw value (RF-2)', async () => {
