@@ -21,6 +21,11 @@ process.env.LIST_HASH_SECRET =
 // developer's local .env, so the e2e suites force it off.
 process.env.ASSISTANT_SCREENING_ENABLED = 'false';
 
+// Spec 014: the bridge refuses to dial without a Call Control app id. CI has no
+// apps/api/.env, so the e2e value must be deterministic here.
+process.env.TELNYX_CALL_CONTROL_APP_ID =
+  process.env.TELNYX_CALL_CONTROL_APP_ID || 'e2e-call-control-app';
+
 // Spec 003: the Telnyx WebRTC boundary reads these. The e2e suite replaces
 // `TelnyxWebRtcService` with a fake, so these are present only so the real
 // service could be constructed and so the "no master key in the response"

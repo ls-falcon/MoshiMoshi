@@ -5,6 +5,6 @@
   "testRegex": "test/.*\\.e2e-spec\\.ts$",
   "setupFiles": ["<rootDir>/jest.setup.js"],
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.ts$": "ts-jest"
   }
 }
