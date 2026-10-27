@@ -17,7 +17,11 @@ jest.mock('../api/auth', () => ({
   extractApiStatus: () => null,
 }));
 
-jest.mock('../api/calls', () => ({ fetchCallHistory: jest.fn(), declineCall: jest.fn() }));
+jest.mock('../api/calls', () => ({
+  fetchCallHistory: jest.fn(),
+  declineCall: jest.fn(),
+  sendToVoicemail: jest.fn(),
+}));
 jest.mock('../api/device-token', () => ({
   registerDeviceToken: jest.fn(async () => undefined),
   clearDeviceToken: jest.fn(async () => undefined),

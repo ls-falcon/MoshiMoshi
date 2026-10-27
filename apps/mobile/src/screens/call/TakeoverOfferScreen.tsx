@@ -17,11 +17,13 @@ import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-inten
  *
  * The backend offers the call over the realtime channel (and as a high-priority
  * push). Both paths converge on the same `ActiveCallTakeoverPayload`, so this
- * screen knows nothing about how it was woken. The two action labels come from
- * `ANSWER_ACTION_LABELS` in `@moshimoshi/shared`, so "Contestar" and "Rechazar"
- * are defined in exactly one place for both platforms (RF-25). The screen owns no
- * policy: answering and declining are both delegated, and the 15-second deadline
- * (RF-8, RF-24) is enforced server-side.
+ * screen knows nothing about how it was woken. The action labels come from
+ * `ANSWER_ACTION_LABELS` in `@moshimoshi/shared`, so "Contestar", "Rechazar" and
+ * "Enviar a buzón" are defined in exactly one place for both platforms (RF-25;
+ * Spec 019 RF-2). The screen owns no policy: answering, declining and the mailbox
+ * handoff are all delegated, and the 15-second deadline (RF-8, RF-24) is enforced
+ * server-side. An expired offer goes to the mailbox too, so this surface can
+ * simply stop drawing.
  */
 
 export const INCOMING_CALL_LABEL = 'Llamada entrante';
@@ -30,9 +32,15 @@ export interface TakeoverOfferScreenProps {
   offer: ActiveCallTakeoverPayload;
   onAnswer: () => void;
   onDecline: () => void;
+  onVoicemail: () => void;
 }
 
-export function TakeoverOfferScreen({ offer, onAnswer, onDecline }: TakeoverOfferScreenProps) {
+export function TakeoverOfferScreen({
+  offer,
+  onAnswer,
+  onDecline,
+  onVoicemail,
+}: TakeoverOfferScreenProps) {
   const insets = useSafeAreaInsets();
 
   return (
@@ -95,32 +103,53 @@ export function TakeoverOfferScreen({ offer, onAnswer, onDecline }: TakeoverOffe
         </View>
       ) : null}
 
-      <View className="mt-16 flex-row gap-6">
-        <OfferAction
-          testID="takeover-offer-decline"
-          label={ANSWER_ACTION_LABELS.decline}
-          destructive
-          onPress={onDecline}
-        />
+      <View className="mt-16 w-full gap-3">
         <OfferAction
           testID="takeover-offer-answer"
           label={ANSWER_ACTION_LABELS.answer}
+          variant="primary"
           onPress={onAnswer}
         />
+        <View className="flex-row gap-3">
+          <OfferAction
+            testID="takeover-offer-voicemail"
+            label={ANSWER_ACTION_LABELS.voicemail}
+            variant="neutral"
+            onPress={onVoicemail}
+          />
+          <OfferAction
+            testID="takeover-offer-decline"
+            label={ANSWER_ACTION_LABELS.decline}
+            variant="destructive"
+            onPress={onDecline}
+          />
+        </View>
       </View>
     </View>
   );
 }
 
+const ACTION_VARIANTS = {
+  primary: 'bg-[#1f6feb]',
+  neutral: 'bg-[#f8f7fb] border border-[#e9e6ee]',
+  destructive: 'bg-[#fee4e2]',
+} as const;
+
+const ACTION_TEXT_VARIANTS = {
+  primary: 'text-white',
+  neutral: 'text-[#373242]',
+  destructive: 'text-[#b42318]',
+} as const;
+
 function OfferAction({
   testID,
   label,
-  destructive = false,
+  variant,
   onPress,
 }: {
   testID: string;
   label: string;
-  destructive?: boolean;
+  variant: keyof typeof ACTION_VARIANTS;
   onPress: () => void;
 }) {
   return (
@@ -129,13 +158,9 @@ function OfferAction({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      className={`min-w-[128px] items-center rounded-full px-6 py-[18px] active:opacity-70 ${
-        destructive ? 'bg-[#fee4e2]' : 'bg-[#1f6feb]'
-      }`}
+      className={`flex-1 items-center rounded-full px-6 py-[18px] active:opacity-70 ${ACTION_VARIANTS[variant]}`}
     >
-      <Text
-        className={`text-base font-bold ${destructive ? 'text-[#b42318]' : 'text-white'}`}
-      >
+      <Text className={`text-base font-bold ${ACTION_TEXT_VARIANTS[variant]}`}>
         {label}
       </Text>
     </Pressable>

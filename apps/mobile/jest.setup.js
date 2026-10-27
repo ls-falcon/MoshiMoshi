@@ -58,6 +58,19 @@ jest.mock('expo-contacts', () => ({
   Fields: { PhoneNumbers: 'phoneNumbers' },
 }));
 
+jest.mock('expo-file-system/legacy', () => ({
+  documentDirectory: 'file:///documents/',
+  getInfoAsync: jest.fn(async () => ({ exists: false })),
+  makeDirectoryAsync: jest.fn(async () => undefined),
+  downloadAsync: jest.fn(async () => ({ status: 200, uri: 'file:///documents/voicemails/v.mp3' })),
+  deleteAsync: jest.fn(async () => undefined),
+}));
+
+jest.mock('expo-audio', () => ({
+  useAudioPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn() })),
+  useAudioPlayerStatus: jest.fn(() => ({ playing: false })),
+}));
+
 /**
  * `react-native-keyboard-controller`: a native module (and Expo Go is
  * unsupported). Specs render screens directly, so `KeyboardProvider` and the

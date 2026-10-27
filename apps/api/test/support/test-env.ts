@@ -44,9 +44,9 @@ process.env.TELNYX_PUBLIC_KEY =
 process.env.MEDIA_STREAM_URL =
   process.env.MEDIA_STREAM_URL || 'wss://localhost:8080/media';
 
-// Spec 009 RF-8, RF-24: the self-hosted goodbye asset. Forced so the no-answer
-// grace path is exercised regardless of a developer's local `.env`.
-process.env.NO_ANSWER_AUDIO_URL = 'https://media.example.test/no-answer.wav';
+// Spec 019 RF-5: the greeting cue the mailbox plays before recording. Forced so
+// the handoff path is exercised regardless of a developer's local `.env`.
+process.env.VOICEMAIL_GREETING_URL = 'https://media.example.test/voicemail-greeting.wav';
 
 // Manual-testing switch (see `TelephonyWebhookController`). Forced off rather
 // than defaulted, so a developer's local `.env` cannot silently replace the

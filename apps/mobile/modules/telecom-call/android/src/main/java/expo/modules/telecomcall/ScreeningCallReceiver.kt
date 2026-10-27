@@ -15,6 +15,10 @@ import android.util.Log
  * the app process regardless of the JS runtime and presents the call directly in
  * Kotlin.
  *
+ * Spec 019 adds the second data-only message the backend sends: a stored
+ * voicemail. It is announced here for the same reason — a data-only message shows
+ * nothing on its own, and the app may not be running to draw it.
+ *
  * It deliberately does **not** replace the React Native Firebase messaging
  * service: that service owns token rotation and the JS `onMessage` path, and
  * replacing it would stop `onTokenRefresh` from reaching the app. Both paths
@@ -39,10 +43,14 @@ class ScreeningCallReceiver : BroadcastReceiver() {
     }
 
     val extras = intent.extras ?: return
-    if (extras.getString("type") != "active_call_takeover") {
-      return
+    when (extras.getString("type")) {
+      "active_call_takeover" -> presentCall(context, extras)
+      "voicemail_ready" -> presentVoicemail(context, extras)
+      else -> return
     }
+  }
 
+  private fun presentCall(context: Context, extras: android.os.Bundle) {
     val callControlId = extras.getString("callControlId").orEmpty()
     val callerNumber = extras.getString("callerNumber").orEmpty()
     if (callControlId.isBlank() || callerNumber.isBlank()) {
@@ -59,6 +67,22 @@ class ScreeningCallReceiver : BroadcastReceiver() {
       callControlId,
       callerNumber,
       startedAtMs
+    )
+  }
+
+  private fun presentVoicemail(context: Context, extras: android.os.Bundle) {
+    val voicemailId = extras.getString("voicemailId")?.toIntOrNull()
+    if (voicemailId == null || voicemailId <= 0) {
+      Log.w(TAG, "voicemail push without a usable id; ignored")
+      return
+    }
+
+    Log.i(TAG, "native voicemail push for $voicemailId")
+    VoicemailNotification.show(
+      context.applicationContext,
+      voicemailId,
+      extras.getString("callerNumber").orEmpty(),
+      extras.getString("excerpt").orEmpty()
     )
   }
 

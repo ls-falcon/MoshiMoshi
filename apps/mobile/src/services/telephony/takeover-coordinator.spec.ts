@@ -18,6 +18,7 @@ function fakeTelecom(present = true) {
     dismissIncomingCall: jest.fn(async () => undefined),
     answerIncomingCall: jest.fn(async () => undefined),
     consumeLaunchOffer: jest.fn(async () => null),
+    consumeLaunchVoicemail: jest.fn(async () => null),
     endCall: jest.fn(async () => undefined),
     addListener: jest.fn((event, listener) => {
       (listeners[event] ??= []).push(listener);
@@ -46,6 +47,7 @@ function harness(options: { present?: boolean; session?: boolean } = {}) {
     telecom: telecom.port,
     getSession: jest.fn(() => (options.session === false ? null : { accessToken: 'access' })),
     declineCall: jest.fn().mockResolvedValue(undefined),
+    sendToVoicemail: jest.fn().mockResolvedValue(undefined),
     showOverlay: jest.fn(),
     hideSurface: jest.fn(),
     startConversation: jest.fn(),
@@ -206,6 +208,29 @@ describe('TakeoverCoordinator (Spec 014 Task 4, RF-1, RF-2, RF-11, RF-12, RF-13,
       await Promise.resolve();
 
       expect(deps.declineCall).toHaveBeenCalledWith('access', CALL_ID);
+    });
+  });
+
+  describe('mailbox handoff (Spec 019 RF-3)', () => {
+    it('clears the surface and sends the call to voicemail instead of declining', async () => {
+      const { coordinator, deps, telecom } = harness({ present: false });
+      await coordinator.presentOffer(offer());
+
+      await coordinator.voicemail();
+
+      expect(deps.hideSurface).toHaveBeenCalledTimes(1);
+      expect(telecom.port.dismissIncomingCall).toHaveBeenCalledWith(CALL_ID);
+      expect(deps.sendToVoicemail).toHaveBeenCalledWith('access', CALL_ID);
+      expect(deps.declineCall).not.toHaveBeenCalled();
+      expect(deps.startConversation).not.toHaveBeenCalled();
+    });
+
+    it('is a no-op once the offer is gone, so a late tap cannot reach the backend', async () => {
+      const { coordinator, deps } = harness({ present: false });
+
+      await coordinator.voicemail();
+
+      expect(deps.sendToVoicemail).not.toHaveBeenCalled();
     });
   });
 

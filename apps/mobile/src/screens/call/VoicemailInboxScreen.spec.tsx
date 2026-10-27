@@ -1,0 +1,113 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { VoicemailSummary } from '@moshimoshi/shared';
+
+import {
+  downloadVoicemailAudio,
+  fetchVoicemails,
+  localVoicemailExists,
+} from '../../api/voicemails';
+import { VoicemailInboxScreen } from './VoicemailInboxScreen';
+
+jest.mock('../../api/voicemails', () => ({
+  fetchVoicemails: jest.fn(),
+  localVoicemailExists: jest.fn(),
+  downloadVoicemailAudio: jest.fn(),
+}));
+
+const fetchVoicemailsMock = fetchVoicemails as jest.MockedFunction<typeof fetchVoicemails>;
+const localVoicemailExistsMock = localVoicemailExists as jest.MockedFunction<
+  typeof localVoicemailExists
+>;
+const downloadVoicemailAudioMock = downloadVoicemailAudio as jest.MockedFunction<
+  typeof downloadVoicemailAudio
+>;
+
+const ACCESS_TOKEN = 'access-token';
+
+function message(overrides: Partial<VoicemailSummary> = {}): VoicemailSummary {
+  return {
+    voicemailId: 1,
+    callId: 10,
+    callerNumber: '+51999999999',
+    transcript: 'Hola, llamo por el pedido.',
+    excerpt: 'Hola, llamo por el pedido.',
+    durationSeconds: 12,
+    recordedAt: '2026-10-27T12:00:00.000Z',
+    status: 'PENDING_DOWNLOAD',
+    ...overrides,
+  };
+}
+
+describe('VoicemailInboxScreen (Spec 019)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    fetchVoicemailsMock.mockResolvedValue([]);
+    localVoicemailExistsMock.mockResolvedValue(false);
+    downloadVoicemailAudioMock.mockResolvedValue('file:///documents/voicemails/voicemail-1.mp3');
+  });
+
+  it('loads the owner inbox with the bearer token (RF-14)', async () => {
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
+
+    await waitFor(() => expect(fetchVoicemailsMock).toHaveBeenCalledWith(ACCESS_TOKEN));
+  });
+
+  it('shows the caller, the excerpt and the pending download state (RF-12, RF-15)', async () => {
+    fetchVoicemailsMock.mockResolvedValue([message()]);
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
+
+    await waitFor(() => expect(screen.getByText('+51999999999')).toBeTruthy());
+    expect(screen.getByText('Hola, llamo por el pedido.')).toBeTruthy();
+    expect(screen.getByText('Descarga pendiente')).toBeTruthy();
+  });
+
+  it('shows the empty state rather than a blank list', async () => {
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
+
+    await waitFor(() => expect(screen.getByTestId('voicemail-inbox-empty')).toBeTruthy());
+  });
+
+  it('downloads before opening the player (RF-10)', async () => {
+    fetchVoicemailsMock.mockResolvedValue([message()]);
+    const onOpen = jest.fn();
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} onOpen={onOpen} />);
+    await waitFor(() => expect(screen.getByTestId('voicemail-row-1')).toBeTruthy());
+
+    fireEvent.press(screen.getByTestId('voicemail-row-1'));
+
+    await waitFor(() =>
+      expect(downloadVoicemailAudioMock).toHaveBeenCalledWith(ACCESS_TOKEN, 1),
+    );
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ voicemailId: 1 }));
+  });
+
+  it('opens a message already on disk without downloading it again', async () => {
+    fetchVoicemailsMock.mockResolvedValue([message({ status: 'AVAILABLE' })]);
+    localVoicemailExistsMock.mockResolvedValue(true);
+    const onOpen = jest.fn();
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} onOpen={onOpen} />);
+    await waitFor(() => expect(screen.getByTestId('voicemail-row-1')).toBeTruthy());
+
+    fireEvent.press(screen.getByTestId('voicemail-row-1'));
+
+    await waitFor(() => expect(onOpen).toHaveBeenCalled());
+    expect(downloadVoicemailAudioMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the message pending and offers a retry when the download fails (RF-15)', async () => {
+    fetchVoicemailsMock.mockResolvedValue([message()]);
+    downloadVoicemailAudioMock.mockRejectedValue(new Error('offline'));
+    const onOpen = jest.fn();
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} onOpen={onOpen} />);
+    await waitFor(() => expect(screen.getByTestId('voicemail-row-1')).toBeTruthy());
+
+    fireEvent.press(screen.getByTestId('voicemail-row-1'));
+
+    await waitFor(() => expect(screen.getByTestId('voicemail-inbox-error')).toBeTruthy());
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});

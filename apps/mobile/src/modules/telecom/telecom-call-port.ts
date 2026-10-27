@@ -48,6 +48,11 @@ export interface TelecomCallPort {
   answerIncomingCall(callControlId: string): Promise<void>;
   /** Reads and clears the offer carried by the notification's launch intent. */
   consumeLaunchOffer(): Promise<TelecomLaunchOffer | null>;
+  /**
+   * Reads and clears the voicemail id carried by the notification's launch
+   * intent (Spec 019 RF-19). Resolves null when the app was opened some other way.
+   */
+  consumeLaunchVoicemail(): Promise<number | null>;
   /** Ends the connection after a call is no longer ringing. */
   endCall(): Promise<void>;
   /** Subscribes to a platform call event; returns an unsubscribe function. */
@@ -71,6 +76,7 @@ interface NativeTelecomCallModule {
   dismissIncomingCall(callControlId: string): Promise<void>;
   answerIncomingCall(callControlId: string): Promise<void>;
   consumeLaunchOffer(): Promise<TelecomLaunchOffer | null>;
+  consumeLaunchVoicemail(): Promise<number | null>;
   endCall(): Promise<void>;
   addListener(
     event: TelecomCallEventName,
@@ -88,6 +94,7 @@ export function createUnavailableTelecomCallPort(): TelecomCallPort {
     dismissIncomingCall: async () => undefined,
     answerIncomingCall: async () => undefined,
     consumeLaunchOffer: async () => null,
+    consumeLaunchVoicemail: async () => null,
     endCall: async () => undefined,
     addListener: () => () => undefined,
   };
@@ -110,6 +117,7 @@ export function createNativeTelecomCallPort(
     answerIncomingCall: (callControlId) =>
       nativeModule.answerIncomingCall(callControlId),
     consumeLaunchOffer: () => nativeModule.consumeLaunchOffer(),
+    consumeLaunchVoicemail: () => nativeModule.consumeLaunchVoicemail(),
     endCall: () => nativeModule.endCall(),
     addListener: (event, listener) => {
       const subscription = nativeModule.addListener(event, listener);

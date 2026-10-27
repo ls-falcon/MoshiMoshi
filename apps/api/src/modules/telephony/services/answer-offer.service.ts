@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 
 import { PrismaService } from '../../../prisma/prisma.service';
 import type { ScreeningHandoffPort } from '../../audio/services/robocall-detection.ports';
@@ -16,6 +16,7 @@ import { TelnyxCallControlService } from './telnyx-call-control.service';
 import { CallStreamingService } from './call-streaming.service';
 import { CallerIdentityService } from '../../identity/identity.service';
 import { TakeoverNotificationService } from './takeover-notification.service';
+import { VoicemailService } from './voicemail.service';
 
 /**
  * Spec 009 RF-2 through RF-16, RF-27: the human-in-the-loop answer path.
@@ -47,24 +48,14 @@ import { TakeoverNotificationService } from './takeover-notification.service';
 /** Spec 009 Task 10: a call the user never accepted. */
 export const MISSED_CALL_STATUS = 'MISSED';
 
-/**
- * Spec 009 RF-8, RF-24: how long the caller hears the goodbye audio before the
- * backend ends an unanswered call. Mirrors the generated asset's duration.
- */
-export const NO_ANSWER_GRACE_MS = 5_000;
+/** Spec 019: the user sent the screened call to the mailbox. */
+export const FORWARDED_VOICEMAIL_STATUS = 'FORWARDED_VOICEMAIL';
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    // Never hold graceful shutdown open for the goodbye window.
-    timer.unref?.();
-  });
-}
-
-/** The outcome of an Answer or Decline action, for the controller to map. */
+/** The outcome of an Answer, Decline or Voicemail action, for the controller to map. */
 export type AnswerActionResult =
   | { outcome: 'answered' }
   | { outcome: 'declined' }
+  | { outcome: 'voicemail' }
   | { outcome: 'already_final' }
   | { outcome: 'not_found' }
   | { outcome: 'bridge_failed'; reason?: DeviceBridgeFailureReason };
@@ -81,8 +72,15 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     private readonly activeCall: ActiveCallService,
     private readonly callControl: TelnyxCallControlService,
     private readonly prisma: PrismaService,
-    @Optional() private readonly streaming: CallStreamingService | null = null,
-    @Optional() private readonly identity: CallerIdentityService | null = null,
+    @Optional()
+    @Inject(CallStreamingService)
+    private readonly streaming: CallStreamingService | null = null,
+    @Optional()
+    @Inject(CallerIdentityService)
+    private readonly identity: CallerIdentityService | null = null,
+    @Optional()
+    @Inject(VoicemailService)
+    private readonly voicemail: VoicemailService | null = null,
   ) {
     this.registry.on(ANSWER_OFFER_EXPIRED_EVENT, (offer: { callControlId: string }) => {
       void this.handleDeadlineExpired(offer.callControlId);
@@ -209,6 +207,38 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     return { outcome: 'declined' };
   }
 
+  /** Spec 019 RF-3: send the screened caller to the mailbox. */
+  async sendToVoicemail(
+    callControlId: string,
+    userId: number,
+  ): Promise<AnswerActionResult> {
+    // `declined` is the registry's word for "resolved without answering". The
+    // destination of the call is the `Call.final_status`, not an offer state, so
+    // the shared lifecycle (Spec 009 RF-10) is left with its two outcomes.
+    const ownership = this.claimOfferFor(callControlId, userId, 'declined');
+    if (ownership) {
+      return ownership;
+    }
+
+    await this.comfortAudio.stopRingback(callControlId);
+    await this.callControl.stopTranscription(callControlId).catch(() => undefined);
+    await this.streaming?.endSession(callControlId, 'hangup');
+
+    const call = await this.findCall(callControlId);
+    if (!call) {
+      // The offer was settled but there is no row to attach a mailbox to. Hanging
+      // up is the only outcome that does not leave the caller listening to
+      // nothing, and the response still reports the call as unknown.
+      await this.callControl.hangupCall(callControlId);
+      return { outcome: 'not_found' };
+    }
+
+    await this.recordOutcome(callControlId, FORWARDED_VOICEMAIL_STATUS, { endCall: false });
+    await this.voicemail?.start(callControlId, userId, call.call_id);
+    this.logger.log(`User sent ${callControlId} to voicemail.`);
+    return { outcome: 'voicemail' };
+  }
+
   /**
    * RF-12: the caller hung up while the offer was still open. Withdraw now rather
    * than waiting for the deadline, and never relabel a call the user already
@@ -232,14 +262,13 @@ export class AnswerOfferService implements ScreeningHandoffPort {
   }
 
   /**
-   * RF-8, RF-24: the 15-second window elapsed with no decision.
+   * RF-8, RF-24, Spec 019 RF-4: the 15-second window elapsed with no decision.
    *
-   * The caller is not dropped into silence: they hear the goodbye asset for a
-   * short grace window, then the backend hangs up if they are still connected.
-   * The miss is recorded *before* that window so a caller who hangs up while it
-   * plays cannot be relabelled COMPLETED by the generic hangup handler. This
-   * write deliberately leaves `ended_at` unset: the hangup handler will stamp the
-   * true end of the call, five seconds later.
+   * The caller is not dropped into silence and not hung up: the call is handed to
+   * the mailbox, which plays the greeting, records and transcribes. The verdict is
+   * written *before* the handoff so a caller who hangs up during the greeting
+   * cannot be relabelled COMPLETED by the generic hangup handler. This write
+   * deliberately leaves `ended_at` unset: the call is still live.
    */
   async handleDeadlineExpired(callControlId: string): Promise<void> {
     const offer = this.registry.get(callControlId);
@@ -249,15 +278,16 @@ export class AnswerOfferService implements ScreeningHandoffPort {
 
     await this.comfortAudio.stopRingback(callControlId);
 
-    await this.recordOutcome(callControlId, MISSED_CALL_STATUS, { endCall: false });
-
-    const goodbyePlaying = await this.comfortAudio.playNoAnswerTone(callControlId);
-    if (goodbyePlaying) {
-      await sleep(NO_ANSWER_GRACE_MS);
+    // Spec 019 RF-4: an unanswered screening offer goes to voicemail, not to a
+    // silent hangup. The mailbox starts the tone, recording and transcription.
+    const call = await this.findCall(callControlId);
+    if (call) {
+      await this.recordOutcome(callControlId, FORWARDED_VOICEMAIL_STATUS, { endCall: false });
+      await this.voicemail?.start(callControlId, offer.userId, call.call_id);
+      this.logger.log(`Offer for ${callControlId} expired; caller handed to voicemail.`);
+      return;
     }
 
-    // If the caller already hung up, Telnyx answers 422 and the command is an
-    // expected no-op; the call record stays MISSED.
     await this.callControl.hangupCall(callControlId);
     this.logger.log(`Offer for ${callControlId} expired unanswered; call concluded.`);
   }
@@ -304,8 +334,9 @@ export class AnswerOfferService implements ScreeningHandoffPort {
    * exists. An acoustic block is never rewritten by a late decline or timeout.
    *
    * `endCall: false` records only the verdict, leaving the timing to the hangup
-   * webhook. The expiry path needs that because the call outlives the verdict by
-   * the goodbye window; every other path ends the call as it records.
+   * webhook. Spec 019 uses it for the mailbox handoff, where the call keeps
+   * running while the caller leaves a message; every other path ends the call as
+   * it records.
    */
   private async recordOutcome(
     callControlId: string,

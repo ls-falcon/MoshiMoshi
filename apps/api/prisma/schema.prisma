@@ -234,14 +234,20 @@ model Screening {
   call             Call     @relation(fields: [call_id], references: [call_id], onDelete: Cascade)
 }
 
-model Voicemail {  voicemail_id      Int      @id @default(autoincrement())
+model Voicemail {
+  voicemail_id      Int      @id @default(autoincrement())
   call_id           Int      @unique
   transcript_text   String   @default("")
   duration_seconds  Int      @default(0)
-  download_status    String   @default("PENDING")
+  download_status   String   @default("PENDING_DOWNLOAD")
+  /// Spec 019: the provider recording identity and URL, server-side only.
+  recording_id      String?
+  recording_url     String?
+  downloaded_at     DateTime?
   recorded_at       DateTime @default(now())
   call              Call     @relation(fields: [call_id], references: [call_id], onDelete: Cascade)
 }
+
 model PhoneNumber {
   phone_number      String              @unique
   category          PhoneNumberCategory @default(UNIDENTIFIED)

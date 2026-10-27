@@ -14,6 +14,7 @@ import { CallStreamingService } from './services/call-streaming.service';
 import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
 import { InboundCallService } from './services/inbound-call.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
+import { VoicemailService } from './services/voicemail.service';
 
 export interface CallControlAcknowledgement {
   received: boolean;
@@ -62,6 +63,7 @@ export class TelephonyWebhookController {
     private readonly comfortAudio: CallComfortAudioService,
     private readonly answerOffer: AnswerOfferService,
     private readonly assistantScreening: AssistantScreeningService,
+    private readonly voicemail: VoicemailService,
     private readonly deviceSipBridge: DeviceSipBridgeService,
     private readonly config: ConfigService,
   ) {}
@@ -236,10 +238,27 @@ export class TelephonyWebhookController {
           this.logger.log(
             `call.transcription for ${event.callControlId}: "${event.transcription?.text ?? ''}" final=${event.transcription?.isFinal ?? false}`,
           );
+          // Spec 019: a mailbox call owns its own transcript.
+          if (this.voicemail.isActive(event.callControlId)) {
+            await this.voicemail.handleTranscription(
+              event.callControlId,
+              event.transcription?.text ?? '',
+            );
+            break;
+          }
           await this.assistantScreening.handleTranscription(
             event.callControlId,
             event.transcription?.text ?? '',
             event.transcription?.isFinal ?? false,
+          );
+          break;
+        case 'call.recording.saved':
+          // Spec 019: the provider stored the mailbox audio.
+          await this.voicemail.handleRecordingSaved(
+            event.callControlId,
+            event.recording?.recordingId ?? null,
+            event.recording?.recordingUrl ?? null,
+            event.recording?.durationSeconds ?? 0,
           );
           break;
         case 'call.answered':
@@ -252,6 +271,8 @@ export class TelephonyWebhookController {
           await this.inboundCallService.handleAnsweredCall(event);
           break;
         case 'call.hangup':
+          // Spec 019: a mailbox call persists its recording and transcript.
+          await this.voicemail.handleHangup(event.callControlId);
           // Spec 018: release the assistant session and its timers.
           await this.assistantScreening.handleHangup(event.callControlId);
           // Spec 014: same ownership rule for the dialled leg's own hangup — the

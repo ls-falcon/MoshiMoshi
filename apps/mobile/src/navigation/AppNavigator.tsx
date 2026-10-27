@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { UserProfile } from '@moshimoshi/shared';
+import type { UserProfile, VoicemailSummary } from '@moshimoshi/shared';
 
 import type { AuthenticatedSession, RegistrationSession } from '../api/auth';
 import { signOut } from '../api/auth';
-import { declineCall } from '../api/calls';
+import { declineCall, sendToVoicemail } from '../api/calls';
 import { setSessionRefreshedHandler, setUnauthorizedHandler } from '../api/client';
 import { clearDeviceToken, registerDeviceToken } from '../api/device-token';
 import { fetchUserProfile } from '../api/user';
+import { deleteLocalVoicemail, deleteVoicemail, fetchVoicemails } from '../api/voicemails';
 import { clearSession, loadSession } from '../auth/session';
 import type { ActiveCallTakeoverPayload } from '../modules/telecom/call-intent';
 import { telecomCall } from '../modules/telecom/telecom-call-port';
@@ -26,6 +27,8 @@ import {
 import { ActiveCallScreen } from '../screens/call/ActiveCallScreen';
 import { CallHistoryScreen } from '../screens/call/CallHistoryScreen';
 import { TakeoverOfferScreen } from '../screens/call/TakeoverOfferScreen';
+import { VoicemailInboxScreen } from '../screens/call/VoicemailInboxScreen';
+import { VoicemailPlayerScreen } from '../screens/call/VoicemailPlayerScreen';
 import { InitialScreen } from '../screens/auth/InitialScreen';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
@@ -123,6 +126,7 @@ export function AppNavigator({
     offer: ActiveCallTakeoverPayload;
     manager: WebRtcCallManager;
   } | null>(null);
+  const [voicemailPlayer, setVoicemailPlayer] = useState<VoicemailSummary | null>(null);
   const clientRef = useRef<RealtimeClient | null>(null);
   /** Latest session, read by the 401 handler without re-registering it. */
   const sessionRef = useRef<DashboardSession | null>(null);
@@ -282,6 +286,7 @@ export function AppNavigator({
       telecom: telecomCall,
       getSession: () => sessionRef.current,
       declineCall,
+      sendToVoicemail,
       showOverlay: (next) => setOffer(next),
       hideSurface: () => setOffer(null),
       startConversation: (next) => {
@@ -325,6 +330,12 @@ export function AppNavigator({
    * notification was tapped while the process was alive). Answering from the
    * notification action answers the native connection first; the coordinator
    * then starts the WebRTC leg.
+   *
+   * Spec 019 RF-19 rides the same effect: a voicemail notification hands back a
+   * message id, which opens the inbox and then that message's player. The id is
+   * resolved against the owner's list rather than trusting the notification, so a
+   * message deleted elsewhere opens the inbox instead of a player with nothing to
+   * play.
    */
   useEffect(() => {
     if (accessToken === null) {
@@ -333,7 +344,33 @@ export function AppNavigator({
 
     let cancelled = false;
 
+    const openVoicemail = (voicemailId: number) => {
+      setTab('configuration');
+      setConfigRoute('voicemails');
+      void fetchVoicemails(accessToken)
+        .then((items) => {
+          if (cancelled) {
+            return;
+          }
+          const item = items.find((entry) => entry.voicemailId === voicemailId);
+          if (item) {
+            setVoicemailPlayer(item);
+          }
+        })
+        .catch(() => undefined);
+    };
+
     const consume = () => {
+      void telecomCall
+        .consumeLaunchVoicemail()
+        .then((voicemailId) => {
+          if (cancelled || voicemailId === null) {
+            return;
+          }
+          openVoicemail(voicemailId);
+        })
+        .catch(() => undefined);
+
       void telecomCall
         .consumeLaunchOffer()
         .then((pending) => {
@@ -525,6 +562,26 @@ export function AppNavigator({
     };
   }, [offer, session, authRoute, tab, configRoute]);
 
+  if (voicemailPlayer !== null && session !== null) {
+    const item = voicemailPlayer;
+    return (
+      <VoicemailPlayerScreen
+        voicemailId={item.voicemailId}
+        callerNumber={item.callerNumber}
+        transcript={item.transcript}
+        onBack={() => setVoicemailPlayer(null)}
+        onDelete={() => {
+          void (async () => {
+            await deleteLocalVoicemail(item.voicemailId).catch(() => undefined);
+            await deleteVoicemail(session.accessToken, item.voicemailId).catch(() => undefined);
+            setVoicemailPlayer(null);
+            setConfigRoute('voicemails');
+          })();
+        }}
+      />
+    );
+  }
+
   if (activeCall !== null && session !== null) {
     return (
       <ActiveCallScreen
@@ -548,6 +605,10 @@ export function AppNavigator({
           // The coordinator declines server-side (fire-and-forget: the backend
           // enforces the deadline) and clears the overlay.
           void coordinatorRef.current?.decline();
+        }}
+        onVoicemail={() => {
+          // Spec 019 RF-3: the caller is not rejected, the mailbox takes over.
+          void coordinatorRef.current?.voicemail();
         }}
       />
     );
@@ -609,6 +670,7 @@ export function AppNavigator({
         setConfigRoute('configuration');
       }}
       onChangeConfigRoute={setConfigRoute}
+      onOpenVoicemail={(item) => setVoicemailPlayer(item)}
       onProfileUpdated={(profile) => {
         setSession((current) => (current === null ? current : applyProfile(current, profile)));
         void saveCachedProfile(profile).catch(() => undefined);
@@ -624,6 +686,7 @@ function SignedInShell({
   configRoute,
   onChangeTab,
   onChangeConfigRoute,
+  onOpenVoicemail,
   onProfileUpdated,
   onSignOut,
 }: {
@@ -632,6 +695,7 @@ function SignedInShell({
   configRoute: ConfigRoute;
   onChangeTab: (tab: Tab) => void;
   onChangeConfigRoute: (route: ConfigRoute) => void;
+  onOpenVoicemail: (item: VoicemailSummary) => void;
   onProfileUpdated: (profile: UserProfile) => void;
   onSignOut: () => void;
 }) {
@@ -652,6 +716,15 @@ function SignedInShell({
       }
       if (configRoute === 'user-status') {
         return <UserStatusScreen onBack={() => onChangeConfigRoute('configuration')} />;
+      }
+      if (configRoute === 'voicemails') {
+        return (
+          <VoicemailInboxScreen
+            accessToken={session.accessToken}
+            onBack={() => onChangeConfigRoute('configuration')}
+            onOpen={onOpenVoicemail}
+          />
+        );
       }
       return <ConfigurationScreen onNavigate={onChangeConfigRoute} />;
     }

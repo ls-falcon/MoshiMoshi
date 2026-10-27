@@ -30,6 +30,8 @@ export interface TakeoverCoordinatorDeps {
   getSession: () => TakeoverSessionRef | null;
   /** Declines the offered call server-side (RF-7). Best-effort. */
   declineCall: (accessToken: string, callControlId: string) => Promise<unknown>;
+  /** Sends the offered call to the mailbox (Spec 019 RF-3). Best-effort. */
+  sendToVoicemail: (accessToken: string, callControlId: string) => Promise<unknown>;
   /** Present the in-app overlay because the system screen is unavailable (RF-11). */
   showOverlay: (offer: ActiveCallTakeoverPayload) => void;
   /** Hide every offer surface. */
@@ -156,6 +158,32 @@ export class TakeoverCoordinator {
       // Fire-and-forget: the backend enforces the deadline, so a failed decline
       // still resolves the offer as missed.
       void this.deps.declineCall(session.accessToken, offer.callControlId).catch(() => undefined);
+    }
+  }
+
+  /**
+   * The user sent the screened call to the mailbox (Spec 019 RF-3).
+   *
+   * Not a decline: the caller stays connected and the backend plays the greeting
+   * and records. The offer surface is cleared either way, so the call cannot be
+   * answered from a stale screen afterwards.
+   */
+  async voicemail(): Promise<void> {
+    const offer = this.current;
+    if (offer === null) {
+      return;
+    }
+
+    const session = this.deps.getSession();
+    this.finish(offer);
+    await this.deps.telecom.dismissIncomingCall(offer.callControlId);
+
+    if (session !== null) {
+      // Fire-and-forget, same as decline: a failed request leaves the call on the
+      // backend deadline, which now ends in the mailbox too.
+      void this.deps
+        .sendToVoicemail(session.accessToken, offer.callControlId)
+        .catch(() => undefined);
     }
   }
 

@@ -15,7 +15,7 @@ const CALLER = '+51149876543';
 class FakeSqlite implements SqliteExecutor {
   readonly executed: string[] = [];
 
-  constructor(private readonly rows: Array<Record<string, unknown>> = []) {}
+  constructor(private readonly rows: Record<string, unknown>[] = []) {}
 
   async execAsync(sql: string): Promise<void> {
     this.executed.push(sql);

@@ -9,25 +9,39 @@ const OFFER: ActiveCallTakeoverPayload = {
   startedAtMs: 1_700_000_000_000,
 };
 
-describe('TakeoverOfferScreen (Spec 009 RF-10, RF-25)', () => {
+function renderScreen(overrides: {
+  onAnswer?: () => void;
+  onDecline?: () => void;
+  onVoicemail?: () => void;
+} = {}) {
+  return render(
+    <TakeoverOfferScreen
+      offer={OFFER}
+      onAnswer={overrides.onAnswer ?? jest.fn()}
+      onDecline={overrides.onDecline ?? jest.fn()}
+      onVoicemail={overrides.onVoicemail ?? jest.fn()}
+    />,
+  );
+}
+
+describe('TakeoverOfferScreen (Spec 009 RF-10, RF-25; Spec 019 RF-2)', () => {
   it('shows the normalized caller number', () => {
-    render(<TakeoverOfferScreen offer={OFFER} onAnswer={jest.fn()} onDecline={jest.fn()} />);
+    renderScreen();
 
     expect(screen.getByTestId('takeover-offer-number')).toHaveTextContent('+51987654343');
   });
 
-  it('offers exactly the two Spanish actions (RF-10, RF-25)', () => {
-    render(<TakeoverOfferScreen offer={OFFER} onAnswer={jest.fn()} onDecline={jest.fn()} />);
+  it('offers exactly the three Spanish actions (RF-10, RF-25; RF-2)', () => {
+    renderScreen();
 
     expect(screen.getByText('Contestar')).toBeTruthy();
     expect(screen.getByText('Rechazar')).toBeTruthy();
+    expect(screen.getByText('Enviar a buzón')).toBeTruthy();
   });
 
   it('delegates the answer action', () => {
     const onAnswer = jest.fn();
-    render(
-      <TakeoverOfferScreen offer={OFFER} onAnswer={onAnswer} onDecline={jest.fn()} />,
-    );
+    renderScreen({ onAnswer });
 
     fireEvent.press(screen.getByTestId('takeover-offer-answer'));
 
@@ -36,10 +50,21 @@ describe('TakeoverOfferScreen (Spec 009 RF-10, RF-25)', () => {
 
   it('delegates the decline action', () => {
     const onDecline = jest.fn();
-    render(<TakeoverOfferScreen offer={OFFER} onAnswer={jest.fn()} onDecline={onDecline} />);
+    renderScreen({ onDecline });
 
     fireEvent.press(screen.getByTestId('takeover-offer-decline'));
 
     expect(onDecline).toHaveBeenCalledTimes(1);
+  });
+
+  it('delegates the mailbox handoff without declining (Spec 019 RF-3)', () => {
+    const onVoicemail = jest.fn();
+    const onDecline = jest.fn();
+    renderScreen({ onVoicemail, onDecline });
+
+    fireEvent.press(screen.getByTestId('takeover-offer-voicemail'));
+
+    expect(onVoicemail).toHaveBeenCalledTimes(1);
+    expect(onDecline).not.toHaveBeenCalled();
   });
 });

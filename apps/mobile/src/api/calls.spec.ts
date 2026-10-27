@@ -4,6 +4,7 @@ import { apiClient } from './client';
 import {
   answerCall,
   declineCall,
+  sendToVoicemail,
   fetchCallHistory,
   type CallActionAcknowledgement,
 } from './calls';
@@ -101,6 +102,19 @@ describe('answer/decline API client', () => {
     await declineCall('access-token', 'a/b c');
 
     expect(mockPost).toHaveBeenCalledWith('/calls/a%2Fb%20c/decline', undefined, {
+      headers: { Authorization: 'Bearer access-token' },
+    });
+  });
+
+  it('sends the call to the mailbox and reports the voicemail outcome (Spec 019 RF-3)', async () => {
+    mockPost.mockResolvedValue({
+      data: { ...ACK, data: { outcome: 'voicemail' }, message: 'Llamada enviada al buzón.' },
+    });
+
+    const result = await sendToVoicemail('access-token', 'ctrl-1');
+
+    expect(result).toEqual({ outcome: 'voicemail' });
+    expect(mockPost).toHaveBeenCalledWith('/calls/ctrl-1/voicemail', undefined, {
       headers: { Authorization: 'Bearer access-token' },
     });
   });

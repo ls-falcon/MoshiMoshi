@@ -18,9 +18,9 @@ import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import { MediaStreamServer } from './media-stream.server';
-import { NoAnswerToneController } from './no-answer-tone.controller';
 import { RealtimeServer } from './realtime.server';
 import { RingbackToneController } from './ringback-tone.controller';
+import { VoicemailGreetingToneController } from './voicemail-greeting-tone.controller';
 import { LoggingTakeoverPushService } from './telephony-default-ports';
 import { FirebaseAdminMessagingClient } from './services/firebase-admin-messaging.client';
 import { FcmTakeoverPushService } from './services/fcm-takeover-push.service';
@@ -33,7 +33,7 @@ import {
   AssistantScreeningService,
   SCREENING_UPDATE_PORT,
 } from './services/assistant-screening.service';
-import { VoicemailService } from './services/voicemail.service';
+import { VoicemailService, VOICEMAIL_PUSH_PORT } from './services/voicemail.service';
 import { TakeoverNotificationService } from './services/takeover-notification.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
 import { TelephonyRateLimiterService } from './services/telephony-rate-limiter.service';
@@ -42,6 +42,7 @@ import { TelnyxWebRtcService } from './services/telnyx-webrtc.service';
 import { VirtualNumberService } from './services/virtual-number.service';
 import { TelephonyController } from './telephony.controller';
 import { TelephonyWebhookController } from './telephony-webhook.controller';
+import { VoicemailController } from './voicemail.controller';
 
 /**
  * Owns the master Telnyx API key via `ConfigModule`. The key is read from the
@@ -65,8 +66,9 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
     CallActionController,
     // Spec 009 RF-19: the public ringback asset Telnyx fetches for comfort audio.
     RingbackToneController,
-    // Spec 009 RF-8, RF-24: the goodbye asset played when an offer expires.
-    NoAnswerToneController,
+    // Spec 019 RF-5: the public greeting cue for a call handed to the mailbox.
+    VoicemailGreetingToneController,
+    VoicemailController,
   ],
   providers: [
     TelnyxWebRtcService,
@@ -110,6 +112,17 @@ import { TelephonyWebhookController } from './telephony-webhook.controller';
         FirebaseAdminMessagingClient.isConfigured(config)
           ? new FcmTakeoverPushService(new FirebaseAdminMessagingClient(config), prisma)
           : new LoggingTakeoverPushService(),
+      inject: [ConfigService, PrismaService],
+    },
+    // Spec 019: the same transport, addressed by a voicemail payload.
+    {
+      provide: VOICEMAIL_PUSH_PORT,
+      useFactory: (config: ConfigService, prisma: PrismaService) =>
+        FirebaseAdminMessagingClient.isConfigured(config)
+          ? new FcmTakeoverPushService(new FirebaseAdminMessagingClient(config), prisma)
+          : {
+              dispatchVoicemail: async () => false,
+            },
       inject: [ConfigService, PrismaService],
     },
     JwtAuthGuard,

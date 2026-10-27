@@ -244,7 +244,7 @@ export class TelnyxCallControlService {
     return started;
   }
 
-  /** Spec 018: stop the transcription on reject, hangup or transfer. */
+  /** Spec 019: stop the transcription on reject, hangup or transfer. */
   async stopTranscription(callControlId: string): Promise<boolean> {
     return this.postAction(
       callControlId,
@@ -252,6 +252,57 @@ export class TelnyxCallControlService {
       {},
       { tolerateInactiveCall: true },
     );
+  }
+
+  /** Spec 019: start the mailbox recording on the inbound track. */
+  async startRecording(callControlId: string): Promise<boolean> {
+    return this.postAction(callControlId, 'record_start', {
+      format: 'mp3',
+      channels: 'single',
+      play_beep: false,
+      max_length: 120,
+      recording_track: 'inbound',
+    });
+  }
+
+  async stopRecording(callControlId: string): Promise<boolean> {
+    return this.postAction(
+      callControlId,
+      'record_stop',
+      {},
+      { tolerateInactiveCall: true },
+    );
+  }
+
+  /** Spec 019 RF-10: delete the provider copy after the device confirms the download. */
+  async deleteRecording(recordingId: string): Promise<boolean> {
+    if (!recordingId) {
+      return false;
+    }
+    try {
+      const response = await fetch(
+        `https://api.telnyx.com/v2/recordings/${encodeURIComponent(recordingId)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${this.apiKey}` },
+        },
+      );
+      if (!response.ok && response.status !== 404) {
+        const detail = await this.readProviderDetail(response);
+        this.logger.error(
+          `Telnyx recording ${recordingId} delete failed: HTTP ${response.status}${
+            detail ? ` - ${detail}` : ''
+          }`,
+        );
+        return false;
+      }
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `Telnyx recording ${recordingId} delete failed: ${(error as Error).message}`,
+      );
+      return false;
+    }
   }
 
   /** Shared transport for the simple command actions above. */

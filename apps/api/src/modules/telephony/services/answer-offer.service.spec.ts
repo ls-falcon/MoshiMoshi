@@ -3,7 +3,6 @@ import { AnswerOfferRegistry } from './answer-offer.registry';
 import {
   AnswerOfferService,
   MISSED_CALL_STATUS,
-  NO_ANSWER_GRACE_MS,
 } from './answer-offer.service';
 
 const CALL_ID = 'v3:offer-1';
@@ -38,7 +37,6 @@ function harness() {
   };
   const comfortAudio = {
     stopRingback: jest.fn().mockResolvedValue(true),
-    playNoAnswerTone: jest.fn().mockResolvedValue(true),
   };
   const deviceSipBridge = {
     bridgeCallerToUserDevice: jest.fn().mockResolvedValue({ bridged: true }),
@@ -54,6 +52,7 @@ function harness() {
       update: jest.fn().mockResolvedValue(callRow()),
     },
   };
+  const voicemail = { start: jest.fn().mockResolvedValue(undefined) };
 
   const service = new AnswerOfferService(
     registry,
@@ -63,9 +62,22 @@ function harness() {
     activeCall as never,
     callControl as never,
     prisma as never,
+    null,
+    null,
+    voicemail as never,
   );
 
-  return { service, registry, notification, comfortAudio, deviceSipBridge, activeCall, callControl, prisma };
+  return {
+    service,
+    registry,
+    notification,
+    comfortAudio,
+    deviceSipBridge,
+    activeCall,
+    callControl,
+    prisma,
+    voicemail,
+  };
 }
 
 describe('AnswerOfferService (Spec 009)', () => {
@@ -189,6 +201,46 @@ describe('AnswerOfferService (Spec 009)', () => {
     });
   });
 
+  describe('Send to voicemail action (Spec 019 RF-3)', () => {
+    it('starts the mailbox without hanging up or recording a miss', async () => {
+      const h = harness();
+      await h.service.beginScreening(handoff());
+
+      const result = await h.service.sendToVoicemail(CALL_ID, USER);
+
+      expect(result.outcome).toBe('voicemail');
+      expect(h.callControl.hangupCall).not.toHaveBeenCalled();
+      expect(h.voicemail.start).toHaveBeenCalledWith(CALL_ID, USER, 1);
+      expect(h.prisma.call.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ final_status: 'FORWARDED_VOICEMAIL' }),
+        }),
+      );
+      expect(h.prisma.call.update.mock.calls[0][0].data).not.toHaveProperty('ended_at');
+    });
+
+    it('is a no-op for a second tap (RF-15)', async () => {
+      const h = harness();
+      await h.service.beginScreening(handoff());
+
+      await h.service.sendToVoicemail(CALL_ID, USER);
+      const second = await h.service.sendToVoicemail(CALL_ID, USER);
+
+      expect(second.outcome).toBe('already_final');
+      expect(h.voicemail.start).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a call that belongs to another user, without disclosing it (RF-27)', async () => {
+      const h = harness();
+      await h.service.beginScreening(handoff());
+
+      const result = await h.service.sendToVoicemail(CALL_ID, OTHER_USER);
+
+      expect(result.outcome).toBe('not_found');
+      expect(h.voicemail.start).not.toHaveBeenCalled();
+    });
+  });
+
   describe('caller hangup during the offer (RF-12)', () => {
     it('withdraws the offer and records the caller hangup', async () => {
       const h = harness();
@@ -211,52 +263,32 @@ describe('AnswerOfferService (Spec 009)', () => {
     });
   });
 
-  describe('deadline expiry (RF-8, RF-24)', () => {
-    it('plays the goodbye audio, then hangs up after the grace window', async () => {
-      jest.useFakeTimers();
-      try {
-        const h = harness();
-        await h.service.beginScreening(handoff());
-        h.registry.settle(CALL_ID, 'expired');
-
-        const pending = h.service.handleDeadlineExpired(CALL_ID);
-        await jest.runAllTimersAsync();
-        await pending;
-
-        expect(h.comfortAudio.stopRingback).toHaveBeenCalledWith(CALL_ID);
-        expect(h.comfortAudio.playNoAnswerTone).toHaveBeenCalledWith(CALL_ID);
-        expect(h.callControl.hangupCall).toHaveBeenCalledWith(CALL_ID);
-        expect(h.prisma.call.update).toHaveBeenCalledWith(
-          expect.objectContaining({
-            data: expect.objectContaining({ final_status: MISSED_CALL_STATUS }),
-          }),
-        );
-        // The call is still live during the goodbye, so the verdict is written
-        // without an end time and the hangup handler stamps it later.
-        expect(h.prisma.call.update.mock.calls[0][0].data).not.toHaveProperty('ended_at');
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
-    it('does not wait when the goodbye audio could not be played', async () => {
+  describe('deadline expiry (RF-8, RF-24; Spec 019 RF-4)', () => {
+    it('hands the caller to voicemail instead of hanging up', async () => {
       const h = harness();
-      h.comfortAudio.playNoAnswerTone.mockResolvedValue(false);
       await h.service.beginScreening(handoff());
       h.registry.settle(CALL_ID, 'expired');
 
       await h.service.handleDeadlineExpired(CALL_ID);
 
-      expect(h.callControl.hangupCall).toHaveBeenCalledWith(CALL_ID);
+      expect(h.comfortAudio.stopRingback).toHaveBeenCalledWith(CALL_ID);
+      expect(h.voicemail.start).toHaveBeenCalledWith(CALL_ID, USER, 1);
+      expect(h.callControl.hangupCall).not.toHaveBeenCalled();
       expect(h.prisma.call.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ final_status: MISSED_CALL_STATUS }),
+          data: expect.objectContaining({ final_status: 'FORWARDED_VOICEMAIL' }),
         }),
       );
     });
 
-    it('uses a five-second goodbye window', () => {
-      expect(NO_ANSWER_GRACE_MS).toBe(5_000);
+    it('records the mailbox verdict without an end time while the call is live', async () => {
+      const h = harness();
+      await h.service.beginScreening(handoff());
+      h.registry.settle(CALL_ID, 'expired');
+
+      await h.service.handleDeadlineExpired(CALL_ID);
+
+      expect(h.prisma.call.update.mock.calls[0][0].data).not.toHaveProperty('ended_at');
     });
   });
 

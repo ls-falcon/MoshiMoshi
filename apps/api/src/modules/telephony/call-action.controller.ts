@@ -25,7 +25,7 @@ interface AuthenticatedRequest {
 
 /** The acknowledgement returned for a settled Answer or Decline. */
 export interface CallActionAcknowledgement {
-  outcome: 'answered' | 'declined';
+  outcome: 'answered' | 'declined' | 'voicemail';
 }
 
 /**
@@ -69,6 +69,23 @@ export class CallActionController {
     return this.acknowledge(result, 'Llamada contestada.');
   }
 
+  @Post(':callControlId/voicemail')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Envía la llamada ofrecida al buzón de voz (RF-3)' })
+  @ApiParam({ name: 'callControlId', description: 'Identificador de la llamada de Telnyx.' })
+  @ApiResponse({ status: 200, description: 'La llamada fue enviada al buzón.' })
+  @ApiResponse({ status: 404, description: 'La llamada no existe o no pertenece al usuario.' })
+  @ApiResponse({ status: 409, description: 'La oferta ya fue resuelta.' })
+  async voicemail(
+    @Param('callControlId') callControlId: string,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<CallActionAcknowledgement>> {
+    const result = await this.answerOffer.sendToVoicemail(callControlId, request.user.user_id);
+
+    return this.acknowledge(result, 'Llamada enviada al buzón.');
+  }
+
   @Post(':callControlId/decline')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -93,6 +110,7 @@ export class CallActionController {
     switch (result.outcome) {
       case 'answered':
       case 'declined':
+      case 'voicemail':
         return { statusCode: 200, data: { outcome: result.outcome }, message };
       case 'not_found':
         throw new NotFoundException('La llamada no existe o no está disponible.');

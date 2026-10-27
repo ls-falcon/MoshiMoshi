@@ -1,5 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
+import type { VoicemailPushPayload } from '@moshimoshi/shared';
+
 import { PrismaService } from '../../../prisma/prisma.service';
 import type {
   TakeoverPushPayload,
@@ -28,7 +30,10 @@ import type {
 
 /** The boundary to the Firebase Admin SDK. Throws when the send fails. */
 export interface FcmMessagingClient {
-  send(fcmToken: string, payload: TakeoverPushPayload): Promise<void>;
+  send(
+    fcmToken: string,
+    payload: TakeoverPushPayload | VoicemailPushPayload,
+  ): Promise<void>;
 }
 
 export const FCM_MESSAGING_CLIENT = Symbol('FCM_MESSAGING_CLIENT');
@@ -56,14 +61,24 @@ export class UnregisteredFcmTokenError extends Error {
  * this is the one conversion that lets the typed payload cross an API that has no
  * notion of types.
  */
-export function buildFcmData(payload: TakeoverPushPayload): Record<string, string> {
+export function buildFcmData(
+  payload: TakeoverPushPayload | VoicemailPushPayload,
+): Record<string, string> {
+  if ('data' in payload) {
+    return {
+      type: payload.data.type,
+      callControlId: payload.data.callControlId,
+      callerNumber: payload.data.callerNumber,
+      startedAtMs: String(payload.data.startedAtMs),
+      deadlineAt: String(payload.data.deadlineAt),
+      actions: JSON.stringify(payload.data.actions),
+    };
+  }
   return {
-    type: payload.data.type,
-    callControlId: payload.data.callControlId,
-    callerNumber: payload.data.callerNumber,
-    startedAtMs: String(payload.data.startedAtMs),
-    deadlineAt: String(payload.data.deadlineAt),
-    actions: JSON.stringify(payload.data.actions),
+    type: payload.type,
+    voicemailId: String(payload.voicemailId),
+    callerNumber: payload.callerNumber,
+    excerpt: payload.excerpt,
   };
 }
 
@@ -101,6 +116,39 @@ export class FcmTakeoverPushService implements TakeoverPushPort {
       }
       this.logger.warn(
         `FCM push failed for user ${userId}: ${(error as Error).message}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Spec 019: announce a stored voicemail. Same token lookup and stale-token
+   * handling as the call offer, but a different data payload.
+   */
+  async dispatchVoicemail(
+    userId: number,
+    payload: VoicemailPushPayload,
+  ): Promise<boolean> {
+    const user = await this.prisma.user.findFirst({
+      where: { user_id: userId },
+      select: { fcm_token: true },
+    });
+
+    const token = user?.fcm_token;
+    if (!token) {
+      this.logger.debug(`No FCM token for user ${userId}; voicemail push undeliverable.`);
+      return false;
+    }
+
+    try {
+      await this.messaging.send(token, payload);
+      return true;
+    } catch (error) {
+      if (error instanceof UnregisteredFcmTokenError) {
+        await this.clearStaleToken(userId, token);
+      }
+      this.logger.warn(
+        `Voicemail push failed for user ${userId}: ${(error as Error).message}`,
       );
       return false;
     }

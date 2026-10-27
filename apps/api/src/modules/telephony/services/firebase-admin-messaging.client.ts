@@ -9,6 +9,7 @@ import {
   type FcmMessagingClient,
 } from './fcm-takeover-push.service';
 import type { TakeoverPushPayload } from './takeover-notification.service';
+import type { VoicemailPushPayload } from '@moshimoshi/shared';
 
 /**
  * Spec 008 RF-1: the Firebase Admin SDK adapter for the background push channel.
@@ -50,7 +51,10 @@ export class FirebaseAdminMessagingClient implements FcmMessagingClient {
     );
   }
 
-  async send(fcmToken: string, payload: TakeoverPushPayload): Promise<void> {
+  async send(
+    fcmToken: string,
+    payload: TakeoverPushPayload | VoicemailPushPayload,
+  ): Promise<void> {
     try {
       await getMessaging(this.resolveApp()).send(this.toMessage(fcmToken, payload));
     } catch (error) {
@@ -89,13 +93,20 @@ export class FirebaseAdminMessagingClient implements FcmMessagingClient {
     return value;
   }
 
-  private toMessage(fcmToken: string, payload: TakeoverPushPayload): Message {
+  private toMessage(
+    fcmToken: string,
+    payload: TakeoverPushPayload | VoicemailPushPayload,
+  ): Message {
+    const android =
+      'data' in payload
+        ? payload.android
+        : { priority: 'high' as const, ttl: 0 };
     return {
       token: fcmToken,
       data: buildFcmData(payload),
       android: {
-        priority: payload.android.priority,
-        ttl: payload.android.ttl,
+        priority: android.priority,
+        ttl: android.ttl,
       },
     };
   }

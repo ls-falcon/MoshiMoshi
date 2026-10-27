@@ -23,6 +23,7 @@ function fakeNativeModule() {
       dismissIncomingCall: jest.fn().mockResolvedValue(undefined),
       answerIncomingCall: jest.fn().mockResolvedValue(undefined),
       consumeLaunchOffer: jest.fn().mockResolvedValue(null),
+      consumeLaunchVoicemail: jest.fn().mockResolvedValue(null),
       endCall: jest.fn().mockResolvedValue(undefined),
       addListener: jest.fn((event: string, listener: TelecomCallEventListener) => {
         listeners.set(event, listener);
@@ -51,6 +52,7 @@ describe('telecom call port (Spec 014 Task 2)', () => {
       await expect(port.dismissIncomingCall(CALL_ID)).resolves.toBeUndefined();
       await expect(port.answerIncomingCall(CALL_ID)).resolves.toBeUndefined();
       await expect(port.consumeLaunchOffer()).resolves.toBeNull();
+      await expect(port.consumeLaunchVoicemail()).resolves.toBeNull();
       await expect(port.endCall()).resolves.toBeUndefined();
     });
 

@@ -1,17 +1,20 @@
 /**
- * The self-hosted goodbye asset for an unanswered offer (Spec 009 RF-8, RF-24).
+ * The self-hosted greeting cue for a call handed to the mailbox (Spec 019 RF-5).
  *
  * Generated, not committed, for the same reasons as the ringback: no binary in
  * the repository, no licensing question, and deterministic bytes on every
- * deployment. The clip is deliberately short: the backend hangs up when it ends,
- * so this is the caller's audible cue that nobody took the call, not hold music.
+ * deployment. Telnyx fetches it by URL, so an operator can point
+ * `VOICEMAIL_GREETING_URL` at this route or at their own recorded greeting; a
+ * spoken greeting is the production asset, and this chime is the default cue
+ * that keeps local testing audible.
  *
  * Format: 16-bit PCM, mono, 8 kHz — the narrowband telephony format Telnyx plays
- * to the caller. Three descending notes read as a polite sign-off, followed by
- * silence to fill a 5-second window.
+ * to the caller. A short descending chime marks the start of the recording; the
+ * rest of the window is silence, so the caller starts speaking over quiet rather
+ * than over tones.
  */
 
-export const NO_ANSWER_TONE_CONTENT_TYPE = 'audio/wav';
+export const VOICEMAIL_GREETING_TONE_CONTENT_TYPE = 'audio/wav';
 
 const SAMPLE_RATE = 8000;
 const BITS_PER_SAMPLE = 16;
@@ -22,17 +25,16 @@ const BYTES_PER_SAMPLE = (BITS_PER_SAMPLE / 8) * CHANNELS;
 /** 5 ms fade per note, long enough to remove the click at either edge. */
 const FADE_SAMPLES = 40;
 
-export const NO_ANSWER_AUDIO_SECONDS = 5;
+export const VOICEMAIL_GREETING_AUDIO_SECONDS = 5;
 
 const NOTES = [
-  { hz: 660, ms: 350 },
-  { hz: 520, ms: 350 },
-  { hz: 392, ms: 600 },
+  { hz: 880, ms: 200 },
+  { hz: 660, ms: 200 },
 ] as const;
 
-/** Builds the goodbye WAV bytes. Pure and deterministic. */
-export function buildNoAnswerWav(): Buffer {
-  const totalSamples = SAMPLE_RATE * NO_ANSWER_AUDIO_SECONDS;
+/** Builds the greeting WAV bytes. Pure and deterministic. */
+export function buildVoicemailGreetingWav(): Buffer {
+  const totalSamples = SAMPLE_RATE * VOICEMAIL_GREETING_AUDIO_SECONDS;
   const dataBytes = totalSamples * BYTES_PER_SAMPLE;
 
   const buffer = Buffer.alloc(44 + dataBytes);
@@ -71,5 +73,5 @@ export function buildNoAnswerWav(): Buffer {
   return buffer;
 }
 
-/** The bytes served by `GET /telephony/no-answer.wav`, built once at boot. */
-export const NO_ANSWER_TONE_WAV = buildNoAnswerWav();
+/** The bytes served by `GET /telephony/voicemail-greeting.wav`, built once at boot. */
+export const VOICEMAIL_GREETING_TONE_WAV = buildVoicemailGreetingWav();

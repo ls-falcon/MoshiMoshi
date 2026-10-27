@@ -84,6 +84,15 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       }
     }
 
+    // Spec 019 RF-19: the voicemail notification launches the app with the
+    // message id. Consumed once, so a later cold start does not reopen a player
+    // the user already left.
+    AsyncFunction("consumeLaunchVoicemail") Coroutine { ->
+      withContext(Dispatchers.Main) {
+        consumeLaunchVoicemail()
+      }
+    }
+
     AsyncFunction("endCall") Coroutine { ->
       withContext(Dispatchers.Main) {
         TelecomConnectionService.endFromApp()
@@ -138,6 +147,14 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       putDouble("startedAtMs", offer.startedAtMs.toDouble())
       putBoolean("autoAnswer", autoAnswer)
     }
+  }
+
+  /** Reads and clears the voicemail id carried by the notification's launch intent. */
+  private fun consumeLaunchVoicemail(): Int? {
+    val intent = appContext.currentActivity?.intent ?: return null
+    val voicemailId = intent.getIntExtra(VoicemailNotification.EXTRA_VOICEMAIL_ID, 0)
+    intent.removeExtra(VoicemailNotification.EXTRA_VOICEMAIL_ID)
+    return if (voicemailId > 0) voicemailId else null
   }
 
   private fun readLaunchOffer(intent: Intent): PendingIncomingOffer? {

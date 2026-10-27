@@ -141,7 +141,9 @@ Backend tables and fields must strictly adhere to the names and types defined be
 
   `telnyx_call_control_id` is the Telnyx Call Control session identifier. Every Telnyx webhook (call events, STT frames, recording availability, transfer commands) carries it, so it is the only reliable join key between an inbound webhook and a `Call` row. Correlating by timestamp plus origin number is rejected. Its unique index is what makes duplicate webhook delivery idempotent (Spec 004 RF-7). `final_status` holds English internal values; `ended_at` is null while the call is live and is set by the hangup handler, which must never overwrite an already-terminal status (Spec 004 RF-10). `robocall_confidence` is null whenever the call was never acoustically scored — a phantom-silence or caller hangup — which keeps "never scored" distinct from "scored and cleared as human" (Spec 006 RF-4).
 * **`Screening`**: `screening_id` (PK, int), `call_id` (FK, int, 1:1), `tts_user_response` (string, the assistant's prompt text), `full_transcript` (string), `name_match` (string, nullable: `'MATCH' | 'MISMATCH' | 'UNKNOWN'`), `created_at` (datetime).
-* **`Voicemail`**: `voicemail_id` (PK, int), `call_id` (FK, int, 1:1), `transcript_text` (string), `duration_seconds` (int), `download_status` (string), `recorded_at` (datetime).
+* **`Voicemail`**: `voicemail_id` (PK, int), `call_id` (FK, int, 1:1), `transcript_text` (string), `duration_seconds` (int), `download_status` (string: `'PENDING_DOWNLOAD' | 'AVAILABLE'`), `recording_id` (string, nullable - provider recording identity), `recording_url` (string, nullable - provider copy, cleared once the device confirms the download), `downloaded_at` (datetime, nullable), `recorded_at` (datetime).
+
+  The cloud copy of the audio is temporary by design (Spec 019 RF-10): it exists only until the device confirms the download, then `recording_url` is cleared and the provider copy is deleted. Deleting the voicemail removes the row, so the transcript goes with the audio (RF-16). When a download fails the row keeps `PENDING_DOWNLOAD` and the cloud copy, which is what lets the inbox show the retry state.
 
 ---
 

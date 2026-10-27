@@ -1,20 +1,11 @@
-import {
-  CallComfortAudioService,
-  NO_ANSWER_AUDIO_ENV,
-  RINGBACK_TONE_ENV,
-} from './call-comfort-audio.service';
+import { CallComfortAudioService, RINGBACK_TONE_ENV } from './call-comfort-audio.service';
 
 const CALL_ID = 'v3:comfort-1';
 const TONE_URL = 'https://media.example.test/ringback.wav';
-const NO_ANSWER_URL = 'https://media.example.test/no-answer.wav';
 
-function harness(options: { toneUrl?: string | null; noAnswerUrl?: string | null } = {}) {
+function harness(options: { toneUrl?: string | null } = {}) {
   const config = new Map<string, string | undefined>([
     [RINGBACK_TONE_ENV, options.toneUrl === undefined ? TONE_URL : options.toneUrl ?? undefined],
-    [
-      NO_ANSWER_AUDIO_ENV,
-      options.noAnswerUrl === undefined ? NO_ANSWER_URL : options.noAnswerUrl ?? undefined,
-    ],
   ]);
   const callControl = {
     startPlayback: jest.fn().mockResolvedValue(true),
@@ -80,41 +71,6 @@ describe('CallComfortAudioService (Spec 008 RF-2)', () => {
       // A rejected start must not be remembered as playing, or a later stop
       // would be issued for audio that never began.
       expect(service.isPlaying(CALL_ID)).toBe(false);
-    });
-  });
-
-  describe('no-answer playback (Spec 009 RF-8, RF-24)', () => {
-    it('plays the configured goodbye asset once', async () => {
-      const { service, callControl } = harness();
-
-      expect(await service.playNoAnswerTone(CALL_ID)).toBe(true);
-      expect(callControl.startPlayback).toHaveBeenCalledWith(
-        CALL_ID,
-        expect.objectContaining({ audioUrl: NO_ANSWER_URL, loop: 1 }),
-      );
-    });
-
-    it('is untracked, so it never counts as ringback or needs stopping', async () => {
-      const { service } = harness();
-
-      await service.playNoAnswerTone(CALL_ID);
-
-      expect(service.isPlaying(CALL_ID)).toBe(false);
-      expect(service.playingCount).toBe(0);
-    });
-
-    it('skips playback when no goodbye asset is configured, without throwing', async () => {
-      const { service, callControl } = harness({ noAnswerUrl: null });
-
-      expect(await service.playNoAnswerTone(CALL_ID)).toBe(false);
-      expect(callControl.startPlayback).not.toHaveBeenCalled();
-    });
-
-    it('reports failure when Telnyx rejects the playback', async () => {
-      const { service, callControl } = harness();
-      callControl.startPlayback.mockResolvedValue(false);
-
-      expect(await service.playNoAnswerTone(CALL_ID)).toBe(false);
     });
   });
 

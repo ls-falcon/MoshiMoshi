@@ -95,3 +95,17 @@ export type {
   ScreeningTranscriptFragment,
   ScreeningUpdatePayload,
 } from './screening/assistant-screening';
+
+/** Spec 019: smart voicemail and notification. */
+export {
+  VOICEMAIL_LABELS,
+  VOICEMAIL_PUSH_TYPE,
+  VOICEMAIL_EXCERPT_MAX,
+  isVoicemailPushPayload,
+  transcriptExcerpt,
+} from './voicemail/voicemail';
+export type {
+  VoicemailDownloadStatus,
+  VoicemailPushPayload,
+  VoicemailSummary,
+} from './voicemail/voicemail';

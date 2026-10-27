@@ -22,11 +22,14 @@ export type AnswerOfferState =
   | 'expired'
   | 'withdrawn';
 
-/** The two actions a user may take on an offer (RF-10). */
-export type AnswerAction = 'answer' | 'decline';
+/**
+ * The actions a user may take on an offer (RF-10; Spec 019 RF-1, RF-2 adds the
+ * mailbox handoff as a third one).
+ */
+export type AnswerAction = 'answer' | 'decline' | 'voicemail';
 
 /**
- * Spanish labels for the two actions (RF-25).
+ * Spanish labels for the actions (RF-25).
  *
  * The UI reads these instead of writing its own strings, so a translated label
  * is changed in exactly one place for both platforms.
@@ -34,6 +37,7 @@ export type AnswerAction = 'answer' | 'decline';
 export const ANSWER_ACTION_LABELS: Readonly<Record<AnswerAction, string>> = Object.freeze({
   answer: 'Contestar',
   decline: 'Rechazar',
+  voicemail: 'Enviar a buzón',
 });
 
 /**

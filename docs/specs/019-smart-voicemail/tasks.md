@@ -138,3 +138,53 @@ Every RF is claimed.
 - **Local storage growth.** Audio stays until the user deletes it; the inbox must surface size and a
   clear delete action.
 - **Transcript lag.** A late fragment updates the stored transcript but must not send a second push.
+
+---
+
+## Implementation Status (2026-10-27)
+
+- Task 1: shared contract in `packages/shared/src/voicemail/voicemail.ts` — download
+  status, `VoicemailSummary`, the `voicemail_ready` push payload and its guard, the Spanish
+  labels and `transcriptExcerpt`.
+- Task 2: `AnswerOfferService.sendToVoicemail` behind `POST /calls/:callControlId/voicemail`,
+  and the same handoff from `handleDeadlineExpired`, so an expired offer no longer hangs up.
+  `VoicemailService.start` plays the greeting cue, starts `record_start` (inbound track,
+  120 s cap) and `transcription_start`, and stops both at hangup or at the 120 s timer.- Task 3: the transcript, duration, carrier `recording_id` and `recording_url` are persisted on
+  hangup (`upsert` by `call_id`) and never routed on. `GET /voicemails` and
+  `GET /voicemails/:id/audio` are scoped by the token subject, so another user's message is a
+  404 rather than a leak.
+- Task 4: `apps/mobile/src/api/voicemails.ts` downloads into
+  `documentDirectory/voicemails/voicemail-<id>.mp3`, then calls
+  `POST /voicemails/:id/downloaded`, which clears `recording_url` and deletes the carrier copy.
+  A failed download leaves both copies in place and the inbox shows the pending state; deleting
+  a message removes the local file and the row (transcript included).
+- Task 5: `VoicemailInboxScreen` and `VoicemailPlayerScreen`, reachable from the configuration
+  list (`voicemails` route). Playback reads the local file only. The screening surface grew the
+  third action (`ANSWER_ACTION_LABELS.voicemail`, `TakeoverCoordinator.voicemail()`), so
+  "Enviar a buzón" is a real choice next to "Contestar" and "Rechazar".
+- Task 6: shared contract tests (labels, excerpt, push guard), `VoicemailService` tests (start,
+  persist, 120 s cap, cloud delete on confirmation, cloud copy kept otherwise),
+  `VoicemailController` owner-scoping tests, `AnswerOfferService` mailbox tests, e2e for the
+  action route and for timeout-to-voicemail, and mobile inbox/player/coordinator tests.
+- Task 7: `VOICEMAIL_GREETING_URL` documented in `.env.example`; `AGENTS.md` §5 updated with
+  `recording_id`, `recording_url`, `downloaded_at` and the `PENDING_DOWNLOAD` default.
+  The superseded no-answer goodbye asset (`NO_ANSWER_AUDIO_URL`, `/telephony/no-answer.wav`)
+  was retargeted as the mailbox greeting cue (`/telephony/voicemail-greeting.wav`), because an
+  expired offer no longer plays a goodbye and hangs up.
+
+Gates at the time of writing: shared 104, API 751, API e2e 143, mobile 440.
+
+Remaining:
+- **The push is sent when the transcript is stored, not when the device confirms the download**,
+  so a pending message can notify before its audio is local. The inbox resolves this by
+  downloading on open and showing the pending badge; RF-19's wording should be read as "one push
+  per message" rather than "one push after the download".
+- **The third action exists only on the in-app surface.** The Android system call screen and the
+  incoming-call notification expose exactly Answer and Decline, because the platform owns that
+  UI. A locked phone can therefore answer or reject a screened call, and the mailbox is reached
+  through the timeout or from inside the app.
+- **The voicemail notification is posted natively** (`VoicemailNotification.kt`, via
+  `ScreeningCallReceiver`), because a data-only FCM message shows nothing on its own. Tapping it
+  hands the message id back through `consumeLaunchVoicemail`. This needs `expo prebuild` and a
+  native rebuild, and is unverified on a device.
+- Carrier recording availability, download and delete remain unverified on a real call.

@@ -65,9 +65,9 @@ export async function deleteBlockedPrefix(
   });
 }
 
-/** The acknowledgement the answer/decline endpoints return (Spec 009 RF-5, RF-6). */
+/** The acknowledgement the answer/decline/voicemail endpoints return. */
 export interface CallActionAcknowledgement {
-  outcome: 'answered' | 'declined';
+  outcome: 'answered' | 'declined' | 'voicemail';
 }
 
 /**
@@ -101,6 +101,25 @@ export async function declineCall(
 ): Promise<CallActionAcknowledgement> {
   const response = await apiClient.post<ApiResponse<CallActionAcknowledgement>>(
     `/calls/${encodeURIComponent(callControlId)}/decline`,
+    undefined,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+
+  return response.data.data;
+}
+
+/**
+ * Sends the screened caller to the mailbox (Spec 019 RF-3).
+ *
+ * Distinct from declining: the caller stays connected and leaves a message, so
+ * this is neither an answer nor a rejection and the backend reports `voicemail`.
+ */
+export async function sendToVoicemail(
+  accessToken: string,
+  callControlId: string,
+): Promise<CallActionAcknowledgement> {
+  const response = await apiClient.post<ApiResponse<CallActionAcknowledgement>>(
+    `/calls/${encodeURIComponent(callControlId)}/voicemail`,
     undefined,
     { headers: { Authorization: `Bearer ${accessToken}` } },
   );

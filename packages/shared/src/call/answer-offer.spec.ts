@@ -5,11 +5,16 @@ import {
   type AnswerOfferState,
 } from './answer-offer';
 
-describe('answer-offer contract (Spec 009 RF-10, RF-24, RF-25)', () => {
+describe('answer-offer contract (Spec 009 RF-10, RF-24, RF-25; Spec 019 RF-2)', () => {
   it('exposes exactly one Spanish label per action (RF-10, RF-25)', () => {
-    expect(Object.keys(ANSWER_ACTION_LABELS).sort()).toEqual(['answer', 'decline']);
+    expect(Object.keys(ANSWER_ACTION_LABELS).sort()).toEqual([
+      'answer',
+      'decline',
+      'voicemail',
+    ]);
     expect(ANSWER_ACTION_LABELS.answer).toBe('Contestar');
     expect(ANSWER_ACTION_LABELS.decline).toBe('Rechazar');
+    expect(ANSWER_ACTION_LABELS.voicemail).toBe('Enviar a buzón');
   });
 
   it('freezes the label map so the UI cannot redefine a label', () => {

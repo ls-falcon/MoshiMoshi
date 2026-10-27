@@ -52,10 +52,9 @@ const SECOND_CONTROL_ID = 'v3:offer-e2e-2';
 const DEVICE_LEG_ID = 'v3:device-leg-1';
 const CREDENTIAL_ID = '5432345678901234567';
 const SIP_USERNAME = 'gencred_e2e_user';
-const NO_ANSWER_AUDIO_URL = 'https://media.example.test/no-answer.wav';
 
-// The expiry path plays the goodbye asset and waits its five-second grace window
-// before hanging up, which exceeds Jest's default timeout.
+// Spec 019: an expired offer is handed to voicemail, so this suite no longer
+// waits for the five-second goodbye window.
 jest.setTimeout(20_000);
 
 class FakeCallControl {
@@ -64,6 +63,26 @@ class FakeCallControl {
   readonly playbacks: Array<{ callControlId: string; url: string }> = [];
   readonly stopped: string[] = [];
   readonly hangups: string[] = [];
+  readonly recordings: string[] = [];
+  readonly transcriptions: string[] = [];
+
+  async startRecording(callControlId: string): Promise<boolean> {
+    this.recordings.push(callControlId);
+    return true;
+  }
+
+  async stopRecording(): Promise<boolean> {
+    return true;
+  }
+
+  async startTranscription(callControlId: string): Promise<boolean> {
+    this.transcriptions.push(callControlId);
+    return true;
+  }
+
+  async deleteRecording(): Promise<boolean> {
+    return true;
+  }
 
   async dialSipEndpoint(
     connectionId: string,
@@ -428,26 +447,38 @@ describe('Spec 009 answer offer (e2e)', () => {
     });
   });
 
-  describe('deadline expiry (RF-8, RF-24)', () => {
-    it('plays the goodbye audio, then hangs up and records a miss', async () => {
+  describe('Send to voicemail action (Spec 019 RF-3)', () => {
+    it('hands the caller to the mailbox instead of hanging up', async () => {
+      connect(userId);
+      await beginOffer();
+
+      const response = await request(app.getHttpServer())
+        .post(`/calls/${CALL_CONTROL_ID}/voicemail`)
+        .set('Authorization', `Bearer ${accessTokenFor(userId, 'offer@example.com')}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual({ outcome: 'voicemail' });
+      expect(callControl.recordings).toContain(CALL_CONTROL_ID);
+      expect(callControl.transcriptions).toContain(CALL_CONTROL_ID);
+      expect(callControl.hangups).not.toContain(CALL_CONTROL_ID);
+      expect(callRecord()?.final_status).toBe('FORWARDED_VOICEMAIL');
+    });
+  });
+
+  describe('deadline expiry (RF-8, RF-24; Spec 019 RF-4)', () => {
+    it('hands the caller to voicemail instead of hanging up', async () => {
       connect(userId);
       await beginOffer();
       registry().settle(CALL_CONTROL_ID, 'expired');
 
       await offerService().handleDeadlineExpired(CALL_CONTROL_ID);
 
-      expect(callControl.playbacks).toContainEqual({
-        callControlId: CALL_CONTROL_ID,
-        url: NO_ANSWER_AUDIO_URL,
-      });
-      expect(callControl.hangups).toContain(CALL_CONTROL_ID);
-
-      // The carrier's hangup webhook lands after the goodbye window. It must
-      // keep MISSED and stamp the real end of the call, not relabel it COMPLETED.
-      await postWebhook(hangupEnvelope());
-
-      expect(callRecord()?.final_status).toBe('MISSED');
-      expect(callRecord()?.ended_at).toBeInstanceOf(Date);
+      // Spec 019: the mailbox starts the recording and transcription, and the
+      // caller stays connected.
+      expect(callControl.recordings).toContain(CALL_CONTROL_ID);
+      expect(callControl.transcriptions).toContain(CALL_CONTROL_ID);
+      expect(callControl.hangups).not.toContain(CALL_CONTROL_ID);
+      expect(callRecord()?.final_status).toBe('FORWARDED_VOICEMAIL');
     });
   });
 

@@ -18,9 +18,17 @@ export const SUPPORTED_CALL_EVENTS = [
   // fragment is available.
   'call.speak.ended',
   'call.transcription',
+  'call.recording.saved',
 ] as const;
 
 export type SupportedCallEvent = (typeof SUPPORTED_CALL_EVENTS)[number];
+
+/** Spec 019: the provider recording saved event. */
+export interface ParsedRecording {
+  recordingId: string | null;
+  recordingUrl: string | null;
+  durationSeconds: number;
+}
 
 /** Spec 018: one transcription fragment delivered by Telnyx. */
 export interface ParsedTranscription {
@@ -64,6 +72,8 @@ export interface ParsedCallEvent {
   startedAt: Date;
   /** Spec 018: present only for `call.transcription`. */
   transcription?: ParsedTranscription;
+  /** Spec 019: present only for `call.recording.saved`. */
+  recording?: ParsedRecording;
 }
 
 interface TelnyxCallControlEnvelope {
@@ -81,6 +91,9 @@ interface TelnyxCallControlEnvelope {
         confidence?: unknown;
         is_final?: unknown;
       };
+      recording_id?: unknown;
+      recording_urls?: unknown;
+      duration_millis?: unknown;
     };
   };
 }
@@ -125,6 +138,40 @@ export class CallEventParserService {
         payload.start_time ?? data.occurred_at,
       ),
       transcription: this.parseTranscription(payload.transcription_data),
+      recording: this.parseRecording(
+        payload.recording_id,
+        payload.recording_urls,
+        payload.duration_millis,
+      ),
+    };
+  }
+
+  private parseRecording(
+    rawId: unknown,
+    rawUrls: unknown,
+    rawDuration: unknown,
+  ): ParsedRecording | undefined {
+    if (rawId === undefined && rawUrls === undefined) {
+      return undefined;
+    }
+    let recordingUrl: string | null = null;
+    if (typeof rawUrls === 'string') {
+      recordingUrl = rawUrls;
+    } else if (rawUrls && typeof rawUrls === 'object') {
+      const urls = rawUrls as Record<string, unknown>;
+      const first = urls.mp3 ?? urls.wav ?? Object.values(urls)[0];
+      if (typeof first === 'string') {
+        recordingUrl = first;
+      }
+    }
+    const durationSeconds =
+      typeof rawDuration === 'number' && rawDuration > 0
+        ? Math.round(rawDuration / 1000)
+        : 0;
+    return {
+      recordingId: typeof rawId === 'string' ? rawId : null,
+      recordingUrl,
+      durationSeconds,
     };
   }
 
