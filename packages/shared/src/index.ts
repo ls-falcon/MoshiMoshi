@@ -71,6 +71,27 @@ export {
   hashListedNumber,
 } from './lists/hash';
 
+/** Spec 020: the temporary "expecting a call" exception. */
+export {
+  EXCEPTION_DURATION_MINUTES,
+  EXCEPTION_LABELS,
+  MINUTE_MS,
+  exceptionEndNotice,
+  exceptionExpiry,
+  formatRemaining,
+  isExceptionActive,
+  isExceptionDuration,
+  isExceptionMode,
+  remainingMinutes,
+} from './exception/temporary-exception';
+export type {
+  ExceptionDurationMinutes,
+  ExceptionEndReason,
+  ExceptionMode,
+  TemporaryException,
+  TemporaryExceptionStatus,
+} from './exception/temporary-exception';
+
 /** Spec 016: caller identity, line type and preventive risk level. */
 export {
   CARRIER_LABELS,
