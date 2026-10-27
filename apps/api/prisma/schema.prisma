@@ -12,6 +12,12 @@ model User {
   telnyx_number               String?                   @unique
   destination_personal_number String                    @unique
   email                       String                    @unique
+  /// Spec 011 RF-2: the account holder's first name. Trimmed, 1-50 characters.
+  /// Defaulted to empty so the migration is safe over any pre-existing row;
+  /// registration and the profile update always write a real value.
+  first_name                  String                    @default("")
+  /// Spec 011 RF-2: the account holder's last name. Trimmed, 1-50 characters.
+  last_name                   String                    @default("")
   password_hash               String
   created_at                  DateTime                  @default(now())
   is_active                   Boolean                   @default(true)
@@ -34,6 +40,8 @@ model User {
   calls                       Call[]
   /// Spec 007 RF-1: the prefix blocklist this user maintains.
   blocked_prefixes            BlockedPrefix[]
+  /// Spec 015 RF-11, RF-24: the keyed hashes of this user's personal lists.
+  list_memberships            ListMembership[]
 }
 
 /// Spec 007 RF-1, RF-13, RF-19: a user-defined country prefix blocklist entry.
@@ -86,6 +94,44 @@ model RefreshToken {
 
   @@index([user_id])
   @@index([token_hash])
+}
+
+/// Spec 015 RF-11, RF-24: the cloud-side membership of a personal list.
+///
+/// The table never holds a phone number, only the HMAC of one under a key
+/// derived per user from the backend master secret. A database dump therefore
+/// reveals no numbers and no representation from which the lists could be
+/// reconstructed; the hash is deterministic on purpose so a number arriving at
+/// signaling can be looked up with a single indexed equality query.
+enum PersonalListType {
+  ALLOW
+  BLOCK
+}
+
+enum PhoneNumberCategory {
+  SPAM
+  TELEMARKETING
+  DEBT_COLLECTION
+  PHISHING_SCAM
+  OFFICIAL_ENTITY
+  VERIFIED_SAFE
+  UNIDENTIFIED
+}
+
+model ListMembership {
+  membership_id Int              @id @default(autoincrement())
+  user_id       Int
+  list_type     PersonalListType
+  /// Lowercase hex HMAC-SHA256 of the E.164 number (Spec 015 RF-24).
+  number_hash   String
+  created_at    DateTime         @default(now())
+  user          User             @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  /// At most one list per number, which is what makes a move an upsert rather
+  /// than a delete plus an insert (Spec 015 RF-7).
+  @@unique([user_id, number_hash])
+  /// Serves the per-list count the 1,000-entry cap checks (Spec 015 RF-1).
+  @@index([user_id, list_type])
 }
 
 /// Telnyx virtual numbers provisioned ahead of time and waiting to be assigned.
@@ -159,16 +205,36 @@ model Call {
   duration_seconds       Int       @default(0)
   final_status           String
   calculated_risk_level  Int       @default(0)
-  /// Spec 006 RF-4: confidence that the call was pre-recorded, 0.0-1.0.
-  /// Null means "never scored" (a caller hangup or a phantom-silence hangup),
-  /// which is deliberately distinct from a scored call that cleared as human.
-  robocall_confidence   Float?
-  /// Spec 007 RF-11, US-3: which of the user's prefixes caused the rejection, so
-  /// the history can answer "why was this call filtered". Null for every other
-  /// outcome, which keeps "blocked by prefix" distinct from "blocked elsewhere".
+  /// Spec 007 RF-11, US-3: which of the user's prefixes caused the rejection.
   blocked_prefix_id      Int?
+  /// Spec 016: cached identity/risk for a call.
+  carrier_name           String?
+  line_type              String?
+  risk_score             Int       @default(0)
+  risk_level             String?
+
   user                   User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  voicemail              Voicemail?
 
   @@index([user_id])
   @@index([origin_number])
+}
+
+model Voicemail {
+  voicemail_id      Int      @id @default(autoincrement())
+  call_id           Int      @unique
+  transcript_text   String   @default("")
+  duration_seconds  Int      @default(0)
+  download_status    String   @default("PENDING")
+  recorded_at       DateTime @default(now())
+  call              Call     @relation(fields: [call_id], references: [call_id], onDelete: Cascade)
+}
+model PhoneNumber {
+  phone_number      String              @unique
+  category          PhoneNumberCategory @default(UNIDENTIFIED)
+  total_reports     Int                 @default(0)
+  risk_score        Int                 @default(0)
+  carrier           String?
+  line_type         String?
+  last_reported_at  DateTime?
 }
