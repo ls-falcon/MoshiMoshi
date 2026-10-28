@@ -36,7 +36,7 @@ Tasks 1, 2 and 3 can be built in parallel; Task 4 coordinates them.
 
 ---
 
-### Task 1: Direct ring at signalling (done)
+### Task 1: Direct ring at signalling (partially implemented — see note)
 - **Covers**: RF-1, RF-4, RF-20, RF-23
 - **Scope**: When Spec 015's filter returns an allow verdict, place the device leg
   immediately through the existing `DeviceSipBridgeService` and
@@ -53,6 +53,11 @@ Tasks 1, 2 and 3 can be built in parallel; Task 4 coordinates them.
   bridges when the dialled leg answers (RF-5).
 - **Implementation note - do not reuse the offer deadline**: the 15-second offer
   window belongs to Specs 009/014 and is not armed for this path (RF-17).
+- **Status correction (2026-10-28)**: only the ringback half is in the tree. `dialSipEndpoint`
+  is called from `DeviceSipBridgeService.bridgeCallerToUserDevice`, which only the answered-offer
+  path invokes, so an allow verdict answers the caller and plays ringback without ever dialling
+  the device. The exception window (Spec 020) inherits the same gap: it can present a plain call
+  when an offer arrives, but nothing dials the device for a direct-ring call.
 
 ### Task 2: Native ringing and answer-on-accept on the device (done)
 - **Covers**: RF-2, RF-3, RF-5, RF-6, RF-13, RF-15, RF-18, RF-19

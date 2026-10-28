@@ -17,6 +17,7 @@ import type { SqliteExecutor } from '../services/database/database';
 import { openDeviceDatabase } from '../services/sync/local-prefix-store';
 import { retryPendingMirror } from '../services/exception/exception-mirror';
 import type { ExceptionMirrorPort } from '../services/exception/exception-mirror';
+import { readLocalException } from '../services/exception/local-exception';
 import { clearSession, loadSession } from '../auth/session';
 import type { ActiveCallTakeoverPayload } from '../modules/telecom/call-intent';
 import { telecomCall } from '../modules/telecom/telecom-call-port';
@@ -321,6 +322,8 @@ export function AppNavigator({
       getSession: () => sessionRef.current,
       declineCall,
       sendToVoicemail,
+      resolveExceptionMode: async () =>
+        deviceDb === null ? null : ((await readLocalException(deviceDb))?.mode ?? null),
       showOverlay: (next) => setOffer(next),
       hideSurface: () => setOffer(null),
       startConversation: (next) => {
@@ -355,7 +358,7 @@ export function AppNavigator({
       detach();
       coordinatorRef.current = null;
     };
-  }, [accessToken]);
+  }, [accessToken, deviceDb]);
 
   /**
    * Spec 014: the notification is the background surface, and it hands the

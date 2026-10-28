@@ -57,6 +57,11 @@ export interface ActiveCallTakeoverPayload {
   nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
   /** Spec 018: accumulated live transcript of the reason. */
   transcript?: string;
+  /**
+   * Spec 020 RF-3: set by the coordinator when a `DIRECT_RING` window is in force,
+   * so the surface rings like a normal call instead of showing a screening summary.
+   */
+  directRing?: boolean;
 }
 
 /** The minimum shape of a remote message this module inspects. */

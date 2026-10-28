@@ -163,13 +163,15 @@ Gates at the time of writing: shared 111, API 761, API e2e 154, mobile 463; `pnp
 and `pnpm -r lint` clean.
 
 Remaining:
-- **The decision is not yet applied to the offer path.** MoshiMoshi's calls arrive on the Telnyx
-  number and reach the device as our own leg (Spec 014), presented by the `telecom-call` module or
-  the in-app overlay — not by the platform's `CallScreeningService`. `local-call-decision.ts` is
-  ready but nothing calls it, so a window is stored and mirrored yet does not change what the
-  device does with an offered call. Wiring it into the offer handler is a JS change, no new native
-  module. The native `CallScreeningService` (AGENTS.md §9 step 4, §11.11) still matters for calls
-  that arrive on the SIM itself, which the product does not route.
+- **Direct ring is presentation-only on the device today.** The coordinator now reads the local window
+  when an offer arrives and, for `DIRECT_RING`, presents it as a plain incoming call with no name
+  match and no transcript (`directRing` on the payload). What is still missing is the cloud dialling
+  the device leg at all for an allowed or direct-ring call, which is Spec 017 Task 1 — its tasks file
+  records it as done, but no code calls `dialSipEndpoint` outside the answered-offer path, so today
+  those calls play ringback and never ring the phone.
+- **The exception is not consulted by the native interception path** (a call arriving on the SIM).
+  `local-call-decision.ts` is the function that path will use, and it is tested, but nothing calls it
+  yet.
 - **The mirror can lag by one retry.** A window activated offline reaches the cloud on the next
   foreground retry; until then the screen says cloud relaxation is pending (RF-15).
 - **A local snapshot of `profile_status` is not captured yet**: the device has no profile state to

@@ -1,5 +1,6 @@
 import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
 import type { TelecomCallPort } from '../../modules/telecom/telecom-call-port';
+import type { ExceptionMode } from '@moshimoshi/shared';
 
 /**
  * Spec 014 Task 4: the single place the two offer transports converge.
@@ -32,6 +33,12 @@ export interface TakeoverCoordinatorDeps {
   declineCall: (accessToken: string, callControlId: string) => Promise<unknown>;
   /** Sends the offered call to the mailbox (Spec 019 RF-3). Best-effort. */
   sendToVoicemail: (accessToken: string, callControlId: string) => Promise<unknown>;
+  /**
+   * Spec 020 RF-3, RF-9: the exception mode in force on the device right now.
+   * Optional so a caller without a local window (or a test) needs no plumbing;
+   * absent means "no exception".
+   */
+  resolveExceptionMode?: () => Promise<ExceptionMode | null>;
   /** Present the in-app overlay because the system screen is unavailable (RF-11). */
   showOverlay: (offer: ActiveCallTakeoverPayload) => void;
   /** Hide every offer surface. */
@@ -95,17 +102,18 @@ export class TakeoverCoordinator {
       return;
     }
 
-    this.current = offer;
+    const presentedOffer = await this.withExceptionMode(offer);
+    this.current = presentedOffer;
 
     let presented = false;
     try {
-      presented = await this.deps.telecom.presentIncomingCall(offer);
+      presented = await this.deps.telecom.presentIncomingCall(presentedOffer);
     } catch {
       presented = false;
     }
 
     if (!presented) {
-      this.deps.showOverlay(offer);
+      this.deps.showOverlay(presentedOffer);
     }
   }
 
@@ -131,6 +139,36 @@ export class TakeoverCoordinator {
 
     this.current = offer;
     this.deps.showOverlay(offer);
+  }
+
+  /**
+   * Spec 020 RF-3, RF-9: a window that is still in force on the device changes
+   * what the offer surface shows, even when the cloud mirror is behind.
+   *
+   * `DIRECT_RING` means "do not screen": the offer still rings the device — that
+   * is the only way it can ring without the cloud dialling a leg — but it carries
+   * no name match and no transcript, so the user gets a plain incoming call
+   * instead of an assistant summary they did not ask for. `BASIC_SCREENING` keeps
+   * the screening surface: the assistant runs, and it never blocks.
+   *
+   * A lookup failure is not an error: no window means today's behaviour.
+   */
+  private async withExceptionMode(
+    offer: ActiveCallTakeoverPayload,
+  ): Promise<ActiveCallTakeoverPayload> {
+    if (this.deps.resolveExceptionMode === undefined) {
+      return offer;
+    }
+
+    try {
+      const mode = await this.deps.resolveExceptionMode();
+      if (mode !== 'DIRECT_RING') {
+        return offer;
+      }
+      return { ...offer, directRing: true };
+    } catch {
+      return offer;
+    }
   }
 
   /** The user answered from the in-app overlay (RF-4). Idempotent (RF-13). */

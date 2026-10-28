@@ -48,6 +48,7 @@ function harness(options: { present?: boolean; session?: boolean } = {}) {
     getSession: jest.fn(() => (options.session === false ? null : { accessToken: 'access' })),
     declineCall: jest.fn().mockResolvedValue(undefined),
     sendToVoicemail: jest.fn().mockResolvedValue(undefined),
+    resolveExceptionMode: jest.fn(async () => null),
     showOverlay: jest.fn(),
     hideSurface: jest.fn(),
     startConversation: jest.fn(),
@@ -211,8 +212,42 @@ describe('TakeoverCoordinator (Spec 014 Task 4, RF-1, RF-2, RF-11, RF-12, RF-13,
     });
   });
 
-  describe('mailbox handoff (Spec 019 RF-3)', () => {
-    it('clears the surface and sends the call to voicemail instead of declining', async () => {
+  describe('temporary exception presentation (Spec 020 RF-3, RF-4)', () => {
+    it('flags the offer as a direct ring while a DIRECT_RING window is in force', async () => {
+      const { coordinator, deps } = harness({ present: false });
+      (deps.resolveExceptionMode as jest.Mock).mockResolvedValue('DIRECT_RING');
+
+      await coordinator.presentOffer(offer());
+
+      expect(deps.showOverlay).toHaveBeenCalledWith(
+        expect.objectContaining({ callControlId: CALL_ID, directRing: true }),
+      );
+    });
+
+    it('keeps the screening surface in BASIC_SCREENING, which never blocks (RF-4)', async () => {
+      const { coordinator, deps } = harness({ present: false });
+      (deps.resolveExceptionMode as jest.Mock).mockResolvedValue('BASIC_SCREENING');
+
+      await coordinator.presentOffer(offer());
+
+      expect(deps.showOverlay).toHaveBeenCalledWith(
+        expect.not.objectContaining({ directRing: true }),
+      );
+    });
+
+    it('leaves the offer untouched when the window lookup fails', async () => {
+      const { coordinator, deps } = harness({ present: false });
+      (deps.resolveExceptionMode as jest.Mock).mockRejectedValue(new Error('db down'));
+
+      await coordinator.presentOffer(offer());
+
+      expect(deps.showOverlay).toHaveBeenCalledWith(
+        expect.not.objectContaining({ directRing: true }),
+      );
+    });
+  });
+
+  describe('mailbox handoff (Spec 019 RF-3)', () => {    it('clears the surface and sends the call to voicemail instead of declining', async () => {
       const { coordinator, deps, telecom } = harness({ present: false });
       await coordinator.presentOffer(offer());
 

@@ -259,6 +259,13 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
 
 ## Engineering debt
 
+- [ ] **Spec 017 Task 1 is not actually implemented.** The allow verdict answers the caller and
+      plays ringback, but no code dials the device leg: `dialSipEndpoint` is reached only through
+      `answer()` on the offer path. A whitelisted call therefore never rings the phone, and Spec
+      020's `DIRECT_RING` cannot ring it either. Implementing it is the prerequisite for both.
+- [ ] **The temporary exception is not consulted on the native path.** `local-call-decision.ts`
+      encodes the precedence (whitelist, blacklist, exception, prefix) and is tested, but nothing
+      calls it: the offer path only uses the window to decide how the surface is presented.
 - [ ] **Spec 007's screen is not mounted in `AppNavigator`.** Neither is
       `BlockedPrefixesScreen` nor `CallHistoryScreen`'s route beyond what Spec 004
       added. The features are implemented and tested but not reachable in the app.

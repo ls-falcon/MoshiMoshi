@@ -57,8 +57,29 @@ describe('TakeoverOfferScreen (Spec 009 RF-10, RF-25; Spec 019 RF-2)', () => {
     expect(onDecline).toHaveBeenCalledTimes(1);
   });
 
-  it('delegates the mailbox handoff without declining (Spec 019 RF-3)', () => {
-    const onVoicemail = jest.fn();
+  it('rings as a plain call during a DIRECT_RING window: no name match, no transcript (Spec 020 RF-3)', () => {
+    render(
+      <TakeoverOfferScreen
+        offer={{
+          ...OFFER,
+          directRing: true,
+          nameMatch: 'MISMATCH',
+          transcript: 'Hola, llamo por una encuesta.',
+        }}
+        onAnswer={jest.fn()}
+        onDecline={jest.fn()}
+        onVoicemail={jest.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('screening-name-match')).toBeNull();
+    expect(screen.queryByTestId('screening-transcript')).toBeNull();
+    // The three actions are still there: the user still decides.
+    expect(screen.getByText('Contestar')).toBeTruthy();
+    expect(screen.getByText('Enviar a buzón')).toBeTruthy();
+  });
+
+  it('delegates the mailbox handoff without declining (Spec 019 RF-3)', () => {    const onVoicemail = jest.fn();
     const onDecline = jest.fn();
     renderScreen({ onVoicemail, onDecline });
 

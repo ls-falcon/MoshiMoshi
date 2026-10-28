@@ -80,7 +80,7 @@ export function TakeoverOfferScreen({
         </View>
       ) : null}
 
-      {offer.nameMatch ? (
+      {offer.nameMatch && !offer.directRing ? (
         <Text
           testID="screening-name-match"
           className={`mt-4 text-sm font-semibold ${
@@ -91,7 +91,7 @@ export function TakeoverOfferScreen({
         </Text>
       ) : null}
 
-      {offer.transcript ? (
+      {offer.transcript && !offer.directRing ? (
         <View
           testID="screening-transcript"
           className="mt-4 w-full rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] p-4"
