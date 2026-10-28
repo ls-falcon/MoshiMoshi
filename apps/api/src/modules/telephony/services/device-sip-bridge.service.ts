@@ -204,6 +204,15 @@ export class DeviceSipBridgeService {
     return this.deviceLegs.has(deviceLegId);
   }
 
+  /** The caller a ringing device leg belongs to, or null when it is not ours. */
+  findRingingCall(deviceLegId: string): { callerLegId: string } | null {
+    const entry = this.deviceLegs.get(deviceLegId);
+    if (!entry) {
+      return null;
+    }
+    return { callerLegId: entry.callerLegId };
+  }
+
   /**
    * Spec 017 RF-14: the caller hung up while the device was still ringing. The
    * dialled leg has to be ended too, or the phone keeps ringing for a call that no

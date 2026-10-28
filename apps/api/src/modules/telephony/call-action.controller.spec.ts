@@ -9,6 +9,7 @@ function request(userId = 42) {
 
 describe('CallActionController (Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27)', () => {
   let answerOffer: { answer: jest.Mock; decline: jest.Mock };
+  let directReception: { declineRinging: jest.Mock };
   let controller: CallActionController;
 
   beforeEach(() => {
@@ -16,7 +17,11 @@ describe('CallActionController (Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27)', () =
       answer: jest.fn().mockResolvedValue({ outcome: 'answered' }),
       decline: jest.fn().mockResolvedValue({ outcome: 'declined' }),
     };
-    controller = new CallActionController(answerOffer as unknown as AnswerOfferService);
+    directReception = { declineRinging: jest.fn().mockResolvedValue('not_found') };
+    controller = new CallActionController(
+      answerOffer as unknown as AnswerOfferService,
+      directReception as never,
+    );
   });
 
   it('answers with the token subject (RF-5, RF-27) and no client leg data', async () => {
@@ -31,8 +36,7 @@ describe('CallActionController (Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27)', () =
     const result = await controller.decline('v3:call-1', request(42));
 
     expect(result.data.outcome).toBe('declined');
-    expect(answerOffer.decline).toHaveBeenCalledWith('v3:call-1', 42);
-  });
+    expect(answerOffer.decline).toHaveBeenCalledWith('v3:call-1', 42);  });
 
   it('maps a call that is not the user\'s to 404 (RF-27)', async () => {
     answerOffer.decline.mockResolvedValue({ outcome: 'not_found' });
@@ -40,6 +44,17 @@ describe('CallActionController (Spec 009 RF-5, RF-6, RF-11, RF-17, RF-27)', () =
     await expect(
       controller.decline('v3:call-1', request(42)),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('declines a directly ringing call through the mailbox (Spec 017 RF-7)', async () => {
+    answerOffer.decline.mockResolvedValue({ outcome: 'not_found' });
+    directReception.declineRinging.mockResolvedValue('voicemail');
+
+    const result = await controller.decline('v3:call-1', request(42));
+
+    expect(result.statusCode).toBe(200);
+    expect(result.data).toEqual({ outcome: 'voicemail' });
+    expect(directReception.declineRinging).toHaveBeenCalledWith('v3:call-1', 42);
   });
 
   it('maps an already-final offer to 409 (RF-11)', async () => {

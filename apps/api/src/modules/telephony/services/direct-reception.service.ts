@@ -1,9 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { PrismaService } from '../../../prisma/prisma.service';
 import { ActiveCallService } from './active-call.service';
 import { CallComfortAudioService } from './call-comfort-audio.service';
 import { DeviceSipBridgeService } from './device-sip-bridge.service';
 import { VoicemailService } from './voicemail.service';
+
+/** The caller behind a ringing device leg, as the device needs to show it. */
+export interface RingingDirectCall {
+  /** The caller's leg: the id the device reports back on decline. */
+  callerCallControlId: string;
+  callerNumber: string;
+  startedAt: string;
+}
 
 /**
  * Spec 017 RF-1, RF-4, RF-5, RF-8, RF-12: direct reception at signalling.
@@ -33,7 +42,6 @@ import { VoicemailService } from './voicemail.service';
 export const DIRECT_RING_TIMEOUT_MS = 30_000;
 
 export type DirectReceptionOutcome = 'bridged' | 'voicemail' | 'already_active';
-
 /**
  * A single ringing direct call per account (RF-12): a second whitelisted caller
  * arriving while the first is still ringing goes to the mailbox instead of
@@ -53,6 +61,7 @@ export class DirectReceptionService {
     private readonly comfortAudio: CallComfortAudioService,
     private readonly activeCall: ActiveCallService,
     private readonly voicemail: VoicemailService,
+    private readonly prisma: PrismaService,
   ) {}
 
   get ringingCount(): number {
@@ -128,6 +137,82 @@ export class DirectReceptionService {
       this.activeCalls.delete(callControlId);
       this.settledCalls.add(callControlId);
       this.ringingUsers.delete(userId);
+    }
+  }
+
+  /**
+   * Spec 017 RF-2, RF-18: what the device must show for a leg it is being rung
+   * on.
+   *
+   * The invite only carries the device leg id, and its remote number is the user's
+   * own virtual number — not the caller's. The original number therefore has to
+   * come from the backend, scoped to the owner, or the native screen would show
+   * the user their own DID.
+   */
+  async ringingCall(
+    deviceLegId: string,
+    userId: number,
+  ): Promise<RingingDirectCall | null> {
+    const ringing = this.deviceSipBridge.findRingingCall(deviceLegId);
+    if (ringing === null) {
+      return null;
+    }
+
+    try {
+      const call = await this.prisma.call.findFirst({
+        where: {
+          telnyx_call_control_id: ringing.callerLegId,
+          user_id: userId,
+        },
+        select: { origin_number: true, started_at: true },
+      });
+      if (!call) {
+        return null;
+      }
+      return {
+        callerCallControlId: ringing.callerLegId,
+        callerNumber: call.origin_number,
+        startedAt: call.started_at.toISOString(),
+      };
+    } catch (error) {
+      this.logger.error(
+        `Ringing-call lookup failed for leg ${deviceLegId}: ${(error as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Spec 017 RF-7: the user declined a call that was ringing directly.
+   *
+   * There is no offer to settle here, so this is the mirror of `start`'s failure
+   * path: stop the ringing leg, keep the caller, and let the mailbox take over.
+   * A call that is not the caller's own is reported as not found, never forbidden,
+   * so the response cannot confirm that another account's call exists.
+   */
+  async declineRinging(
+    callerCallControlId: string,
+    userId: number,
+  ): Promise<'voicemail' | 'not_found'> {
+    try {
+      const call = await this.prisma.call.findFirst({
+        where: { telnyx_call_control_id: callerCallControlId, user_id: userId },
+        select: { call_id: true },
+      });
+      if (!call) {
+        return 'not_found';
+      }
+
+      await this.deviceSipBridge.endRingingDeviceLeg(callerCallControlId);
+      this.forget(callerCallControlId);
+      await this.handToVoicemail(callerCallControlId, userId, call.call_id);
+      this.logger.log(`User declined direct call ${callerCallControlId}; caller in the mailbox.`);
+      return 'voicemail';
+    } catch (error) {
+      this.logger.error(
+        `Direct decline failed for ${callerCallControlId}: ${(error as Error).message}`,
+      );
+      return 'not_found';
     }
   }
 

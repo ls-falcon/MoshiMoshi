@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import type { AnswerActionResult } from './services/answer-offer.service';
 import { AnswerOfferService } from './services/answer-offer.service';
+import { DirectReceptionService } from './services/direct-reception.service';
 
 /** `request.user` once `JwtAuthGuard` has admitted the request. */
 interface AuthenticatedRequest {
@@ -49,7 +50,10 @@ export interface CallActionAcknowledgement {
 @ApiBearerAuth()
 @Controller('calls')
 export class CallActionController {
-  constructor(private readonly answerOffer: AnswerOfferService) {}
+  constructor(
+    private readonly answerOffer: AnswerOfferService,
+    private readonly directReception: DirectReceptionService,
+  ) {}
 
   @Post(':callControlId/answer')
   @UseGuards(JwtAuthGuard)
@@ -99,6 +103,24 @@ export class CallActionController {
     @Req() request: AuthenticatedRequest,
   ): Promise<ApiEnvelope<CallActionAcknowledgement>> {
     const result = await this.answerOffer.decline(callControlId, request.user.user_id);
+
+    // Spec 017 RF-7: a call that was ringing directly has no offer to settle, so
+    // the offer path reports it as unknown. It is still the owner's call, and a
+    // decline must keep the caller connected and hand them to the mailbox rather
+    // than answer 404 to a phone that is ringing.
+    if (result.outcome === 'not_found') {
+      const declined = await this.directReception.declineRinging(
+        callControlId,
+        request.user.user_id,
+      );
+      if (declined === 'voicemail') {
+        return {
+          statusCode: 200,
+          data: { outcome: 'voicemail' },
+          message: 'Llamada enviada al buzón.',
+        };
+      }
+    }
 
     return this.acknowledge(result, 'Llamada rechazada.');
   }

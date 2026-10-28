@@ -16,9 +16,10 @@ const ITEM: CallHistoryItem = {
 describe('CallController (Spec 004 RF-12, RF-15)', () => {
   it('scopes the query to the token subject, never a request parameter', async () => {
     const listForUser = jest.fn().mockResolvedValue([ITEM]);
-    const controller = new CallController({
-      listForUser,
-    } as unknown as CallHistoryService);
+    const controller = new CallController(
+      { listForUser } as unknown as CallHistoryService,
+      {} as never,
+    );
 
     const result = await controller.list({ user: { user_id: 7 } });
 
@@ -29,9 +30,10 @@ describe('CallController (Spec 004 RF-12, RF-15)', () => {
 
   it('ignores any caller-supplied user id because none is read', async () => {
     const listForUser = jest.fn().mockResolvedValue([]);
-    const controller = new CallController({
-      listForUser,
-    } as unknown as CallHistoryService);
+    const controller = new CallController(
+      { listForUser } as unknown as CallHistoryService,
+      {} as never,
+    );
 
     // A cross-user probe would try to influence the scope through the request;
     // the controller has no such input, so only the token subject is used.
@@ -43,9 +45,10 @@ describe('CallController (Spec 004 RF-12, RF-15)', () => {
 
   it('annotates each row with a Spanish status label (RF-17)', async () => {
     const listForUser = jest.fn().mockResolvedValue([ITEM]);
-    const controller = new CallController({
-      listForUser,
-    } as unknown as CallHistoryService);
+    const controller = new CallController(
+      { listForUser } as unknown as CallHistoryService,
+      {} as never,
+    );
 
     const result = await controller.list({ user: { user_id: 1 } });
 

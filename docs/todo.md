@@ -267,9 +267,12 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
       encodes the precedence (whitelist, blacklist, exception, prefix) and is tested, but nothing
       calls it: the offer path only uses the window to decide how the surface is presented.
 - [ ] **Spec 017 Task 2 is not implemented.** The cloud now dials the device leg for a whitelisted or
-      direct-ring call (`DirectReceptionService`), but the device does not ring on an unsolicited
-      invite: nothing consumes `onCallReceived` to present the native screen and answer on accept.
-      Until that lands, those calls reach the phone and are not presented.
+      direct-ring call (`DirectReceptionService`), and the backend exposes what the native screen
+      needs (`GET /calls/ringing/:deviceLegId`, `decline` falling back to the mailbox), but the
+      device still does not ring on an unsolicited invite. **Blocker:** the app has no persistent SIP
+      registration — `TelnyxSession.connect()` runs only from `beginOffer()`, so nothing is
+      registered when the cloud dials. An always-on registration is an architectural decision
+      (background socket, reconnection, ephemeral-token refresh), not a wiring detail.
 - [ ] **Spec 007's screen is not mounted in `AppNavigator`.** Neither is
       `BlockedPrefixesScreen` nor `CallHistoryScreen`'s route beyond what Spec 004
       added. The features are implemented and tested but not reachable in the app.

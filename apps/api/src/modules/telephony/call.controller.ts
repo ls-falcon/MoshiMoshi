@@ -1,10 +1,12 @@
-import { Controller, Get, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { ApiResponse as ApiEnvelope, CallHistoryItem } from '@moshimoshi/shared';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { CallHistoryService } from './services/call-history.service';
+import { DirectReceptionService } from './services/direct-reception.service';
+import type { RingingDirectCall } from './services/direct-reception.service';
 
 /** `request.user` once `JwtAuthGuard` has admitted the request. */
 interface AuthenticatedRequest {
@@ -22,7 +24,10 @@ interface AuthenticatedRequest {
 @ApiBearerAuth()
 @Controller('calls')
 export class CallController {
-  constructor(private readonly callHistoryService: CallHistoryService) {}
+  constructor(
+    private readonly callHistoryService: CallHistoryService,
+    private readonly directReception: DirectReceptionService,
+  ) {}
 
   @Get()
   @UseGuards(JwtAuthGuard)
@@ -39,5 +44,30 @@ export class CallController {
       data: calls,
       message: 'Historial de llamadas obtenido correctamente.',
     };
+  }
+
+  /**
+   * Spec 017 RF-2, RF-18: the caller behind a leg the device is being rung on.
+   *
+   * The SIP invite carries only the device leg id, and its remote number is the
+   * user's own virtual number, so the number shown on the native screen has to come
+   * from here. Keyed by the token subject: a leg belonging to another account is a
+   * 404, never a 403.
+   */
+  @Get('ringing/:deviceLegId')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Datos del llamante de una llamada directa en timbrado (RF-2)' })
+  @ApiResponse({ status: 200, description: 'Llamada en timbrado.' })
+  @ApiResponse({ status: 404, description: 'No hay una llamada en timbrado para ese identificador.' })
+  async ringing(
+    @Param('deviceLegId') deviceLegId: string,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<RingingDirectCall>> {
+    const data = await this.directReception.ringingCall(deviceLegId, request.user.user_id);
+    if (data === null) {
+      throw new NotFoundException('No hay una llamada en timbrado para ese identificador.');
+    }
+
+    return { statusCode: 200, data, message: 'Llamada en timbrado.' };
   }
 }

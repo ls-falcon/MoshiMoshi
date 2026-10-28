@@ -12,6 +12,7 @@ import { PrismaService } from '../../src/prisma/prisma.service';
 import { PersonalListSignalingFilterService } from '../../src/modules/filtering/services/personal-list-signaling-filter.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx-webrtc.service';
+import { TokenService } from '../../src/modules/auth/services/token.service';
 import { CallStreamingService } from '../../src/modules/telephony/services/call-streaming.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
@@ -218,8 +219,7 @@ describe('Spec 017 direct reception (e2e)', () => {
     expect(callControl.recordings).toEqual([]);
   });
 
-  it('bridges the caller onto the device leg when it answers (RF-5)', async () => {
-    await postWebhook(initiated(CALLER_LEG_ID, WHITELISTED_ORIGIN));
+  it('bridges the caller onto the device leg when it answers (RF-5)', async () => {    await postWebhook(initiated(CALLER_LEG_ID, WHITELISTED_ORIGIN));
     await waitForDial();
 
     await postWebhook(envelope('call.answered', { call_control_id: DEVICE_LEG_ID }));
@@ -249,8 +249,33 @@ describe('Spec 017 direct reception (e2e)', () => {
     expect(callControl.hangups).not.toContain(CALLER_LEG_ID);
   });
 
-  it('stops a ringing device leg when the caller gives up (RF-14)', async () => {
+  it('tells the owner who is ringing, and refuses an unknown leg (RF-2)', async () => {
     await postWebhook(initiated(CALLER_LEG_ID, WHITELISTED_ORIGIN));
+    await waitForDial();
+
+    const user = prisma.users[0];
+    const token = app.get(TokenService).issueAccessToken({
+      user_id: user.user_id,
+      email: user.email,
+    });
+    const response = await api()
+      .get(`/calls/ringing/${DEVICE_LEG_ID}`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    // The invite only knows the device leg; the caller's number comes from here.
+    expect(response.body.data).toMatchObject({
+      callerCallControlId: CALLER_LEG_ID,
+      callerNumber: WHITELISTED_ORIGIN,
+    });
+
+    const unknown = await api()
+      .get('/calls/ringing/v3:not-ours')
+      .set('Authorization', `Bearer ${token}`);
+    expect(unknown.status).toBe(404);
+  });
+
+  it('stops a ringing device leg when the caller gives up (RF-14)', async () => {    await postWebhook(initiated(CALLER_LEG_ID, WHITELISTED_ORIGIN));
     await waitForDial();
 
     await postWebhook(envelope('call.hangup', { call_control_id: CALLER_LEG_ID }));

@@ -1,6 +1,7 @@
 import type { ActiveCallService } from './active-call.service';
 import type { CallComfortAudioService } from './call-comfort-audio.service';
 import type { DeviceSipBridgeService } from './device-sip-bridge.service';
+import type { PrismaService } from '../../../prisma/prisma.service';
 import {
   DIRECT_RING_TIMEOUT_MS,
   DirectReceptionService,
@@ -13,24 +14,35 @@ const USER_ID = 7;
 const CALL_ROW_ID = 3;
 
 function harness() {
+  const ringingLegs: Array<{ deviceLegId: string; callerLegId: string }> = [];
   const deviceSipBridge = {
     bridgeCallerToUserDevice: jest
       .fn()
       .mockResolvedValue({ bridged: true } as { bridged: boolean; reason?: string }),
     endRingingDeviceLeg: jest.fn().mockResolvedValue(true),
+    findRingingCall: jest.fn((deviceLegId: string) => {
+      const leg = ringingLegs.find((entry) => entry.deviceLegId === deviceLegId);
+      return leg === undefined ? null : { callerLegId: leg.callerLegId };
+    }),
   };
   const comfortAudio = { stopRingback: jest.fn().mockResolvedValue(true) };
   const activeCall = { markAnswered: jest.fn().mockResolvedValue(undefined) };
   const voicemail = { start: jest.fn().mockResolvedValue(undefined) };
+  const prisma = {
+    call: {
+      findFirst: jest.fn().mockResolvedValue({ call_id: CALL_ROW_ID, origin_number: '+51999999999', started_at: new Date() }),
+    },
+  };
 
   const service = new DirectReceptionService(
     deviceSipBridge as unknown as DeviceSipBridgeService,
     comfortAudio as unknown as CallComfortAudioService,
     activeCall as unknown as ActiveCallService,
     voicemail as unknown as VoicemailService,
+    prisma as unknown as PrismaService,
   );
 
-  return { service, deviceSipBridge, comfortAudio, activeCall, voicemail };
+  return { service, deviceSipBridge, comfortAudio, activeCall, voicemail, prisma, ringingLegs };
 }
 
 describe('DirectReceptionService (Spec 017 Task 1)', () => {
@@ -140,4 +152,60 @@ describe('DirectReceptionService (Spec 017 Task 1)', () => {
 
     expect(deviceSipBridge.bridgeCallerToUserDevice).toHaveBeenCalledTimes(2);
     expect(service.ringingCount).toBe(0);
-  });});
+  });
+
+  describe('what the device shows (Spec 017 RF-2, RF-18)', () => {
+    it('resolves the caller behind a ringing leg, scoped to the owner', async () => {
+      const { service, prisma, ringingLegs } = harness();
+      ringingLegs.push({ deviceLegId: 'v3:device-leg', callerLegId: CALL_ID });
+
+      const ringing = await service.ringingCall('v3:device-leg', USER_ID);
+
+      expect(ringing).toEqual({
+        callerCallControlId: CALL_ID,
+        callerNumber: '+51999999999',
+        startedAt: expect.any(String),
+      });
+      expect(prisma.call.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { telnyx_call_control_id: CALL_ID, user_id: USER_ID },
+        }),
+      );
+    });
+
+    it('answers null for a leg that is not ringing, so the invite cannot be adopted', async () => {
+      const { service } = harness();
+
+      await expect(service.ringingCall('v3:unknown', USER_ID)).resolves.toBeNull();
+    });
+
+    it('answers null when the call belongs to another account', async () => {
+      const { service, prisma, ringingLegs } = harness();
+      ringingLegs.push({ deviceLegId: 'v3:device-leg', callerLegId: CALL_ID });
+      prisma.call.findFirst.mockResolvedValue(null);
+
+      await expect(service.ringingCall('v3:device-leg', USER_ID)).resolves.toBeNull();
+    });
+  });
+
+  describe('declining a direct call (Spec 017 RF-7)', () => {
+    it('ends the ringing leg and hands the caller to the mailbox', async () => {
+      const { service, deviceSipBridge, voicemail } = harness();
+
+      const outcome = await service.declineRinging(CALL_ID, USER_ID);
+
+      expect(outcome).toBe('voicemail');
+      expect(deviceSipBridge.endRingingDeviceLeg).toHaveBeenCalledWith(CALL_ID);
+      expect(voicemail.start).toHaveBeenCalledWith(CALL_ID, USER_ID, CALL_ROW_ID);
+    });
+
+    it('reports not found for a call that is not the caller’s own', async () => {
+      const { service, deviceSipBridge, voicemail, prisma } = harness();
+      prisma.call.findFirst.mockResolvedValue(null);
+
+      await expect(service.declineRinging(CALL_ID, USER_ID)).resolves.toBe('not_found');
+      expect(deviceSipBridge.endRingingDeviceLeg).not.toHaveBeenCalled();
+      expect(voicemail.start).not.toHaveBeenCalled();
+    });
+  });
+});
