@@ -43,6 +43,19 @@ export const LOCAL_BLACKLIST_NUMBER_INDEX = 'idx_local_blacklist_number';
 /** Draining reads one user's rows in insertion order. */
 export const PENDING_LIST_SYNC_INDEX = 'idx_pending_list_sync_user';
 
+/**
+ * Spec 020 RF-8, RF-9: the locally mirrored exception window.
+ *
+ * One row at most: the device owns the timer, writes the row the moment the user
+ * activates, and deletes it at expiry or cancel. It carries both the relaxed
+ * values and the snapshot of the normal configuration, so the device can evaluate
+ * and later restore with no network at all.
+ */
+export const LOCAL_FILTER_EXCEPTION_TABLE = 'LOCAL_FILTER_EXCEPTION';
+
+/** Serves the expiry check the engine runs on every call. */
+export const LOCAL_EXCEPTION_EXPIRY_INDEX = 'idx_local_exception_expiry';
+
 const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   [LOCAL_BLOCKED_PREFIX_TABLE]: Object.freeze([
     `CREATE TABLE IF NOT EXISTS ${LOCAL_BLOCKED_PREFIX_TABLE} (` +
@@ -94,6 +107,21 @@ const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
       ')',
     `CREATE INDEX IF NOT EXISTS ${PENDING_LIST_SYNC_INDEX} ` +
       `ON ${PENDING_LIST_SYNC_TABLE} (user_id, pending_id)`,
+  ]),
+  [LOCAL_FILTER_EXCEPTION_TABLE]: Object.freeze([
+    `CREATE TABLE IF NOT EXISTS ${LOCAL_FILTER_EXCEPTION_TABLE} (` +
+      'exception_id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+      "profile_status_effective TEXT NOT NULL DEFAULT 'AVAILABLE', " +
+      'silence_filter_effective INTEGER NOT NULL DEFAULT 0, ' +
+      "exception_mode TEXT NOT NULL CHECK (exception_mode IN ('DIRECT_RING', 'BASIC_SCREENING')), " +
+      'profile_status_before TEXT NOT NULL, ' +
+      'silence_filter_before INTEGER NOT NULL, ' +
+      'exception_started_at TEXT NOT NULL, ' +
+      'exception_expires_at TEXT NOT NULL, ' +
+      'synced_at TEXT' +
+      ')',
+    `CREATE INDEX IF NOT EXISTS ${LOCAL_EXCEPTION_EXPIRY_INDEX} ` +
+      `ON ${LOCAL_FILTER_EXCEPTION_TABLE} (exception_expires_at)`,
   ]),
 });
 

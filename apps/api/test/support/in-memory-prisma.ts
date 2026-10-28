@@ -123,6 +123,20 @@ export interface VoicemailRow {
   recorded_at: Date;
 }
 
+export interface FilteringConfigRow {
+  config_id: number;
+  user_id: number;
+  profile_status: string;
+  silence_filter_active: boolean;
+  temp_exception_active: boolean;
+  exception_expires_at: Date | null;
+  exception_started_at: Date | null;
+  exception_mode: string | null;
+  profile_status_before: string | null;
+  silence_filter_before: boolean | null;
+  updated_at: Date;
+}
+
 export interface ScreeningRow {
   screening_id: number;
   call_id: number;
@@ -184,6 +198,7 @@ export class InMemoryPrisma {
   phoneNumbers: PhoneNumberRow[] = [];
   voicemails: VoicemailRow[] = [];
   screenings: ScreeningRow[] = [];
+  filteringConfigs: FilteringConfigRow[] = [];
 
   private nextUserId = 1;
   private nextLogId = 1;
@@ -215,6 +230,26 @@ export class InMemoryPrisma {
     };
     this.users.push(user);
     return user;
+  }
+
+  /** Spec 020: the filtering row, defaulted to the "nothing override" posture. */
+  seedFilteringConfig(overrides: Partial<FilteringConfigRow> = {}): FilteringConfigRow {
+    const row: FilteringConfigRow = {
+      config_id: this.filteringConfigs.length + 1,
+      user_id: 1,
+      profile_status: 'AVAILABLE',
+      silence_filter_active: false,
+      temp_exception_active: false,
+      exception_expires_at: null,
+      exception_started_at: null,
+      exception_mode: null,
+      profile_status_before: null,
+      silence_filter_before: null,
+      updated_at: new Date(),
+      ...overrides,
+    };
+    this.filteringConfigs.push(row);
+    return row;
   }
 
   seedRefreshToken(overrides: Partial<RefreshTokenRow> = {}): RefreshTokenRow {
@@ -701,6 +736,78 @@ export class InMemoryPrisma {
       };
       this.voicemails.push(row);
       return row;
+    },
+  };
+
+  /**
+   * Spec 020: the filtering configuration and the exception snapshot.
+   *
+   * A single row per user, like the table. `update` and `upsert` merge the given
+   * columns over the stored row, which is enough for the service's reads
+   * (`findUnique`, `findMany` with an expiry filter) and its three writes.
+   */
+  filteringConfig = {
+    findUnique: async (args: {
+      where: { user_id: number };
+    }): Promise<FilteringConfigRow | null> => {
+      const row = this.filteringConfigs.find((entry) => entry.user_id === args.where.user_id);
+      return row === undefined ? null : { ...row };
+    },
+
+    findMany: async (args: {
+      where: { temp_exception_active?: boolean; exception_expires_at?: { lte: Date } };
+    } = { where: {} }): Promise<FilteringConfigRow[]> => {
+      return this.filteringConfigs
+        .filter((row) => {
+          const where = args.where ?? {};
+          if (
+            where.temp_exception_active !== undefined &&
+            row.temp_exception_active !== where.temp_exception_active
+          ) {
+            return false;
+          }
+          if (where.exception_expires_at?.lte !== undefined) {
+            const expiry = row.exception_expires_at;
+            if (expiry === null || expiry.getTime() > where.exception_expires_at.lte.getTime()) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .map((row) => ({ ...row }));
+    },
+
+    upsert: async (args: {
+      where: { user_id: number };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }): Promise<FilteringConfigRow> => {
+      const existing = this.filteringConfigs.find(
+        (row) => row.user_id === args.where.user_id,
+      );
+      if (existing !== undefined) {
+        Object.assign(existing, args.update);
+        return { ...existing };
+      }
+      const row = this.seedFilteringConfig({
+        user_id: args.where.user_id,
+        ...(args.create as Partial<FilteringConfigRow>),
+      });
+      return { ...row };
+    },
+
+    update: async (args: {
+      where: { user_id: number };
+      data: Record<string, unknown>;
+    }): Promise<FilteringConfigRow> => {
+      const existing = this.filteringConfigs.find(
+        (row) => row.user_id === args.where.user_id,
+      );
+      if (existing === undefined) {
+        throw new Error(`FilteringConfig for user ${args.where.user_id} not found`);
+      }
+      Object.assign(existing, args.data);
+      return { ...existing };
     },
   };
 

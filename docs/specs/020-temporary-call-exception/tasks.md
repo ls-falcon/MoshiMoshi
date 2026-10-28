@@ -127,3 +127,49 @@ Every RF is claimed.
   assistant; the user chose that exposure, but the window is capped at 60 minutes.
 - **Prefix precedence.** The exception bypasses blocked prefixes but not the blacklist; the two
   rules must be evaluated in that order to keep RF-5 and RF-6 consistent.
+
+---
+
+## Implementation Status (2026-10-27)
+
+- Task 1: shared contract in `packages/shared/src/exception/temporary-exception.ts` — the two
+  modes, the closed duration set, the window/status shapes, the Spanish labels and the helpers.
+  The timestamp, not a boolean, decides whether a window is still active, on both sides.
+- Task 2: `LOCAL_FILTER_EXCEPTION` added to the device schema (one row, indexed by expiry),
+  `local-exception.ts` reads/writes it against the device clock, and
+  `local-call-decision.ts` composes the window with the rules that already existed in the order
+  the spec fixes: whitelist, blacklist, exception, prefix. `TemporaryExceptionScreen` offers both
+  modes and the three durations, renders the countdown from the stored expiry, cancels, and
+  detects expiry with no network at all.
+- Task 3: `FilteringConfig` (plus `FilteringProfileStatus` and `TemporaryExceptionMode`) added
+  with migration `20261027020000_add_filtering_config`; `TemporaryExceptionService` owns
+  activate/cancel/status/restore; `GET|POST|DELETE /filtering/exception` are token-scoped. At
+  signalling the window is read once (indexed, fails open) before the prefix filter: `DIRECT_RING`
+  answers and plays ringback without the assistant, `BASIC_SCREENING` runs the assistant when it
+  is enabled and otherwise rings directly (the only path that keeps "never block"), and both
+  bypass blocked prefixes. The blacklist and whitelist stages are untouched, so their precedence
+  is unchanged.
+- Task 4: cancel and expiry both surface `exceptionEndNotice`, once each. The notice is a local
+  `Alert`, which needs no push permission and works offline.
+- Task 5: shared contract tests, service tests (snapshot, renewal without destroying the snapshot,
+  expiry/restore idempotence, fail-open lookup), controller-level and e2e coverage of both modes,
+  prefix bypass, blacklist precedence, ownership and the stale-flag read, and mobile tests for the
+  local decision, the mirror (including the offline retry that sends the device expiry) and the
+  screen.
+- Task 6: `AGENTS.md` §5 and §7 updated to the implemented field set and service name;
+  `docs/todo.md` records the feature and what is still unverified.
+
+Gates at the time of writing: shared 111, API 761, API e2e 154, mobile 463; `pnpm -r typecheck`
+and `pnpm -r lint` clean.
+
+Remaining:
+- **The device half is not yet enforced by a native screening service.** `local-call-decision.ts`
+  is the decision the future `CallScreeningService` module will call; today the Android
+  interception module (Spec 010) is still the missing link, so on a real device the window is not
+  applied to an incoming call until that module exists.
+- **The mirror can lag by one retry.** A window activated offline reaches the cloud on the next
+  foreground retry; until then the screen says cloud relaxation is pending (RF-15).
+- **A local snapshot of `profile_status` is not captured yet**: the device has no profile state to
+  snapshot beyond the defaults, so the local restore is a delete and the backend remains the
+  authority for the profile itself.
+- The 60-second restore job and the whole flow are unverified on a real device and account.

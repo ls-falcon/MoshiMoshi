@@ -21,6 +21,11 @@ process.env.LIST_HASH_SECRET =
 // developer's local .env, so the e2e suites force it off.
 process.env.ASSISTANT_SCREENING_ENABLED = 'false';
 
+// Spec 015/020: the same reasoning for the personal-list bypass. A developer who
+// sets DISABLE_PERSONAL_LISTS=true for manual testing must not silently disable
+// the list precedence these suites assert.
+process.env.DISABLE_PERSONAL_LISTS = 'false';
+
 // Spec 014: the bridge refuses to dial without a Call Control app id. CI has no
 // apps/api/.env, so the e2e value must be deterministic here.
 process.env.TELNYX_CALL_CONTROL_APP_ID =

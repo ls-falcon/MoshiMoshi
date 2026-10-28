@@ -42,6 +42,49 @@ model User {
   blocked_prefixes            BlockedPrefix[]
   /// Spec 015 RF-11, RF-24: the keyed hashes of this user's personal lists.
   list_memberships            ListMembership[]
+  /// Spec 020: this user's filtering configuration and exception snapshot.
+  filtering_config            FilteringConfig?
+}
+
+/// Spec 020: the filtering posture in force for a user, plus the snapshot a
+/// temporary exception overrides.
+///
+/// The two `*_before` columns are written only while an exception is active and
+/// cleared when it is restored, so the restore is deterministic and never depends
+/// on external state. `temp_exception_active` is only meaningful together with
+/// `exception_expires_at`: every read treats an exception whose timestamp has
+/// passed as expired, even before the restore job has run, which is what keeps
+/// behaviour correct if that job is late or down.
+model FilteringConfig {
+  config_id             Int                     @id @default(autoincrement())
+  user_id               Int                     @unique
+  profile_status        FilteringProfileStatus  @default(AVAILABLE)
+  silence_filter_active Boolean                 @default(false)
+  temp_exception_active Boolean                 @default(false)
+  exception_expires_at  DateTime?
+  /// Spec 020: when the window started, for the status screen.
+  exception_started_at  DateTime?
+  exception_mode        TemporaryExceptionMode?
+  profile_status_before FilteringProfileStatus?
+  silence_filter_before Boolean?
+  updated_at            DateTime                @default(now()) @updatedAt
+  user                  User                    @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+}
+
+/// The user's availability, as the client shows it (Spec 007).
+enum FilteringProfileStatus {
+  WORK
+  MEETING
+  REST
+  AVAILABLE
+  CUSTOM
+}
+
+/// How unknown calls are treated while the temporary exception is active
+/// (Spec 020 RF-2).
+enum TemporaryExceptionMode {
+  DIRECT_RING
+  BASIC_SCREENING
 }
 
 /// Spec 007 RF-1, RF-13, RF-19: a user-defined country prefix blocklist entry.

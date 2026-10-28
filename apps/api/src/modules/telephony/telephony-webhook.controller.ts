@@ -5,6 +5,7 @@ import type { ApiResponse } from '@moshimoshi/shared';
 
 import { SignalingPrefixFilterService } from '../filtering/services/signaling-prefix-filter.service';
 import { PersonalListSignalingFilterService } from '../filtering/services/personal-list-signaling-filter.service';
+import { TemporaryExceptionService } from '../filtering/services/temporary-exception.service';
 import { TelnyxWebhookGuard } from './guards/telnyx-webhook.guard';
 import { AnswerOfferService } from './services/answer-offer.service';
 import { AssistantScreeningService } from './services/assistant-screening.service';
@@ -59,6 +60,7 @@ export class TelephonyWebhookController {
     private readonly callStreaming: CallStreamingService,
     private readonly prefixFilter: SignalingPrefixFilterService,
     private readonly personalListFilter: PersonalListSignalingFilterService,
+    private readonly exceptions: TemporaryExceptionService,
     private readonly callControl: TelnyxCallControlService,
     private readonly comfortAudio: CallComfortAudioService,
     private readonly answerOffer: AnswerOfferService,
@@ -160,6 +162,27 @@ export class TelephonyWebhookController {
             break;
           }
 
+          // Spec 020 RF-3, RF-4, RF-6: a temporary exception reads once here, before
+          // the prefix filter and before the assistant. The whitelist and blacklist
+          // above already ran, so their precedence is unchanged (RF-5, RF-7): a
+          // blacklisted number was rejected and never reaches this point.
+          //
+          // The lookup is one indexed read on the unique `user_id`, so the 300 ms
+          // normative budget (AGENTS.md §8) is unaffected. It fails open: a lookup
+          // error returns null and the call follows the normal path.
+          const exceptionMode = await this.exceptions.activeMode(ingested.call.user_id);
+
+          if (exceptionMode === 'DIRECT_RING') {
+            // RF-3: ring the device without starting the assistant.
+            const answered = await this.callControl.answerCall(event.callControlId);
+            if (!answered) {
+              break;
+            }
+            await this.comfortAudio.playRingbackTone(event.callControlId);
+            this.logger.log(`Exception DIRECT_RING for ${event.callControlId}.`);
+            break;
+          }
+
           // Spec 007 RF-9, RF-10: the normative pre-answer decision. This runs
           // before answering and before media streaming, inside the 300 ms budget
           // of AGENTS.md §8, so a blocked range never reaches the handset.
@@ -167,14 +190,49 @@ export class TelephonyWebhookController {
           // The filter decides and the transport acts: it holds no Telnyx client,
           // which is what lets TelephonyModule import FilteringModule without an
           // import cycle.
-          const decision = await this.prefixFilter.evaluate(
-            ingested.call.user_id,
-            event.originNumber,
-          );
+          //
+          // Spec 020 RF-6: an active exception bypasses blocked prefixes for
+          // unknown numbers, which is the whole point of "I am expecting a call".
+          if (exceptionMode === null) {
+            const decision = await this.prefixFilter.evaluate(
+              ingested.call.user_id,
+              event.originNumber,
+            );
 
-          if (decision.blocked) {
-            await this.callControl.rejectCall(event.callControlId, 'CALL_REJECTED');
-            await this.prefixFilter.record(ingested.call.call_id, decision);
+            if (decision.blocked) {
+              await this.callControl.rejectCall(event.callControlId, 'CALL_REJECTED');
+              await this.prefixFilter.record(ingested.call.call_id, decision);
+              break;
+            }
+          }
+
+          // Spec 020 RF-4: basic screening runs the assistant but never blocks; the
+          // user still decides. Without the assistant there is no non-blocking
+          // screening to run, so the call rings directly — the only path that keeps
+          // the "never block" promise.
+          if (exceptionMode === 'BASIC_SCREENING' && this.assistantScreeningEnabled()) {
+            const answered = await this.callControl.answerCall(event.callControlId);
+            if (!answered) {
+              break;
+            }
+            await this.assistantScreening.start(
+              event.callControlId,
+              ingested.call.user_id,
+              ingested.call.call_id,
+            );
+            this.logger.log(`Exception BASIC_SCREENING for ${event.callControlId}.`);
+            break;
+          }
+
+          if (exceptionMode === 'BASIC_SCREENING') {
+            this.logger.warn(
+              `Exception BASIC_SCREENING for ${event.callControlId} with the assistant disabled; ringing directly.`,
+            );
+            const answered = await this.callControl.answerCall(event.callControlId);
+            if (!answered) {
+              break;
+            }
+            await this.comfortAudio.playRingbackTone(event.callControlId);
             break;
           }
 

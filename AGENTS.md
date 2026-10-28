@@ -123,7 +123,7 @@ Backend tables and fields must strictly adhere to the names and types defined be
 * **`RefreshToken`**: `token_id` (PK, int), `user_id` (FK, int), `token_hash` (string), `expires_at` (datetime), `revoked_at` (datetime, nullable), `created_at` (datetime).
 
   Only the hash of the refresh token is stored. Rotation: issuing a new access token also issues a new refresh token and revokes the presented one, so a replayed refresh token is detectable and logout is revocable server-side.
-* **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'WORK'`, `'MEETING'`, `'REST'`, `'AVAILABLE'`, `'CUSTOM'`), `silence_filter_active` (boolean), `temp_exception_active` (boolean), `exception_expires_at` (datetime), `exception_mode` (ENUM, nullable: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM, nullable), `silence_filter_before` (boolean, nullable).
+* **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'WORK'`, `'MEETING'`, `'REST'`, `'AVAILABLE'`, `'CUSTOM'`), `silence_filter_active` (boolean), `temp_exception_active` (boolean), `exception_expires_at` (datetime, nullable), `exception_started_at` (datetime, nullable), `exception_mode` (ENUM, nullable: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM, nullable), `silence_filter_before` (boolean, nullable), `updated_at` (datetime).
 
   The two `*_before` columns hold the snapshot of the configuration that the temporary exception overrode. They are written only while an exception is active and are cleared back to `NULL` when it is restored, so the restore is deterministic and never depends on external state.
 * **`BlockedPrefix`**: `prefix_id` (PK, int), `user_id` (FK, int, 1:N), `country_code` (string, ISO 3166-1 alpha-2, e.g. `PE`), `prefix` (string), `is_default` (boolean), `is_active` (boolean).
@@ -178,7 +178,7 @@ A temporary exception allows calls to bypass filtering for a limited time (for e
 
 **Two modes.** `DIRECT_RING` lets unknown numbers reach the device without the assistant; `BASIC_SCREENING` runs the assistant but never blocks, and the user still decides. In both modes the personal blacklist still rejects and blocked prefixes are bypassed. The mode is stored on the exception row and mirrored to the device.
 
-**Start of exception** (device UI → authenticated backend call, then `FilteringConfigService.activateException`):
+**Start of exception** (device UI → authenticated backend call, then `TemporaryExceptionService.activate`):
 1. Read the current `FilteringConfig`.
 2. Snapshot `profile_status` into `profile_status_before` and `silence_filter_active` into `silence_filter_before`.
 3. Set `profile_status = 'AVAILABLE'`, `silence_filter_active = false` and `exception_mode` to the chosen mode.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,6 +11,12 @@ import { setSessionRefreshedHandler, setUnauthorizedHandler } from '../api/clien
 import { clearDeviceToken, registerDeviceToken } from '../api/device-token';
 import { fetchUserProfile } from '../api/user';
 import { deleteLocalVoicemail, deleteVoicemail, fetchVoicemails } from '../api/voicemails';
+import { mirrorActivation, mirrorCancel } from '../api/exception';
+import { getDatabase } from '../services/database/database';
+import type { SqliteExecutor } from '../services/database/database';
+import { openDeviceDatabase } from '../services/sync/local-prefix-store';
+import { retryPendingMirror } from '../services/exception/exception-mirror';
+import type { ExceptionMirrorPort } from '../services/exception/exception-mirror';
 import { clearSession, loadSession } from '../auth/session';
 import type { ActiveCallTakeoverPayload } from '../modules/telecom/call-intent';
 import { telecomCall } from '../modules/telecom/telecom-call-port';
@@ -38,6 +44,7 @@ import { BlockedPrefixesScreen } from '../screens/settings/BlockedPrefixesScreen
 import { ConfigurationScreen } from '../screens/settings/ConfigurationScreen';
 import type { ConfigRoute } from '../screens/settings/ConfigurationScreen';
 import { UserStatusScreen } from '../screens/settings/UserStatusScreen';
+import { TemporaryExceptionScreen } from '../screens/settings/TemporaryExceptionScreen';
 import { UserProfileScreen } from '../screens/user/UserProfileScreen';
 
 /**
@@ -127,6 +134,7 @@ export function AppNavigator({
     manager: WebRtcCallManager;
   } | null>(null);
   const [voicemailPlayer, setVoicemailPlayer] = useState<VoicemailSummary | null>(null);
+  const [deviceDb, setDeviceDb] = useState<SqliteExecutor | null>(null);
   const clientRef = useRef<RealtimeClient | null>(null);
   /** Latest session, read by the 401 handler without re-registering it. */
   const sessionRef = useRef<DashboardSession | null>(null);
@@ -266,6 +274,32 @@ export function AppNavigator({
   }, [userId]);
 
   /**
+   * Spec 020: the exception screen and its mirror both need the device database.
+   * Resolved once per session; a failure leaves the screen unrendered rather than
+   * offering an activation that could not be enforced locally.
+   */
+  useEffect(() => {
+    let cancelled = false;
+
+    void getDatabase(openDeviceDatabase)
+      .then((db) => {
+        if (!cancelled) {
+          setDeviceDb(db);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const exceptionPort = useMemo<ExceptionMirrorPort>(
+    () => ({ activate: mirrorActivation, cancel: mirrorCancel }),
+    [],
+  );
+
+  /**
    * Spec 014 RF-4, RF-7 to RF-13: the one place both offer transports converge.
    *
    * The realtime frame (foreground) and the FCM push (locked/background) both
@@ -361,6 +395,13 @@ export function AppNavigator({
     };
 
     const consume = () => {
+      // Spec 020 RF-15: a window activated offline retries its mirror whenever the
+      // app comes back to the foreground. It never blocks rendering or the call
+      // path, and a second failure just leaves the pending state visible.
+      if (deviceDb !== null) {
+        void retryPendingMirror(deviceDb, exceptionPort, accessToken).catch(() => undefined);
+      }
+
       void telecomCall
         .consumeLaunchVoicemail()
         .then((voicemailId) => {
@@ -410,7 +451,7 @@ export function AppNavigator({
       cancelled = true;
       subscription.remove();
     };
-  }, [accessToken]);
+  }, [accessToken, deviceDb, exceptionPort]);
 
   /**
    * Opens the per-user realtime channel for the lifetime of the session. A
@@ -671,6 +712,8 @@ export function AppNavigator({
       }}
       onChangeConfigRoute={setConfigRoute}
       onOpenVoicemail={(item) => setVoicemailPlayer(item)}
+      deviceDb={deviceDb}
+      exceptionPort={exceptionPort}
       onProfileUpdated={(profile) => {
         setSession((current) => (current === null ? current : applyProfile(current, profile)));
         void saveCachedProfile(profile).catch(() => undefined);
@@ -687,6 +730,8 @@ function SignedInShell({
   onChangeTab,
   onChangeConfigRoute,
   onOpenVoicemail,
+  deviceDb,
+  exceptionPort,
   onProfileUpdated,
   onSignOut,
 }: {
@@ -696,6 +741,8 @@ function SignedInShell({
   onChangeTab: (tab: Tab) => void;
   onChangeConfigRoute: (route: ConfigRoute) => void;
   onOpenVoicemail: (item: VoicemailSummary) => void;
+  deviceDb: SqliteExecutor | null;
+  exceptionPort: ExceptionMirrorPort;
   onProfileUpdated: (profile: UserProfile) => void;
   onSignOut: () => void;
 }) {
@@ -723,6 +770,16 @@ function SignedInShell({
             accessToken={session.accessToken}
             onBack={() => onChangeConfigRoute('configuration')}
             onOpen={onOpenVoicemail}
+          />
+        );
+      }
+      if (configRoute === 'exception' && deviceDb !== null) {
+        return (
+          <TemporaryExceptionScreen
+            db={deviceDb}
+            accessToken={session.accessToken}
+            port={exceptionPort}
+            onBack={() => onChangeConfigRoute('configuration')}
           />
         );
       }

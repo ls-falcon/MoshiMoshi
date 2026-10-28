@@ -6,7 +6,8 @@ export type ConfigRoute =
   | 'blocked-prefixes'
   | 'blacklist-whitelist'
   | 'user-status'
-  | 'voicemails';
+  | 'voicemails'
+  | 'exception';
 
 export interface ConfigurationItem {
   route: Exclude<ConfigRoute, 'configuration'>;
@@ -39,6 +40,12 @@ export const configurationItems: readonly ConfigurationItem[] = [
     label: 'Mensajes de voz',
     description: 'Escucha los mensajes que dejaron',
     icon: '🎙️',
+  },
+  {
+    route: 'exception',
+    label: 'Esperando llamada',
+    description: 'Deja pasar llamadas desconocidas por un tiempo',
+    icon: '⏳',
   },
 ];
 

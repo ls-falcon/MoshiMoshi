@@ -84,6 +84,8 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
         evaluate: jest.fn().mockResolvedValue({ verdict: null }),
         record: jest.fn().mockResolvedValue(undefined),
       } as never,
+      // Spec 020: no exception window, so every call follows the normal path.
+      { activeMode: jest.fn().mockResolvedValue(null) } as never,
       callControl as never,
       comfortAudio as never,
       answerOffer as never,
