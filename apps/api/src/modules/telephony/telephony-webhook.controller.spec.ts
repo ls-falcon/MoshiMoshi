@@ -27,7 +27,14 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
   let callControl: { rejectCall: jest.Mock; answerCall: jest.Mock };
   let comfortAudio: { playRingbackTone: jest.Mock; stopRingback: jest.Mock };
   let answerOffer: { handleCallerHangup: jest.Mock; beginScreening: jest.Mock };
-  let deviceSipBridge: { notifyDeviceLegAnswered: jest.Mock; notifyDeviceLegHangup: jest.Mock; ownsDeviceLeg: jest.Mock; isDialInProgress: jest.Mock; wasRecentlyDialing: jest.Mock };
+  let deviceSipBridge: {
+    notifyDeviceLegAnswered: jest.Mock;
+    notifyDeviceLegHangup: jest.Mock;
+    ownsDeviceLeg: jest.Mock;
+    isDialInProgress: jest.Mock;
+    wasRecentlyDialing: jest.Mock;
+    endRingingDeviceLeg: jest.Mock;
+  };
   let config: { get: jest.Mock };
 
   beforeEach(() => {
@@ -62,6 +69,7 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       ownsDeviceLeg: jest.fn().mockReturnValue(false),
       isDialInProgress: jest.fn().mockReturnValue(false),
       wasRecentlyDialing: jest.fn().mockReturnValue(false),
+      endRingingDeviceLeg: jest.fn().mockResolvedValue(false),
     };
     callControl = {
       rejectCall: jest.fn().mockResolvedValue(true),
@@ -102,6 +110,9 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
         handleHangup: jest.fn().mockResolvedValue(undefined),
       } as never,
       deviceSipBridge as never,
+      // Spec 017: direct reception is fire-and-forget; the assertion belongs to its
+      // own suite, not to the webhook wiring spec.
+      { start: jest.fn().mockResolvedValue('bridged'), forget: jest.fn() } as never,
       config as never,
     );
   });

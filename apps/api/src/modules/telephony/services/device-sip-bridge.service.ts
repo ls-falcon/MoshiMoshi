@@ -90,11 +90,18 @@ export class DeviceSipBridgeService {
   /**
    * Dials the user's registered identity and bridges the caller onto the dialled
    * leg once it answers. Resolves only when the bridge was accepted by Telnyx.
+   *
+   * `answerTimeoutMs` exists because two callers wait for the same dial for
+   * different reasons: an answered offer has already spent its 15-second decision
+   * window, while a direct-ring call is entitled to the 30 seconds Spec 017 RF-8
+   * gives the device to ring.
    */
   async bridgeCallerToUserDevice(
     callerLegId: string,
     userId: number,
+    options: { answerTimeoutMs?: number } = {},
   ): Promise<DeviceBridgeResult> {
+    const answerTimeoutMs = options.answerTimeoutMs ?? DEVICE_ANSWER_TIMEOUT_MS;
     this.dialInProgress = true;
     this.lastDialAt = Date.now();
     try {
@@ -128,12 +135,15 @@ export class DeviceSipBridgeService {
       });
 
       const deadline = new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), DEVICE_ANSWER_TIMEOUT_MS);
+        const timer = setTimeout(() => resolve(false), answerTimeoutMs);
         timer.unref?.();
       });
 
       const wasAnswered = await Promise.race([answered, deadline]);
       if (!wasAnswered) {
+        // The entry must not outlive the wait: a stale id would make the webhook
+        // controller treat a later, unrelated leg as ours.
+        this.deviceLegs.delete(deviceLegId);
         this.logger.warn(
           `The device leg for ${callerLegId} (dialled ${deviceLegId}) was never answered.`,
         );
@@ -192,6 +202,31 @@ export class DeviceSipBridgeService {
   /** True when the id is (still) a dialled device leg this service owns. */
   ownsDeviceLeg(deviceLegId: string): boolean {
     return this.deviceLegs.has(deviceLegId);
+  }
+
+  /**
+   * Spec 017 RF-14: the caller hung up while the device was still ringing. The
+   * dialled leg has to be ended too, or the phone keeps ringing for a call that no
+   * longer exists.
+   *
+   * @returns true when a ringing leg was found for that caller.
+   */
+  async endRingingDeviceLeg(callerLegId: string): Promise<boolean> {
+    let found = false;
+
+    for (const [deviceLegId, entry] of this.deviceLegs) {
+      if (entry.callerLegId !== callerLegId) {
+        continue;
+      }
+      found = true;
+      this.deviceLegs.delete(deviceLegId);
+      await this.callControl.hangupCall(deviceLegId).catch(() => undefined);
+    }
+
+    if (found) {
+      this.logger.log(`Ended the ringing device leg for caller ${callerLegId}.`);
+    }
+    return found;
   }
 
   /**

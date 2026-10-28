@@ -13,6 +13,7 @@ import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallEventParserService } from './services/call-event-parser.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
+import { DirectReceptionService } from './services/direct-reception.service';
 import { InboundCallService } from './services/inbound-call.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
 import { VoicemailService } from './services/voicemail.service';
@@ -67,6 +68,7 @@ export class TelephonyWebhookController {
     private readonly assistantScreening: AssistantScreeningService,
     private readonly voicemail: VoicemailService,
     private readonly deviceSipBridge: DeviceSipBridgeService,
+    private readonly directReception: DirectReceptionService,
     private readonly config: ConfigService,
   ) {}
 
@@ -151,14 +153,22 @@ export class TelephonyWebhookController {
           }
 
           if (listDecision.verdict === 'ALLOW') {
-            // Spec 014/017: whitelisted calls ring directly and skip screening.
-            // Answer and play ringback while the device rings; the direct-ring
-            // surface is completed in Spec 017.
+            // Spec 017 RF-1, RF-4: a whitelisted call rings the device directly.
+            // The caller is answered and hears ringback while the cloud places the
+            // device leg; the user's native accept is the consent, and the bridge
+            // happens on that leg's `call.answered` webhook.
             const answered = await this.callControl.answerCall(event.callControlId);
             if (!answered) {
               break;
             }
             await this.comfortAudio.playRingbackTone(event.callControlId);
+            // Fire-and-forget: the carrier's webhook cannot wait 30 seconds for a
+            // ring. Every failure path inside resolves to the mailbox (RF-12).
+            void this.directReception.start(
+              event.callControlId,
+              ingested.call.user_id,
+              ingested.call.call_id,
+            );
             break;
           }
 
@@ -173,12 +183,19 @@ export class TelephonyWebhookController {
           const exceptionMode = await this.exceptions.activeMode(ingested.call.user_id);
 
           if (exceptionMode === 'DIRECT_RING') {
-            // RF-3: ring the device without starting the assistant.
+            // RF-3: ring the device without starting the assistant. Same direct
+            // reception path as a whitelisted call, so the ring, the bridge and the
+            // mailbox fallback behave identically.
             const answered = await this.callControl.answerCall(event.callControlId);
             if (!answered) {
               break;
             }
             await this.comfortAudio.playRingbackTone(event.callControlId);
+            void this.directReception.start(
+              event.callControlId,
+              ingested.call.user_id,
+              ingested.call.call_id,
+            );
             this.logger.log(`Exception DIRECT_RING for ${event.callControlId}.`);
             break;
           }
@@ -329,10 +346,14 @@ export class TelephonyWebhookController {
           await this.inboundCallService.handleAnsweredCall(event);
           break;
         case 'call.hangup':
-          // Spec 019: a mailbox call persists its recording and transcript.
+          // Spec 017: a mailbox call persists its recording and transcript.
           await this.voicemail.handleHangup(event.callControlId);
           // Spec 018: release the assistant session and its timers.
           await this.assistantScreening.handleHangup(event.callControlId);
+          // Spec 017 RF-14: the caller gave up while the device was still ringing,
+          // so the dialled leg must stop ringing too.
+          await this.deviceSipBridge.endRingingDeviceLeg(event.callControlId);
+          this.directReception.forget(event.callControlId);
           // Spec 014: same ownership rule for the dialled leg's own hangup — the
           // bridge ends the caller's leg and the generic handler records that one.
           if (await this.deviceSipBridge.notifyDeviceLegHangup(event.callControlId)) {

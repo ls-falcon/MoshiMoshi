@@ -15,6 +15,7 @@ import { ActiveCallService } from './services/active-call.service';
 import { AnswerOfferRegistry } from './services/answer-offer.registry';
 import { AnswerOfferService } from './services/answer-offer.service';
 import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
+import { DirectReceptionService } from './services/direct-reception.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import { MediaStreamServer } from './media-stream.server';
@@ -88,6 +89,7 @@ import { VoicemailController } from './voicemail.controller';
     CallComfortAudioService,
     ActiveCallService,
     DeviceSipBridgeService,
+    DirectReceptionService,
     TakeoverNotificationService,
     // Spec 009: the offer lifecycle. `AnswerOfferService` satisfies
     // `ScreeningHandoffPort`, so AudioModule binds it to that token; it is

@@ -266,6 +266,10 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
 - [ ] **The temporary exception is not consulted on the native path.** `local-call-decision.ts`
       encodes the precedence (whitelist, blacklist, exception, prefix) and is tested, but nothing
       calls it: the offer path only uses the window to decide how the surface is presented.
+- [ ] **Spec 017 Task 2 is not implemented.** The cloud now dials the device leg for a whitelisted or
+      direct-ring call (`DirectReceptionService`), but the device does not ring on an unsolicited
+      invite: nothing consumes `onCallReceived` to present the native screen and answer on accept.
+      Until that lands, those calls reach the phone and are not presented.
 - [ ] **Spec 007's screen is not mounted in `AppNavigator`.** Neither is
       `BlockedPrefixesScreen` nor `CallHistoryScreen`'s route beyond what Spec 004
       added. The features are implemented and tested but not reachable in the app.
