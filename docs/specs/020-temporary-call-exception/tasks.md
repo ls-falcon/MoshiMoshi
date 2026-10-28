@@ -163,10 +163,13 @@ Gates at the time of writing: shared 111, API 761, API e2e 154, mobile 463; `pnp
 and `pnpm -r lint` clean.
 
 Remaining:
-- **The device half is not yet enforced by a native screening service.** `local-call-decision.ts`
-  is the decision the future `CallScreeningService` module will call; today the Android
-  interception module (Spec 010) is still the missing link, so on a real device the window is not
-  applied to an incoming call until that module exists.
+- **The decision is not yet applied to the offer path.** MoshiMoshi's calls arrive on the Telnyx
+  number and reach the device as our own leg (Spec 014), presented by the `telecom-call` module or
+  the in-app overlay — not by the platform's `CallScreeningService`. `local-call-decision.ts` is
+  ready but nothing calls it, so a window is stored and mirrored yet does not change what the
+  device does with an offered call. Wiring it into the offer handler is a JS change, no new native
+  module. The native `CallScreeningService` (AGENTS.md §9 step 4, §11.11) still matters for calls
+  that arrive on the SIM itself, which the product does not route.
 - **The mirror can lag by one retry.** A window activated offline reaches the cloud on the next
   foreground retry; until then the screen says cloud relaxation is pending (RF-15).
 - **A local snapshot of `profile_status` is not captured yet**: the device has no profile state to
