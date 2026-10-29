@@ -243,9 +243,10 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
       `emitTakeoverAvailable` now returns whether any socket actually received the
       frame instead of assuming success. This closes the "does not broadcast"
       decision below: Telnyx's call event stream was never user-scoped, so an
-      own registry was the only correct transport. **The backend half is done; the
-      mobile client that opens this socket is not yet written** (see the Android
-      section).
+      own registry was the only correct transport. Both halves are now in place:
+      `RealtimeClient` opens the socket from the app and `AppNavigator` feeds its
+      frames into `TakeoverCoordinator`. **The socket's live behaviour against the
+      ALB is still unverified.**
 - [ ] **The FCM push port returns `false` when no credentials are configured.**
       With the three `FIREBASE_*` vars present the real `FcmTakeoverPushService` is
       bound and reports delivery; without them the logging fallback reports
@@ -259,10 +260,8 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
 
 ## Engineering debt
 
-- [ ] **Spec 017 Task 1 is not actually implemented.** The allow verdict answers the caller and
-      plays ringback, but no code dials the device leg: `dialSipEndpoint` is reached only through
-      `answer()` on the offer path. A whitelisted call therefore never rings the phone, and Spec
-      020's `DIRECT_RING` cannot ring it either. Implementing it is the prerequisite for both.
+- [x] **Spec 017 Task 1 is implemented (2026-10-28).** `DirectReceptionService` dials the device leg on
+      the allow verdict and on Spec 020's `DIRECT_RING`, with the mailbox as the failure path.
 - [ ] **The temporary exception is not consulted on the native path.** `local-call-decision.ts`
       encodes the precedence (whitelist, blacklist, exception, prefix) and is tested, but nothing
       calls it: the offer path only uses the window to decide how the surface is presented.
@@ -276,9 +275,9 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
       receive path (a high-priority message is an allowed background start) and stops when the ring
       ends. If a vendor ignores `shortService` exemptions or the OEM kills the process anyway, the
       leg drops while the screen rings — the caller still reaches the mailbox, but the ring is dead.
-- [ ] **Spec 007's screen is not mounted in `AppNavigator`.** Neither is
-      `BlockedPrefixesScreen` nor `CallHistoryScreen`'s route beyond what Spec 004
-      added. The features are implemented and tested but not reachable in the app.
+- [x] **Spec 007's screen is now reachable.** `ConfigurationScreen` routes to
+      `BlockedPrefixesScreen` and `BlacklistWhitelistScreen`, and `CallHistoryScreen` is the history
+      tab. The earlier "not mounted" note is resolved.
 - [ ] **The `MediaSocket` WebSocket server exists but its audio format is
       unverified.** `media-stream.server.ts` attaches a `ws` server to the API's
       HTTP port at `/media` (Spec 005 RF-1), upgraded on the shared listener so
