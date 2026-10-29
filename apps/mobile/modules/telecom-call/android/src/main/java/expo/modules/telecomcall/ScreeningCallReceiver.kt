@@ -76,6 +76,29 @@ class ScreeningCallReceiver : BroadcastReceiver() {
     )
   }
 
+  private fun presentDirectCall(context: Context, extras: android.os.Bundle) {
+    val callControlId = extras.getString("callControlId").orEmpty()
+    val callerNumber = extras.getString("callerNumber").orEmpty()
+    if (callControlId.isBlank() || callerNumber.isBlank()) {
+      Log.w(TAG, "direct-ring push without ids; ignored")
+      return
+    }
+
+    val startedAtMs = extras.getString("startedAtMs")?.toLongOrNull()
+      ?: System.currentTimeMillis()
+
+    // Spec 017 RF-2: hold the process for the ring before drawing it, so the SIP
+    // registration the headless task establishes is not reclaimed mid-ring.
+    DirectRingService.start(context)
+    Log.i(TAG, "native direct-ring push for $callControlId")
+    TelecomCallPresenter.present(
+      context.applicationContext,
+      callControlId,
+      callerNumber,
+      startedAtMs
+    )
+  }
+
   private fun presentVoicemail(context: Context, extras: android.os.Bundle) {
     val voicemailId = extras.getString("voicemailId")?.toIntOrNull()
     if (voicemailId == null || voicemailId <= 0) {

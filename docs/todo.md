@@ -269,12 +269,13 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
 - [x] **Spec 017 direct ring implemented, foreground and background.** The cloud announces the call
       by push (`direct_call_ringing`), waits `DIRECT_RING_REGISTER_DELAY_MS` (1500 ms), then dials
       the device leg. In the foreground the app registers, presents and accepts through the existing
-      flow; with the app backgrounded or locked the native receiver draws the call screen and the
-      headless task registers for the ring window (35 s), reporting the accept or decline.
-- [ ] **A backgrounded ring depends on the headless task surviving.** If an OEM battery manager
-      kills the task before the user answers, the SIP leg is dropped while the native screen is still
-      ringing; answering then reports a failed connect. The mailbox covers the caller, but the user
-      sees a dead ring. A foreground service during the ring window is the robust fix.
+      flow; with the app backgrounded or locked the native receiver draws the call screen, a
+      `shortService` foreground service holds the process for the ring window (45 s), and the headless
+      task registers and reports the accept or decline.
+- [ ] **The background ring window is unverified on a device.** The service starts from the FCM
+      receive path (a high-priority message is an allowed background start) and stops when the ring
+      ends. If a vendor ignores `shortService` exemptions or the OEM kills the process anyway, the
+      leg drops while the screen rings — the caller still reaches the mailbox, but the ring is dead.
 - [ ] **Spec 007's screen is not mounted in `AppNavigator`.** Neither is
       `BlockedPrefixesScreen` nor `CallHistoryScreen`'s route beyond what Spec 004
       added. The features are implemented and tested but not reachable in the app.

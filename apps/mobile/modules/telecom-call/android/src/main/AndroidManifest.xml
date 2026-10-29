@@ -5,6 +5,12 @@
        normal (install-time) permission, not a runtime prompt. -->
   <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
+  <!-- Spec 017 RF-2: the ring window keeps a foreground service alive so an OEM
+       battery manager cannot kill the SIP registration the cloud's dial needs.
+       Normal (install-time) permission; the service type is `shortService`, which
+       needs no type-specific permission. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
   <application>
     <!-- The self-managed ConnectionService the system binds to when our app
          declares a PhoneAccount. Declared in the module's own manifest, which
@@ -25,6 +31,14 @@
     <receiver
       android:name=".IncomingCallActionReceiver"
       android:exported="false" />
+
+    <!-- Spec 017 RF-2: the ring window. Started from the FCM receive path (a
+         high-priority message is an allowed background start) and stopped when the
+         ring ends. `shortService` describes a bounded, user-visible task. -->
+    <service
+      android:name=".DirectRingService"
+      android:exported="false"
+      android:foregroundServiceType="shortService" />
 
     <!-- Spec 018: the native background path. The JS handler presents the call
          while the runtime is alive; this receiver covers a killed process where

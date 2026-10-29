@@ -131,6 +131,8 @@ object IncomingCallNotification {
     val appContext = context?.applicationContext ?: return
     val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     manager?.cancel(NOTIFICATION_ID)
+    // Spec 017 RF-2: the ring is over, so the process no longer needs holding.
+    DirectRingService.stop(appContext)
   }
 
   private fun ensureChannel(manager: NotificationManager) {
