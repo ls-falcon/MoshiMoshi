@@ -49,6 +49,10 @@ process.env.TELNYX_PUBLIC_KEY =
 process.env.MEDIA_STREAM_URL =
   process.env.MEDIA_STREAM_URL || 'wss://localhost:8080/media';
 
+// Spec 017: how long the cloud waits for the app to register after the wake-up
+// push before dialling. Forced to zero so the suites do not pay the real delay.
+process.env.DIRECT_RING_REGISTER_DELAY_MS = '0';
+
 // Spec 019 RF-5: the greeting cue the mailbox plays before recording. Forced so
 // the handoff path is exercised regardless of a developer's local `.env`.
 process.env.VOICEMAIL_GREETING_URL = 'https://media.example.test/voicemail-greeting.wav';

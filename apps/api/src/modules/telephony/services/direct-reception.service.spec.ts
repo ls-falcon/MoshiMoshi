@@ -2,10 +2,12 @@ import type { ActiveCallService } from './active-call.service';
 import type { CallComfortAudioService } from './call-comfort-audio.service';
 import type { DeviceSipBridgeService } from './device-sip-bridge.service';
 import type { PrismaService } from '../../../prisma/prisma.service';
+import type { ConfigService } from '@nestjs/config';
 import {
   DIRECT_RING_TIMEOUT_MS,
   DirectReceptionService,
 } from './direct-reception.service';
+import type { DirectRingPushPort } from './direct-reception.service';
 import type { VoicemailService } from './voicemail.service';
 
 const CALL_ID = 'v3:direct-1';
@@ -28,9 +30,13 @@ function harness() {
   const comfortAudio = { stopRingback: jest.fn().mockResolvedValue(true) };
   const activeCall = { markAnswered: jest.fn().mockResolvedValue(undefined) };
   const voicemail = { start: jest.fn().mockResolvedValue(undefined) };
+  const push = { dispatchDirectRing: jest.fn().mockResolvedValue(true) };
+  // The registration window is a delay, not a behaviour: tests run it at zero.
+  const config = { get: jest.fn().mockReturnValue('0') };
   const prisma = {
     call: {
       findFirst: jest.fn().mockResolvedValue({ call_id: CALL_ROW_ID, origin_number: '+51999999999', started_at: new Date() }),
+      findUnique: jest.fn().mockResolvedValue({ origin_number: '+51999999999', started_at: new Date() }),
     },
   };
 
@@ -40,9 +46,21 @@ function harness() {
     activeCall as unknown as ActiveCallService,
     voicemail as unknown as VoicemailService,
     prisma as unknown as PrismaService,
+    push as unknown as DirectRingPushPort,
+    config as unknown as ConfigService,
   );
 
-  return { service, deviceSipBridge, comfortAudio, activeCall, voicemail, prisma, ringingLegs };
+  return {
+    service,
+    deviceSipBridge,
+    comfortAudio,
+    activeCall,
+    voicemail,
+    prisma,
+    push,
+    config,
+    ringingLegs,
+  };
 }
 
 describe('DirectReceptionService (Spec 017 Task 1)', () => {
@@ -55,6 +73,32 @@ describe('DirectReceptionService (Spec 017 Task 1)', () => {
     expect(deviceSipBridge.bridgeCallerToUserDevice).toHaveBeenCalledWith(CALL_ID, USER_ID, {
       answerTimeoutMs: 30_000,
     });
+  });
+
+  it('announces the call before dialling, so the idle app can register (RF-2)', async () => {
+    const { service, push, deviceSipBridge } = harness();
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+
+    expect(push.dispatchDirectRing).toHaveBeenCalledWith(USER_ID, {
+      type: 'direct_call_ringing',
+      callControlId: CALL_ID,
+      callerNumber: '+51999999999',
+      startedAtMs: expect.any(Number),
+    });
+    // The announcement has to precede the dial, or the leg has nowhere to land.
+    expect(push.dispatchDirectRing.mock.invocationCallOrder[0]).toBeLessThan(
+      deviceSipBridge.bridgeCallerToUserDevice.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('dials anyway when the announcement cannot be delivered (RF-12)', async () => {
+    const { service, push, deviceSipBridge } = harness();
+    push.dispatchDirectRing.mockResolvedValue(false);
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+
+    expect(deviceSipBridge.bridgeCallerToUserDevice).toHaveBeenCalledTimes(1);
   });
 
   it('stops the ringback and records the answer once the legs meet (RF-4, RF-5)', async () => {

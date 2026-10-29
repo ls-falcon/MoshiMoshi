@@ -70,6 +70,19 @@ export class CallActionController {
   ): Promise<ApiEnvelope<CallActionAcknowledgement>> {
     const result = await this.answerOffer.answer(callControlId, request.user.user_id);
 
+    // Spec 017 RF-5: a direct-ring call has no offer, and the device's accept is
+    // what answers the SIP invite. Without this the phone's Answer button would be
+    // answered with a 404 for a call the user is already on.
+    if (result.outcome === 'not_found') {
+      const accepted = await this.directReception.acceptRinging(
+        callControlId,
+        request.user.user_id,
+      );
+      if (accepted) {
+        return { statusCode: 200, data: { outcome: 'answered' }, message: 'Llamada contestada.' };
+      }
+    }
+
     return this.acknowledge(result, 'Llamada contestada.');
   }
 

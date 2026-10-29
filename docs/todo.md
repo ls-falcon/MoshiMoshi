@@ -266,13 +266,13 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
 - [ ] **The temporary exception is not consulted on the native path.** `local-call-decision.ts`
       encodes the precedence (whitelist, blacklist, exception, prefix) and is tested, but nothing
       calls it: the offer path only uses the window to decide how the surface is presented.
-- [ ] **Spec 017 Task 2 is not implemented.** The cloud now dials the device leg for a whitelisted or
-      direct-ring call (`DirectReceptionService`), and the backend exposes what the native screen
-      needs (`GET /calls/ringing/:deviceLegId`, `decline` falling back to the mailbox), but the
-      device still does not ring on an unsolicited invite. **Blocker:** the app has no persistent SIP
-      registration — `TelnyxSession.connect()` runs only from `beginOffer()`, so nothing is
-      registered when the cloud dials. An always-on registration is an architectural decision
-      (background socket, reconnection, ephemeral-token refresh), not a wiring detail.
+- [x] **Spec 017 direct ring implemented for a foregrounded app.** The cloud announces the call by
+      push (`direct_call_ringing`), waits `DIRECT_RING_REGISTER_DELAY_MS` (1500 ms), then dials the
+      device leg; the device registers from the push, presents the call and accepts through the
+      existing flow. Accept and decline both work without an offer.
+- [ ] **A backgrounded app still does not ring for a direct call.** The push reaches the native
+      receiver, but registration is a JS operation, so the mailbox takes over. Fixing it means
+      running registration from the headless JS task, which is the next piece of Spec 017 Task 2.
 - [ ] **Spec 007's screen is not mounted in `AppNavigator`.** Neither is
       `BlockedPrefixesScreen` nor `CallHistoryScreen`'s route beyond what Spec 004
       added. The features are implemented and tested but not reachable in the app.

@@ -63,8 +63,13 @@ Tasks 1, 2 and 3 can be built in parallel; Task 4 coordinates them.
   call. The ring timeout is the spec's own 30 seconds, passed explicitly to the bridge so the offer
   path keeps its 10. A caller hangup ends the ringing leg (RF-14), and `call.initiated` for the same
   session is idempotent until the call ends.
-  **Still open**: Task 2 — the device must adopt the unsolicited invite and ring the native screen.
-  Without it the dial reaches the phone but nothing presents it.
+- **Wake-up push (2026-10-28)**: the app is not registered on SIP while idle, so the cloud announces
+  the call first (`direct_call_ringing`, `DIRECT_RING_REGISTER_DELAY_MS`, default 1500 ms) and dials
+  afterwards. The device registers from the push and presents the call; `GET /calls/ringing/:id`
+  supplies the caller's number because the invite only knows the device leg.
+  **Still open**: the app handles the wake-up push in the foreground only. With the
+  app backgrounded the push reaches the native receiver, but the registration the dial depends on is
+  a JS operation, so a backgrounded device still ends in the mailbox.
 
 ### Task 2: Native ringing and answer-on-accept on the device (done)
 - **Covers**: RF-2, RF-3, RF-5, RF-6, RF-13, RF-15, RF-18, RF-19

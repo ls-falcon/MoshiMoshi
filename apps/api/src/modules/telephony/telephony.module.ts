@@ -15,7 +15,7 @@ import { ActiveCallService } from './services/active-call.service';
 import { AnswerOfferRegistry } from './services/answer-offer.registry';
 import { AnswerOfferService } from './services/answer-offer.service';
 import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
-import { DirectReceptionService } from './services/direct-reception.service';
+import { DirectReceptionService, DIRECT_RING_PUSH_PORT } from './services/direct-reception.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallStreamingService } from './services/call-streaming.service';
 import { MediaStreamServer } from './media-stream.server';
@@ -90,6 +90,17 @@ import { VoicemailController } from './voicemail.controller';
     ActiveCallService,
     DeviceSipBridgeService,
     DirectReceptionService,
+    // Spec 017 RF-2: the wake-up push that precedes a direct-ring dial. It shares
+    // the FCM transport with the takeover and voicemail pushes; with no Firebase
+    // credentials the port is inert and the dial still happens.
+    {
+      provide: DIRECT_RING_PUSH_PORT,
+      useFactory: (config: ConfigService, prisma: PrismaService) =>
+        FirebaseAdminMessagingClient.isConfigured(config)
+          ? new FcmTakeoverPushService(new FirebaseAdminMessagingClient(config), prisma)
+          : { dispatchDirectRing: async () => false },
+      inject: [ConfigService, PrismaService],
+    },
     TakeoverNotificationService,
     // Spec 009: the offer lifecycle. `AnswerOfferService` satisfies
     // `ScreeningHandoffPort`, so AudioModule binds it to that token; it is

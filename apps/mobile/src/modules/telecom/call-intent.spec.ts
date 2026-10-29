@@ -2,6 +2,7 @@ import {
   ActiveCallTakeoverPayload,
   createTakeoverIntentHandler,
   isActiveCallTakeoverPayload,
+  toDirectRingOffer,
 } from './call-intent';
 
 const CALL_ID = 'v3:takeover-1';
@@ -142,6 +143,36 @@ describe('call intent (Spec 008 RF-1)', () => {
 
       expect(serialized.toLowerCase()).not.toContain('token');
       expect(serialized.toLowerCase()).not.toContain('apikey');
+    });
+  });
+
+  describe('direct-ring wake-up (Spec 017 RF-2)', () => {
+    it('projects the push onto the offer the device presents, coercing the timestamp', () => {
+      const offer = toDirectRingOffer({
+        type: 'direct_call_ringing',
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        // FCM only accepts string data, so this arrives as text.
+        startedAtMs: '1700000000000' as unknown as number,
+      });
+
+      expect(offer).toEqual({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1_700_000_000_000,
+      });
+    });
+
+    it('falls back to the current instant when the timestamp is unusable', () => {
+      const before = Date.now();
+      const offer = toDirectRingOffer({
+        type: 'direct_call_ringing',
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 'not-a-number' as unknown as number,
+      });
+
+      expect(offer.startedAtMs).toBeGreaterThanOrEqual(before);
     });
   });
 });

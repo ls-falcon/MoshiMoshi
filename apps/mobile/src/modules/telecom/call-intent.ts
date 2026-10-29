@@ -1,4 +1,4 @@
-import type { CallerIdentity } from '@moshimoshi/shared';
+import type { CallerIdentity, DirectRingPushPayload } from '@moshimoshi/shared';
 
 /**
  * Spec 008 RF-1: waking the app to offer a live call.
@@ -20,6 +20,24 @@ import type { CallerIdentity } from '@moshimoshi/shared';
  * and channel through an Expo config plugin. Nothing in this file needs to change
  * when that lands — only the default launcher.
  */
+
+/**
+ * Projects a validated direct-ring wake-up onto the offer the device presents.
+ *
+ * Spec 017 RF-2: the push carries the caller's number and leg because the SIP
+ * invite cannot — its remote number is the user's own virtual number. FCM only
+ * accepts string data, so `startedAtMs` arrives as text and is coerced here.
+ */
+export function toDirectRingOffer(
+  payload: DirectRingPushPayload,
+): ActiveCallTakeoverPayload {
+  const startedAtMs = Number(payload.startedAtMs);
+  return {
+    callControlId: payload.callControlId,
+    callerNumber: payload.callerNumber,
+    startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
+  };
+}
 
 /** The message `type` that means "a screened call is waiting for you". */
 export const ACTIVE_CALL_TAKEOVER_TYPE = 'active_call_takeover';

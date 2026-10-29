@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { isDirectRingPushPayload } from '@moshimoshi/shared';
 import type { UserProfile, VoicemailSummary } from '@moshimoshi/shared';
 
 import type { AuthenticatedSession, RegistrationSession } from '../api/auth';
@@ -20,12 +21,13 @@ import type { ExceptionMirrorPort } from '../services/exception/exception-mirror
 import { readLocalException } from '../services/exception/local-exception';
 import { clearSession, loadSession } from '../auth/session';
 import type { ActiveCallTakeoverPayload } from '../modules/telecom/call-intent';
+import { toDirectRingOffer } from '../modules/telecom/call-intent';
 import { telecomCall } from '../modules/telecom/telecom-call-port';
 import { RealtimeClient } from '../realtime/realtime-client';
 import { TakeoverCoordinator } from '../services/telephony/takeover-coordinator';
 import type { WebRtcCallManager } from '../services/telephony/webrtc-call-manager';
 import { DeviceTokenSync } from '../services/notifications/device-token.service';
-import { firebaseMessaging } from '../services/notifications/firebase-messaging';
+import { firebaseMessaging, subscribeToForegroundMessages } from '../services/notifications/firebase-messaging';
 import {
   clearCachedProfile,
   loadCachedProfile,
@@ -33,8 +35,7 @@ import {
 } from '../services/storage/profile-cache';
 import { ActiveCallScreen } from '../screens/call/ActiveCallScreen';
 import { CallHistoryScreen } from '../screens/call/CallHistoryScreen';
-import { TakeoverOfferScreen } from '../screens/call/TakeoverOfferScreen';
-import { VoicemailInboxScreen } from '../screens/call/VoicemailInboxScreen';
+import { TakeoverOfferScreen } from '../screens/call/TakeoverOfferScreen';import { VoicemailInboxScreen } from '../screens/call/VoicemailInboxScreen';
 import { VoicemailPlayerScreen } from '../screens/call/VoicemailPlayerScreen';
 import { InitialScreen } from '../screens/auth/InitialScreen';
 import { LoginScreen } from '../screens/auth/LoginScreen';
@@ -294,6 +295,37 @@ export function AppNavigator({
       cancelled = true;
     };
   }, []);
+
+  /**
+   * Spec 017 RF-2: a direct-ring call is announced by push, because there is no
+   * realtime frame for it and the app is not registered while it sits idle.
+   *
+   * The order matters: `beginOffer` starts the SIP registration, and only then is
+   * the call presented. The cloud dials a moment later, so the invite lands on a
+   * device that is ready to receive it.
+   */
+  useEffect(() => {
+    if (accessToken === null) {
+      return undefined;
+    }
+
+    const unsubscribe = subscribeToForegroundMessages((data) => {
+      if (!isDirectRingPushPayload(data)) {
+        return;
+      }
+
+      const factory = createCallManagerRef.current;
+      if (!factory) {
+        return;
+      }
+
+      const offer = toDirectRingOffer(data);
+      factory(accessToken).beginOffer(offer);
+      void coordinatorRef.current?.presentOffer(offer);
+    });
+
+    return unsubscribe;
+  }, [accessToken]);
 
   const exceptionPort = useMemo<ExceptionMirrorPort>(
     () => ({ activate: mirrorActivation, cancel: mirrorCancel }),

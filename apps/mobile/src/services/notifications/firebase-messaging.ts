@@ -1,6 +1,7 @@
 import {
   getMessaging,
   getToken,
+  onMessage,
   onTokenRefresh,
   setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
@@ -82,5 +83,20 @@ export function registerBackgroundTakeoverHandler(launcher: TakeoverScreenLaunch
   const handle = createTakeoverIntentHandler(launcher);
   setBackgroundMessageHandler(messaging, async (message) => {
     await handle(message as RemoteMessageLike);
+  });
+}
+
+/**
+ * Subscribes to messages that arrive while the app is in the foreground.
+ *
+ * Spec 017 RF-2 needs this because a direct-ring call has no realtime frame: the
+ * push is the only wake-up, and a foregrounded app receives it here rather than
+ * through the background handler. Returns the unsubscribe function.
+ */
+export function subscribeToForegroundMessages(
+  handler: (data: Record<string, unknown>) => void,
+): () => void {
+  return onMessage(messaging, (message) => {
+    handler((message?.data ?? {}) as Record<string, unknown>);
   });
 }

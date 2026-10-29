@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { DirectRingPushPayload } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ActiveCallService } from './active-call.service';
@@ -13,6 +15,30 @@ export interface RingingDirectCall {
   callerNumber: string;
   startedAt: string;
 }
+
+/**
+ * Spec 017 RF-2: wakes the app so it registers before the direct-ring dial.
+ *
+ * A SIP leg can only reach a registered endpoint, and the app is not registered
+ * while it is idle, so the announcement is not optional — it is what makes the
+ * dial land at all.
+ */
+export interface DirectRingPushPort {
+  dispatchDirectRing(userId: number, payload: DirectRingPushPayload): Promise<boolean>;
+}
+
+export const DIRECT_RING_PUSH_PORT = Symbol('DIRECT_RING_PUSH_PORT');
+
+/**
+ * How long the cloud waits between the wake-up push and the dial.
+ *
+ * Long enough for a cold app to fetch a credential and complete the WebSocket
+ * handshake, short enough that the caller does not notice: they are already
+ * hearing ringback. Configuration rather than a constant, because a slow device
+ * with a cold JS runtime is an operational reality, not a bug.
+ */
+export const DIRECT_RING_REGISTER_DELAY_ENV = 'DIRECT_RING_REGISTER_DELAY_MS';
+export const DEFAULT_REGISTER_DELAY_MS = 1_500;
 
 /**
  * Spec 017 RF-1, RF-4, RF-5, RF-8, RF-12: direct reception at signalling.
@@ -62,6 +88,8 @@ export class DirectReceptionService {
     private readonly activeCall: ActiveCallService,
     private readonly voicemail: VoicemailService,
     private readonly prisma: PrismaService,
+    @Inject(DIRECT_RING_PUSH_PORT) private readonly push: DirectRingPushPort,
+    private readonly config: ConfigService,
   ) {}
 
   get ringingCount(): number {
@@ -111,6 +139,12 @@ export class DirectReceptionService {
     this.ringingUsers.add(userId);
 
     try {
+      // Spec 017 RF-2: announce the call before dialling. The device cannot receive
+      // the leg while it is idle, so the push is what makes the dial land; a push
+      // failure is not fatal, it just means this call will end in the mailbox.
+      await this.announce(callControlId, userId, callId);
+      await this.waitForRegistration();
+
       const result = await this.deviceSipBridge.bridgeCallerToUserDevice(
         callControlId,
         userId,
@@ -213,6 +247,82 @@ export class DirectReceptionService {
         `Direct decline failed for ${callerCallControlId}: ${(error as Error).message}`,
       );
       return 'not_found';
+    }
+  }
+
+  /**
+   * Spec 017 RF-2: tell the device a call is about to ring it.
+   *
+   * The payload carries the caller's number because the SIP invite cannot: its
+   * remote number is the user's own virtual number.
+   */
+  private async announce(callControlId: string, userId: number, callId: number): Promise<void> {
+    try {
+      const call = await this.prisma.call.findUnique({
+        where: { call_id: callId },
+        select: { origin_number: true, started_at: true },
+      });
+      if (!call) {
+        return;
+      }
+
+      const payload: DirectRingPushPayload = {
+        type: 'direct_call_ringing',
+        callControlId,
+        callerNumber: call.origin_number,
+        startedAtMs: call.started_at.getTime(),
+      };
+      const announced = await this.push.dispatchDirectRing(userId, payload);
+      if (!announced) {
+        this.logger.warn(
+          `Direct call ${callControlId}: the device was not reachable to announce it; dialling anyway.`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Direct call ${callControlId}: announcement failed (${(error as Error).message}); dialling anyway.`,
+      );
+    }
+  }
+
+  /** Waits the configured window for the app to finish registering. */
+  private async waitForRegistration(): Promise<void> {
+    const configured = Number(this.config.get<string>(DIRECT_RING_REGISTER_DELAY_ENV));
+    const delay = Number.isFinite(configured) && configured >= 0
+      ? configured
+      : DEFAULT_REGISTER_DELAY_MS;
+    if (delay === 0) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, delay);
+      timer.unref?.();
+    });
+  }
+
+  /**
+   * Spec 017 RF-5: the device accepted a call that was ringing directly.
+   *
+   * There is no offer to settle, and the bridge is already under way — answering
+   * the invite produces the `call.answered` the bridge waits for. This only records
+   * the verdict, so the accept the user already made is not answered with a 404.
+   */
+  async acceptRinging(callerCallControlId: string, userId: number): Promise<boolean> {
+    try {
+      const call = await this.prisma.call.findFirst({
+        where: { telnyx_call_control_id: callerCallControlId, user_id: userId },
+        select: { call_id: true },
+      });
+      if (!call) {
+        return false;
+      }
+      await this.activeCall.markAnswered(callerCallControlId).catch(() => undefined);
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `Direct accept failed for ${callerCallControlId}: ${(error as Error).message}`,
+      );
+      return false;
     }
   }
 

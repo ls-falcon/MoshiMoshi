@@ -9,7 +9,7 @@ import {
   type FcmMessagingClient,
 } from './fcm-takeover-push.service';
 import type { TakeoverPushPayload } from './takeover-notification.service';
-import type { VoicemailPushPayload } from '@moshimoshi/shared';
+import type { DirectRingPushPayload, VoicemailPushPayload } from '@moshimoshi/shared';
 
 /**
  * Spec 008 RF-1: the Firebase Admin SDK adapter for the background push channel.
@@ -53,7 +53,7 @@ export class FirebaseAdminMessagingClient implements FcmMessagingClient {
 
   async send(
     fcmToken: string,
-    payload: TakeoverPushPayload | VoicemailPushPayload,
+    payload: TakeoverPushPayload | VoicemailPushPayload | DirectRingPushPayload,
   ): Promise<void> {
     try {
       await getMessaging(this.resolveApp()).send(this.toMessage(fcmToken, payload));
@@ -95,12 +95,14 @@ export class FirebaseAdminMessagingClient implements FcmMessagingClient {
 
   private toMessage(
     fcmToken: string,
-    payload: TakeoverPushPayload | VoicemailPushPayload,
+    payload: TakeoverPushPayload | VoicemailPushPayload | DirectRingPushPayload,
   ): Message {
     const android =
       'data' in payload
         ? payload.android
-        : { priority: 'high' as const, ttl: 0 };
+        : payload.type === 'direct_call_ringing'
+          ? { priority: 'high' as const, ttl: 30 }
+          : { priority: 'high' as const, ttl: 0 };
     return {
       token: fcmToken,
       data: buildFcmData(payload),

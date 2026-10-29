@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
-import type { VoicemailPushPayload } from '@moshimoshi/shared';
+import type { DirectRingPushPayload, VoicemailPushPayload } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
 import type {
@@ -32,7 +32,7 @@ import type {
 export interface FcmMessagingClient {
   send(
     fcmToken: string,
-    payload: TakeoverPushPayload | VoicemailPushPayload,
+    payload: TakeoverPushPayload | VoicemailPushPayload | DirectRingPushPayload,
   ): Promise<void>;
 }
 
@@ -62,7 +62,7 @@ export class UnregisteredFcmTokenError extends Error {
  * notion of types.
  */
 export function buildFcmData(
-  payload: TakeoverPushPayload | VoicemailPushPayload,
+  payload: TakeoverPushPayload | VoicemailPushPayload | DirectRingPushPayload,
 ): Record<string, string> {
   if ('data' in payload) {
     return {
@@ -72,6 +72,14 @@ export function buildFcmData(
       startedAtMs: String(payload.data.startedAtMs),
       deadlineAt: String(payload.data.deadlineAt),
       actions: JSON.stringify(payload.data.actions),
+    };
+  }
+  if (payload.type === 'direct_call_ringing') {
+    return {
+      type: payload.type,
+      callControlId: payload.callControlId,
+      callerNumber: payload.callerNumber,
+      startedAtMs: String(payload.startedAtMs),
     };
   }
   return {
@@ -95,30 +103,7 @@ export class FcmTakeoverPushService implements TakeoverPushPort {
     userId: number,
     payload: TakeoverPushPayload,
   ): Promise<boolean> {
-    const user = await this.prisma.user.findFirst({
-      where: { user_id: userId },
-      select: { fcm_token: true },
-    });
-
-    const token = user?.fcm_token;
-    if (!token) {
-      // RF-16: a user who never registered a device is unreachable, not an error.
-      this.logger.debug(`No FCM token for user ${userId}; takeover push undeliverable.`);
-      return false;
-    }
-
-    try {
-      await this.messaging.send(token, payload);
-      return true;
-    } catch (error) {
-      if (error instanceof UnregisteredFcmTokenError) {
-        await this.clearStaleToken(userId, token);
-      }
-      this.logger.warn(
-        `FCM push failed for user ${userId}: ${(error as Error).message}`,
-      );
-      return false;
-    }
+    return this.dispatch(userId, payload, 'Takeover');
   }
 
   /**
@@ -129,6 +114,32 @@ export class FcmTakeoverPushService implements TakeoverPushPort {
     userId: number,
     payload: VoicemailPushPayload,
   ): Promise<boolean> {
+    return this.dispatch(userId, payload, 'Voicemail');
+  }
+
+  /**
+   * Spec 017 RF-2: wake the app so it registers before the direct-ring dial.
+   *
+   * Same token lookup and stale-token handling as the other pushes. A failure is
+   * reported, not thrown: the dial still happens, and a device that never
+   * registered simply ends in the mailbox.
+   */
+  async dispatchDirectRing(
+    userId: number,
+    payload: DirectRingPushPayload,
+  ): Promise<boolean> {
+    return this.dispatch(userId, payload, 'Direct-ring');
+  }
+
+  /**
+   * The one send path: resolve the token, send, and treat an unregistered token
+   * as permanent. `label` only shapes the log line.
+   */
+  private async dispatch(
+    userId: number,
+    payload: TakeoverPushPayload | VoicemailPushPayload | DirectRingPushPayload,
+    label: string,
+  ): Promise<boolean> {
     const user = await this.prisma.user.findFirst({
       where: { user_id: userId },
       select: { fcm_token: true },
@@ -136,7 +147,7 @@ export class FcmTakeoverPushService implements TakeoverPushPort {
 
     const token = user?.fcm_token;
     if (!token) {
-      this.logger.debug(`No FCM token for user ${userId}; voicemail push undeliverable.`);
+      this.logger.debug(`No FCM token for user ${userId}; ${label} push undeliverable.`);
       return false;
     }
 
@@ -147,9 +158,7 @@ export class FcmTakeoverPushService implements TakeoverPushPort {
       if (error instanceof UnregisteredFcmTokenError) {
         await this.clearStaleToken(userId, token);
       }
-      this.logger.warn(
-        `Voicemail push failed for user ${userId}: ${(error as Error).message}`,
-      );
+      this.logger.warn(`${label} push failed for user ${userId}: ${(error as Error).message}`);
       return false;
     }
   }

@@ -71,8 +71,11 @@ export {
   hashListedNumber,
 } from './lists/hash';
 
-/** Spec 020: the temporary "expecting a call" exception. */
-export {
+/** Spec 017 RF-2: the wake-up push that precedes a direct-ring dial. */
+export { DIRECT_RING_PUSH_TYPE, isDirectRingPushPayload } from './call/direct-ring';
+export type { DirectRingPushPayload } from './call/direct-ring';
+
+/** Spec 020: the temporary "expecting a call" exception. */export {
   EXCEPTION_DURATION_MINUTES,
   EXCEPTION_LABELS,
   MINUTE_MS,
