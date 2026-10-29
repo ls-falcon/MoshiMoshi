@@ -266,13 +266,15 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
 - [ ] **The temporary exception is not consulted on the native path.** `local-call-decision.ts`
       encodes the precedence (whitelist, blacklist, exception, prefix) and is tested, but nothing
       calls it: the offer path only uses the window to decide how the surface is presented.
-- [x] **Spec 017 direct ring implemented for a foregrounded app.** The cloud announces the call by
-      push (`direct_call_ringing`), waits `DIRECT_RING_REGISTER_DELAY_MS` (1500 ms), then dials the
-      device leg; the device registers from the push, presents the call and accepts through the
-      existing flow. Accept and decline both work without an offer.
-- [ ] **A backgrounded app still does not ring for a direct call.** The push reaches the native
-      receiver, but registration is a JS operation, so the mailbox takes over. Fixing it means
-      running registration from the headless JS task, which is the next piece of Spec 017 Task 2.
+- [x] **Spec 017 direct ring implemented, foreground and background.** The cloud announces the call
+      by push (`direct_call_ringing`), waits `DIRECT_RING_REGISTER_DELAY_MS` (1500 ms), then dials
+      the device leg. In the foreground the app registers, presents and accepts through the existing
+      flow; with the app backgrounded or locked the native receiver draws the call screen and the
+      headless task registers for the ring window (35 s), reporting the accept or decline.
+- [ ] **A backgrounded ring depends on the headless task surviving.** If an OEM battery manager
+      kills the task before the user answers, the SIP leg is dropped while the native screen is still
+      ringing; answering then reports a failed connect. The mailbox covers the caller, but the user
+      sees a dead ring. A foreground service during the ring window is the robust fix.
 - [ ] **Spec 007's screen is not mounted in `AppNavigator`.** Neither is
       `BlockedPrefixesScreen` nor `CallHistoryScreen`'s route beyond what Spec 004
       added. The features are implemented and tested but not reachable in the app.

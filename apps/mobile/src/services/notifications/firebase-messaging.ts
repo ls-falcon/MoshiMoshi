@@ -9,9 +9,13 @@ import { PermissionsAndroid, type Permission } from 'react-native';
 
 import {
   createTakeoverIntentHandler,
+  toDirectRingOffer,
   type RemoteMessageLike,
   type TakeoverScreenLauncher,
 } from '../../modules/telecom/call-intent';
+import { isDirectRingPushPayload } from '@moshimoshi/shared';
+import type { DirectRingBackgroundDeps } from '../telephony/background-direct-ring';
+import { runBackgroundDirectRing } from '../telephony/background-direct-ring';
 import type { FcmMessagingPort } from './device-token.service';
 
 /**
@@ -79,9 +83,22 @@ export function createLoggingTakeoverLauncher(): TakeoverScreenLauncher {
  * only fires for messages that arrive while the app is backgrounded, and it has
  * to be attached early enough for the first one not to be dropped.
  */
-export function registerBackgroundTakeoverHandler(launcher: TakeoverScreenLauncher): void {
+export function registerBackgroundTakeoverHandler(
+  launcher: TakeoverScreenLauncher,
+  directRing?: DirectRingBackgroundDeps,
+): void {
   const handle = createTakeoverIntentHandler(launcher);
   setBackgroundMessageHandler(messaging, async (message) => {
+    const data = (message as RemoteMessageLike)?.data ?? {};
+
+    // Spec 017 RF-2: a direct-ring call has no realtime frame, so the background
+    // push is the only wake-up. The native receiver has already drawn the call
+    // screen; this keeps the SIP registration alive long enough for the dial.
+    if (directRing !== undefined && isDirectRingPushPayload(data)) {
+      await runBackgroundDirectRing(toDirectRingOffer(data), directRing);
+      return;
+    }
+
     await handle(message as RemoteMessageLike);
   });
 }

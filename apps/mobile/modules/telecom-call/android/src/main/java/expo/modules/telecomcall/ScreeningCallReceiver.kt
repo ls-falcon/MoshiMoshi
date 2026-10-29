@@ -19,6 +19,11 @@ import android.util.Log
  * voicemail. It is announced here for the same reason — a data-only message shows
  * nothing on its own, and the app may not be running to draw it.
  *
+ * Spec 017 adds a third: `direct_call_ringing`, the wake-up that precedes the
+ * cloud dialling a whitelisted call. It is presented exactly like a takeover, and
+ * for the same reason — the ring must not wait for JS. What JS does in that case is
+ * register the SIP identity, not draw the screen.
+ *
  * It deliberately does **not** replace the React Native Firebase messaging
  * service: that service owns token rotation and the JS `onMessage` path, and
  * replacing it would stop `onTokenRefresh` from reaching the app. Both paths
@@ -45,6 +50,7 @@ class ScreeningCallReceiver : BroadcastReceiver() {
     val extras = intent.extras ?: return
     when (extras.getString("type")) {
       "active_call_takeover" -> presentCall(context, extras)
+      "direct_call_ringing" -> presentCall(context, extras)
       "voicemail_ready" -> presentVoicemail(context, extras)
       else -> return
     }

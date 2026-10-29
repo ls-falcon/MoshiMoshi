@@ -67,9 +67,8 @@ Tasks 1, 2 and 3 can be built in parallel; Task 4 coordinates them.
   the call first (`direct_call_ringing`, `DIRECT_RING_REGISTER_DELAY_MS`, default 1500 ms) and dials
   afterwards. The device registers from the push and presents the call; `GET /calls/ringing/:id`
   supplies the caller's number because the invite only knows the device leg.
-  **Still open**: the app handles the wake-up push in the foreground only. With the
-  app backgrounded the push reaches the native receiver, but the registration the dial depends on is
-  a JS operation, so a backgrounded device still ends in the mailbox.
+  **Still open**: a backgrounded ring depends on the headless task surviving the OEM battery
+  manager; if it is killed before the answer, the leg drops while the native screen still rings.
 
 ### Task 2: Native ringing and answer-on-accept on the device (done)
 - **Covers**: RF-2, RF-3, RF-5, RF-6, RF-13, RF-15, RF-18, RF-19
