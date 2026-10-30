@@ -336,6 +336,64 @@ describe('Spec 009 answer offer (e2e)', () => {
     });
   });
 
+  describe('carrier deepfake verdict (Spec 006)', () => {
+    it('hangs up and records ROBOCALL_BLOCKED on a confident fake', async () => {
+      await postWebhook({
+        data: {
+          event_type: 'call.initiated',
+          occurred_at: new Date().toISOString(),
+          payload: {
+            call_control_id: CALL_CONTROL_ID,
+            from: ORIGIN_NUMBER,
+            to: VIRTUAL_NUMBER,
+          },
+        },
+      });
+
+      await postWebhook({
+        data: {
+          event_type: 'call.deepfake_detection.result',
+          occurred_at: new Date().toISOString(),
+          payload: {
+            call_control_id: CALL_CONTROL_ID,
+            result: 'fake',
+            score: 0.91,
+            consistency: 96,
+          },
+        },
+      });
+
+      expect(callControl.hangups).toContain(CALL_CONTROL_ID);
+      expect(callRecord()?.final_status).toBe('ROBOCALL_BLOCKED');
+      expect(callRecord()?.robocall_confidence).toBe(0.91);
+    });
+
+    it('never ends the call on a detection error', async () => {
+      await postWebhook({
+        data: {
+          event_type: 'call.initiated',
+          occurred_at: new Date().toISOString(),
+          payload: {
+            call_control_id: CALL_CONTROL_ID,
+            from: ORIGIN_NUMBER,
+            to: VIRTUAL_NUMBER,
+          },
+        },
+      });
+
+      await postWebhook({
+        data: {
+          event_type: 'call.deepfake_detection.error',
+          occurred_at: new Date().toISOString(),
+          payload: { call_control_id: CALL_CONTROL_ID, error_message: 'detection_timeout' },
+        },
+      });
+
+      expect(callControl.hangups).not.toContain(CALL_CONTROL_ID);
+      expect(callRecord()?.final_status).not.toBe('ROBOCALL_BLOCKED');
+    });
+  });
+
   describe('screening answer (Spec 018)', () => {
     it('answers without a hold tone: the assistant speaks first', async () => {
       process.env[RINGBACK_TONE_ENV] = 'https://media.example.test/ringback.wav';

@@ -178,3 +178,5 @@ Remaining:
   snapshot beyond the defaults, so the local restore is a delete and the backend remains the
   authority for the profile itself.
 - The 60-second restore job and the whole flow are unverified on a real device and account.
+
+- Specs 005/006 superseded (2026-10-29): BASIC_SCREENING now always runs the assistant, so the 'assistant disabled, ring directly' fallback is deleted - there is no acoustic path left to fall back to. DIRECT_RING is unchanged.

@@ -254,3 +254,5 @@ Every RF is claimed.
 - RF-18 persistence: `Screening` model (1:1 with `Call`, `tts_user_response`, `full_transcript`, `name_match`) added with migration `20261027000000_add_screening`; the assistant upserts it on every fragment and flushes on name comparison, hangup and phantom silence.
 - Remaining: on-device verification of the live transcript and the real Telnyx
   TTS/STT round trip (Task 6 manual check).
+
+- Specs 005/006 superseded (2026-10-29): the assistant is now unconditional (the ASSISTANT_SCREENING_ENABLED gate is gone) and the offer additionally carries the carrier's deepfake verdict once it arrives. The 1.5 s transcript budget, the 5 s answer window and the 10 s phantom window are unchanged - the last two are now the only silence handling in the system.

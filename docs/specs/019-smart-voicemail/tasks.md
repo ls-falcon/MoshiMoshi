@@ -188,3 +188,5 @@ Remaining:
   hands the message id back through `consumeLaunchVoicemail`. This needs `expo prebuild` and a
   native rebuild, and is unverified on a device.
 - Carrier recording availability, download and delete remain unverified on a real call.
+
+- Specs 005/006 superseded (2026-10-29): the mailbox is unaffected - it never used the removed media pipeline. Recording stays server-side (ecord_start), the greeting remains an operator asset, and nothing about the audio module removal changes RF-5, RF-7 or RF-10.

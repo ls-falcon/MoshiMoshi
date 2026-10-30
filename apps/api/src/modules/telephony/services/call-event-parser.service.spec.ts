@@ -234,6 +234,61 @@ describe('CallEventParserService (Spec 004 RF-3, RF-4)', () => {
       });
     });
 
+    it('parses a deepfake verdict (Spec 006)', () => {
+      const parsed = service.parse({
+        data: {
+          event_type: 'call.deepfake_detection.result',
+          payload: {
+            call_control_id: 'v3:a',
+            result: 'fake',
+            score: 0.87,
+            consistency: 94.5,
+          },
+        },
+      });
+
+      expect(parsed.supported).toBe(true);
+      expect(parsed.deepfake).toEqual({
+        result: 'fake',
+        score: 0.87,
+        consistency: 94.5,
+        errorMessage: null,
+      });
+    });
+
+    it('parses a deepfake silence timeout with null score and consistency', () => {
+      const parsed = service.parse({
+        data: {
+          event_type: 'call.deepfake_detection.result',
+          payload: { call_control_id: 'v3:a', result: 'silence_timeout' },
+        },
+      });
+
+      expect(parsed.deepfake).toEqual({
+        result: 'silence_timeout',
+        score: null,
+        consistency: null,
+        errorMessage: null,
+      });
+    });
+
+    it('parses a detection error as a diagnostic, not a verdict (Spec 006 RF-7)', () => {
+      const parsed = service.parse({
+        data: {
+          event_type: 'call.deepfake_detection.error',
+          payload: { call_control_id: 'v3:a', error_message: 'detection_timeout' },
+        },
+      });
+
+      expect(parsed.supported).toBe(true);
+      expect(parsed.deepfake).toEqual({
+        result: null,
+        score: null,
+        consistency: null,
+        errorMessage: 'detection_timeout',
+      });
+    });
+
     it('tolerates a payload with no start_time by falling back to occurred_at (RF-3)', () => {
       const parsed = service.parse({
         data: {
