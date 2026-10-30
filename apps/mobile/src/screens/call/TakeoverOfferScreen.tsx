@@ -6,6 +6,7 @@ import {
   CARRIER_LABELS,
   NAME_MATCH_LABELS,
   RISK_LEVEL_LABELS,
+  deepfakeLabel,
 } from '@moshimoshi/shared';
 
 import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
@@ -88,6 +89,17 @@ export function TakeoverOfferScreen({
           }`}
         >
           {NAME_MATCH_LABELS[offer.nameMatch]}
+        </Text>
+      ) : null}
+
+      {offer.deepfake ? (
+        <Text
+          testID="screening-deepfake"
+          className={`mt-4 text-sm font-semibold ${
+            offer.deepfake.result === 'fake' ? 'text-[#b42318]' : 'text-[#5b6472]'
+          }`}
+        >
+          {deepfakeLabel(offer.deepfake)}
         </Text>
       ) : null}
 

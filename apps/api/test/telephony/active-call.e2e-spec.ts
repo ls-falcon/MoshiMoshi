@@ -16,7 +16,6 @@ import {
   CallComfortAudioService,
   RINGBACK_TONE_ENV,
 } from '../../src/modules/telephony/services/call-comfort-audio.service';
-import { CallStreamingService } from '../../src/modules/telephony/services/call-streaming.service';
 import {
   BuildTakeoverPushPayload,
   TakeoverNotificationService,
@@ -24,7 +23,6 @@ import {
 import { DeviceSipBridgeService } from '../../src/modules/telephony/services/device-sip-bridge.service';
 import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx-webrtc.service';
 import { RealtimeServer } from '../../src/modules/telephony/realtime.server';
-import { SilenceDetectionService } from '../../src/modules/audio/services/silence-detection.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 
@@ -152,8 +150,6 @@ describe('Spec 008 active call controls (e2e)', () => {
   });
 
   afterEach(async () => {
-    await app.get(CallStreamingService).disposeAll();
-    await app.get(SilenceDetectionService).disposeAll();
     await app.close();
   });
 

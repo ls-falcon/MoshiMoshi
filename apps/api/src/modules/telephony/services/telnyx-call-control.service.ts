@@ -1,10 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { MEDIA_STREAM_TOKEN_ENV } from '../media-stream.constants';
-
 /** Telnyx Call Control reject causes used by the routing guard. */
 export type RejectCause = 'USER_BUSY' | 'CALL_REJECTED';
+
+/**
+ * Spec 006 RF-2: how the carrier's deepfake classifier is requested.
+ *
+ * `timeout` bounds how long the classifier waits for a verdict; `rtp_timeout`
+ * bounds how long it waits for audio at all. Both are inside the vendor's allowed
+ * ranges and chosen so a silent call is declared `silence_timeout` at 15 s, after
+ * the assistant's own 10 s phantom window has already had its chance.
+ */
+export const DEEPFAKE_DETECTION_TIMEOUT_SECONDS = 15;
+export const DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS = 30;
 
 /**
  * Spec 004 RF-8, RF-11 and Spec 005 RF-1, RF-3: the outbound half of call control.
@@ -47,44 +56,36 @@ export class TelnyxCallControlService {
    *
    * @returns true when Telnyx accepted the command, false on any failure.
    */
-  async answerCall(callControlId: string): Promise<boolean> {
-    return this.postAction(callControlId, 'answer', {});
-  }
-
-  /**
-   * Spec 005 RF-1: `POST /v2/calls/{call_control_id}/actions/streaming_start`.
-   *
-   * Telnyx connects back to `streamUrl` over WebSocket and pushes media there,
-   * so the URL must be reachable from the public internet. The socket is
-   * authenticated with a shared secret (`stream_auth_token`), not by the call
-   * control id: the id is visible in call events, and the media URL is public.
-   *
-   * `stream_track` is inbound only. Media streaming is a passive fork, so it does
-   * not need to carry audio towards Telnyx to keep the call alive, and requesting
-   * the outbound leg would mix our own (currently silent) playback into the audio
-   * the silence gate scores.
-   *
-   * `stream_codec: 'L16'` is requested as a preference, not a guarantee. Telnyx
-   * only transcodes inbound streaming between PCMU and PCMA, so an inbound PSTN
-   * call (always G.711) is streamed in its own codec and this request is a
-   * no-op. The transport decodes whatever actually arrives (see
-   * `decodeMediaFrame`), so the DSP is handed 16-bit PCM either way.
-   *
-   * @returns true when Telnyx accepted the command, false on any failure.
-   */
-  async startStreaming(callControlId: string, streamUrl: string): Promise<boolean> {
-    const body: Record<string, unknown> = {
-      stream_url: streamUrl,
-      stream_track: 'inbound_track',
-      stream_codec: 'L16',
-    };
-
-    const authToken = this.configService.get<string>(MEDIA_STREAM_TOKEN_ENV);
-    if (authToken) {
-      body.stream_auth_token = authToken;
+  async answerCall(
+    callControlId: string,
+    options: { deepfakeDetection?: boolean } = {},
+  ): Promise<boolean> {
+    if (options.deepfakeDetection !== true) {
+      return this.postAction(callControlId, 'answer', {});
     }
 
-    return this.postAction(callControlId, 'streaming_start', body);
+    const body = {
+      deepfake_detection: {
+        enabled: true,
+        // Spec 005 RF-11: the vendor's silence verdict must not race the
+        // assistant's own 10 s phantom window by more than necessary.
+        timeout: DEEPFAKE_DETECTION_TIMEOUT_SECONDS,
+        rtp_timeout: DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS,
+      },
+    };
+
+    const answered = await this.postAction(callControlId, 'answer', body);
+    if (answered) {
+      return true;
+    }
+
+    // Spec 006 RF-8: a rejected parameter must never stop a call from being
+    // answered. The retry is deliberately loud: it means the account or the API
+    // does not accept deepfake detection, and every call is now going without it.
+    this.logger.error(
+      `Answer with deepfake detection was rejected for ${callControlId}; retrying without it.`,
+    );
+    return this.postAction(callControlId, 'answer', {});
   }
 
   /**
@@ -129,7 +130,7 @@ export class TelnyxCallControlService {
    * Spec 008 RF-3: `POST /v2/calls/{call_control_id}/actions/bridge`.
    *
    * Bridges two existing legs. The path parameter is the leg bridged **into**; the
-   * body names the other leg. Both are `call_control_id` values — Telnyx does not
+   * body names the other leg. Both are `call_control_id` values  - ETelnyx does not
    * take a SIP address here, so `otherLegId` is the WebRTC leg id the device
    * reported, not a configured destination.
    */
@@ -140,7 +141,7 @@ export class TelnyxCallControlService {
   }
 
   /**
-   * Spec 014 (backend-dialled device leg): `POST /v2/calls` — a dial, not a bridge.
+   * Spec 014 (backend-dialled device leg): `POST /v2/calls`  - Ea dial, not a bridge.
    *
    * The backend places the device's leg itself: `to` is the user's own WebRTC
    * SIP identity (`sip:<gencred>@sip.telnyx.com`), the same INVITE a client

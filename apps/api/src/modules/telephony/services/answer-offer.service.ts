@@ -1,8 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 
 import { PrismaService } from '../../../prisma/prisma.service';
-import type { ScreeningHandoffPort } from '../../audio/services/robocall-detection.ports';
-import type { ScreeningHandoff } from '../../audio/services/robocall-detection.ports';
 import { ActiveCallService, CALLER_HANGUP_STATUS } from './active-call.service';
 import { CallComfortAudioService } from './call-comfort-audio.service';
 import {
@@ -13,10 +11,31 @@ import { DeviceSipBridgeService } from './device-sip-bridge.service';
 import type { DeviceBridgeFailureReason } from './device-sip-bridge.service';
 import { TERMINAL_CALL_STATUSES } from './inbound-call.service';
 import { TelnyxCallControlService } from './telnyx-call-control.service';
-import { CallStreamingService } from './call-streaming.service';
 import { CallerIdentityService } from '../../identity/identity.service';
 import { TakeoverNotificationService } from './takeover-notification.service';
 import { VoicemailService } from './voicemail.service';
+
+/**
+ * Spec 018: what the assistant hands over when it decides the user should be
+ * offered the call.
+ *
+ * Specs 005/006 removed the acoustic pipeline that used to produce this, so the
+ * reason is now the assistant's own trigger rather than a classification verdict,
+ * and no audio frames travel with it.
+ */
+export interface ScreeningHandoff {
+  callControlId: string;
+  userId: number;
+  /** Why the offer was raised, for logs and the history. */
+  reason: 'assistant_completed';
+  /** Spec 018: the assistant's advisory name comparison, forwarded to the offer. */
+  nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
+}
+
+/** The port the assistant uses to hand a screened call to the human. */
+export interface ScreeningHandoffPort {
+  beginScreening(handoff: ScreeningHandoff): Promise<void>;
+}
 
 /**
  * Spec 009 RF-2 through RF-16, RF-27: the human-in-the-loop answer path.
@@ -72,9 +91,6 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     private readonly activeCall: ActiveCallService,
     private readonly callControl: TelnyxCallControlService,
     private readonly prisma: PrismaService,
-    @Optional()
-    @Inject(CallStreamingService)
-    private readonly streaming: CallStreamingService | null = null,
     @Optional()
     @Inject(CallerIdentityService)
     private readonly identity: CallerIdentityService | null = null,
@@ -171,9 +187,6 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     // Spec 018: the assistant and its transcript end when the user takes over.
     await this.callControl.stopTranscription(callControlId).catch(() => undefined);
 
-    // Stop the media stream before bridging so the carrier leg is clean.
-    await this.streaming?.endSession(callControlId, 'hangup');
-
     const bridged = await this.deviceSipBridge.bridgeCallerToUserDevice(
       callControlId,
       userId,
@@ -222,7 +235,6 @@ export class AnswerOfferService implements ScreeningHandoffPort {
 
     await this.comfortAudio.stopRingback(callControlId);
     await this.callControl.stopTranscription(callControlId).catch(() => undefined);
-    await this.streaming?.endSession(callControlId, 'hangup');
 
     const call = await this.findCall(callControlId);
     if (!call) {

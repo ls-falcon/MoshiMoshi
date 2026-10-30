@@ -11,7 +11,7 @@ import { AnswerOfferService } from './services/answer-offer.service';
 import { AssistantScreeningService } from './services/assistant-screening.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallEventParserService } from './services/call-event-parser.service';
-import { CallStreamingService } from './services/call-streaming.service';
+import { DeepfakeScreeningService } from './services/deepfake-screening.service';
 import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
 import { DirectReceptionService } from './services/direct-reception.service';
 import { InboundCallService } from './services/inbound-call.service';
@@ -22,23 +22,6 @@ export interface CallControlAcknowledgement {
   received: boolean;
   outcome: 'processed' | 'ignored' | 'error';
 }
-
-/**
- * Temporary manual-testing switch, off by default.
- *
- * When `true`, a non-blocked inbound call is answered and offered to the device
- * immediately, without starting the media stream. The silence gate is armed by
- * the stream start (`CallStreamingService.answerAndStream` emits
- * `CALL_STREAM_STARTED_EVENT`), and the offer is only dispatched by the audio
- * pipeline (silence gate → robocall → `AnswerOfferService`). Starting no stream
- * therefore disables VAD entirely and removes the silence hangup, while still
- * letting the phone ring through the real realtime/FCM offer path.
- *
- * This exists so the device reception/answer flow can be tested without a
- * caller having to speak. It bypasses Spec 005/006 and must not be enabled in a
- * real deployment. The e2e suite forces it off (`test/support/test-env.ts`).
- */
-export const SCREENING_BYPASS_VAD_ENV = 'SCREENING_BYPASS_VAD';
 
 /**
  * Spec 004 RF-3, RF-6, RF-7, RF-14, RF-16.
@@ -58,7 +41,6 @@ export class TelephonyWebhookController {
   constructor(
     private readonly parser: CallEventParserService,
     private readonly inboundCallService: InboundCallService,
-    private readonly callStreaming: CallStreamingService,
     private readonly prefixFilter: SignalingPrefixFilterService,
     private readonly personalListFilter: PersonalListSignalingFilterService,
     private readonly exceptions: TemporaryExceptionService,
@@ -66,6 +48,7 @@ export class TelephonyWebhookController {
     private readonly comfortAudio: CallComfortAudioService,
     private readonly answerOffer: AnswerOfferService,
     private readonly assistantScreening: AssistantScreeningService,
+    private readonly deepfake: DeepfakeScreeningService,
     private readonly voicemail: VoicemailService,
     private readonly deviceSipBridge: DeviceSipBridgeService,
     private readonly directReception: DirectReceptionService,
@@ -224,11 +207,13 @@ export class TelephonyWebhookController {
           }
 
           // Spec 020 RF-4: basic screening runs the assistant but never blocks; the
-          // user still decides. Without the assistant there is no non-blocking
-          // screening to run, so the call rings directly — the only path that keeps
-          // the "never block" promise.
-          if (exceptionMode === 'BASIC_SCREENING' && this.assistantScreeningEnabled()) {
-            const answered = await this.callControl.answerCall(event.callControlId);
+          // user still decides. Since Specs 005/006 were superseded the assistant is
+          // unconditional, so there is no "without the assistant" path to fall back
+          // to here.
+          if (exceptionMode === 'BASIC_SCREENING') {
+            const answered = await this.callControl.answerCall(event.callControlId, {
+              deepfakeDetection: this.deepfakeEnabled(),
+            });
             if (!answered) {
               break;
             }
@@ -241,67 +226,25 @@ export class TelephonyWebhookController {
             break;
           }
 
-          if (exceptionMode === 'BASIC_SCREENING') {
-            this.logger.warn(
-              `Exception BASIC_SCREENING for ${event.callControlId} with the assistant disabled; ringing directly.`,
-            );
-            const answered = await this.callControl.answerCall(event.callControlId);
-            if (!answered) {
-              break;
-            }
-            await this.comfortAudio.playRingbackTone(event.callControlId);
-            break;
-          }
-
           // Spec 018: the assistant answers first, asks the recipient's name,
-          // and only then notifies the user. This replaces the acoustic hand-off
-          // when enabled, so the human-takeover offer is not also dispatched.
-          if (this.assistantScreeningEnabled()) {
-            const answered = await this.callControl.answerCall(event.callControlId);
-            if (!answered) {
-              break;
-            }
-            await this.assistantScreening.start(
-              event.callControlId,
-              ingested.call.user_id,
-              ingested.call.call_id,
-            );
-            break;
-          }
-
-          // Manual-testing bypass: answer and offer without starting the media
-          // stream, so no VAD gate exists and silence cannot end the call. The
-          // ringback still plays and the offer goes out over the real channels,
-          // which is exactly what the device reception test needs.
-          if (this.vadBypassed()) {
-            const answered = await this.callControl.answerCall(event.callControlId);
-            if (!answered) {
-              break;
-            }
-            await this.comfortAudio.playRingbackTone(event.callControlId);
-            await this.answerOffer.beginScreening({
-              callControlId: event.callControlId,
-              userId: ingested.call.user_id,
-              // Placeholder: `beginScreening` does not read this field; there is
-              // no acoustic stage in bypass mode to supply a real reason.
-              reason: 'analysis_window_elapsed',
-              audioFrames: [],
-            });
-            break;
-          }
-
-          // Spec 005 RF-1: an ingested call is answered and streamed so the
-          // post-answer silence gate can observe it.
-          await this.callStreaming.answerAndStream(event.callControlId, undefined, {
-            userId: ingested.call.user_id,
-            callId: ingested.call.call_id,
+          // and only then notifies the user. Specs 005/006 moved silence and
+          // synthetic-voice handling onto this path, so it is unconditional: there is
+          // no audio pipeline left that could screen the call instead.
+          //
+          // Spec 006 RF-1: the carrier's deepfake classification is requested on this
+          // answer only — never for whitelisted or `DIRECT_RING` calls, which are not
+          // screened at all.
+          const answered = await this.callControl.answerCall(event.callControlId, {
+            deepfakeDetection: this.deepfakeEnabled(),
           });
-
-          // Spec 009 RF-1: once the call is answered for pre-screening, the caller
-          // hears a ringback instead of dead air while the classifier decides and
-          // the offer is delivered. Best-effort: a missing tone must not fail the
-          // call (RF-19).
-          await this.comfortAudio.playRingbackTone(event.callControlId);
+          if (!answered) {
+            break;
+          }
+          await this.assistantScreening.start(
+            event.callControlId,
+            ingested.call.user_id,
+            ingested.call.call_id,
+          );
           break;
         }
         case 'call.speak.ended':
@@ -336,6 +279,22 @@ export class TelephonyWebhookController {
             event.recording?.durationSeconds ?? 0,
           );
           break;
+        case 'call.deepfake_detection.result':
+          // Spec 006: the carrier classified the caller's voice.
+          await this.deepfake.handleResult(event.callControlId, event.deepfake ?? {
+            result: null,
+            score: null,
+            consistency: null,
+            errorMessage: null,
+          });
+          break;
+        case 'call.deepfake_detection.error':
+          // Spec 006 RF-7: a detection failure never ends the call.
+          await this.deepfake.handleError(
+            event.callControlId,
+            event.deepfake?.errorMessage ?? null,
+          );
+          break;
         case 'call.answered':
           // Spec 014: a leg the backend dialled for the device has no `Call`
           // row, so the generic ingestion cannot know it. When the bridge is
@@ -359,10 +318,6 @@ export class TelephonyWebhookController {
           if (await this.deviceSipBridge.notifyDeviceLegHangup(event.callControlId)) {
             break;
           }
-          // Released first so the silence gate sees the end of the stream and can
-          // classify an early disconnect (Spec 005 RF-8).
-          await this.callStreaming.endSession(event.callControlId, 'hangup');
-
           // Spec 009 RF-12: a caller who drops while the offer is open withdraws
           // it before the generic hangup can label the call COMPLETED. Ordering is
           // load-bearing: this writes CALLER_HANGUP (a terminal verdict), and the
@@ -389,14 +344,11 @@ export class TelephonyWebhookController {
     return this.ack({ received: true, outcome: 'processed' });
   }
 
-  /** True when the manual-testing VAD bypass is enabled. */
-  private vadBypassed(): boolean {
-    return (this.config.get<string>(SCREENING_BYPASS_VAD_ENV) ?? '').toLowerCase() === 'true';
-  }
-
   /** Spec 018: assistant screening replaces the acoustic hand-off when enabled. */
-  private assistantScreeningEnabled(): boolean {
-    return (this.config.get<string>('ASSISTANT_SCREENING_ENABLED') ?? '').toLowerCase() === 'true';
+  private deepfakeEnabled(): boolean {
+    // Spec 006: on unless explicitly disabled, so a deployment gets the protection
+    // without remembering an opt-in. Tests force it off for deterministic payloads.
+    return (this.config.get<string>('TELNYX_DEEPFAKE_DETECTION') ?? 'true').toLowerCase() !== 'false';
   }
 
   private ack(

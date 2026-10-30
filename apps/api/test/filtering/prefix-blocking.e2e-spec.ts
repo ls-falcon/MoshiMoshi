@@ -11,7 +11,6 @@ import { VALIDATION_PIPE_OPTIONS } from '../../src/common/validation-pipe.option
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { TokenService } from '../../src/modules/auth/services/token.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
-import { CallStreamingService } from '../../src/modules/telephony/services/call-streaming.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
@@ -124,7 +123,6 @@ describe('Spec 007 prefix blocking (e2e)', () => {
   });
 
   afterEach(async () => {
-    await app.get(CallStreamingService).disposeAll();
     await app.close();
   });
 
@@ -312,7 +310,9 @@ describe('Spec 007 prefix blocking (e2e)', () => {
 
       expect(callControl.rejects).toHaveLength(0);
       expect(callControl.answers).toContain(CALL_CONTROL_ID);
-      expect(callControl.streams).toContain(CALL_CONTROL_ID);
+      // Specs 005/006 removed media streaming: the call is answered and the
+      // assistant speaks, so there is no stream to start.
+      expect(callControl.streams).toHaveLength(0);
     });
 
     it('does not let another country rule match (RF-5 edge case)', async () => {

@@ -5,6 +5,8 @@
  * the webhook payload cannot drift.
  */
 
+import type { DeepfakeVerdict } from '../call/deepfake';
+
 export type NameMatchResult = 'MATCH' | 'MISMATCH' | 'UNKNOWN';
 
 export interface ScreeningTranscriptFragment {
@@ -33,6 +35,8 @@ export interface ScreeningUpdatePayload {
   callControlId: string;
   nameMatch: NameMatchResult;
   fragments: ScreeningTranscriptFragment[];
+  /** Spec 006: present once the carrier has classified the caller's voice. */
+  deepfake?: DeepfakeVerdict;
 }
 
 export function isScreeningUpdatePayload(value: unknown): value is ScreeningUpdatePayload {

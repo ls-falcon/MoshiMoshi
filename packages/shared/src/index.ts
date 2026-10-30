@@ -75,6 +75,17 @@ export {
 export { DIRECT_RING_PUSH_TYPE, isDirectRingPushPayload } from './call/direct-ring';
 export type { DirectRingPushPayload } from './call/direct-ring';
 
+/** Spec 006: the carrier's synthetic-voice verdict. */
+export {
+  DEEPFAKE_HANGUP_CONSISTENCY,
+  DEEPFAKE_HANGUP_SCORE,
+  DEEPFAKE_LABELS,
+  deepfakeLabel,
+  isConfidentDeepfake,
+  readDeepfakeVerdict,
+} from './call/deepfake';
+export type { DeepfakeResult, DeepfakeVerdict } from './call/deepfake';
+
 /** Spec 020: the temporary "expecting a call" exception. */export {
   EXCEPTION_DURATION_MINUTES,
   EXCEPTION_LABELS,

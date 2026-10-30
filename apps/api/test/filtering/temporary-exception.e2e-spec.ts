@@ -12,14 +12,13 @@ import { PrismaService } from '../../src/prisma/prisma.service';
 import { TokenService } from '../../src/modules/auth/services/token.service';
 import { PersonalListSignalingFilterService } from '../../src/modules/filtering/services/personal-list-signaling-filter.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
-import { CallStreamingService } from '../../src/modules/telephony/services/call-streaming.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
 /**
  * Spec 020 integration suite: the mirrored window and its effect on signalling.
  *
- * The device owns the countdown, so this suite drives the cloud half only — the
+ * The device owns the countdown, so this suite drives the cloud half only  - Ethe
  * authenticated REST surface the device mirrors to, and a real signed
  * `call.initiated` webhook proving that an active window bypasses blocked
  * prefixes while the blacklist still rejects.
@@ -139,7 +138,6 @@ describe('Spec 020 temporary exception (e2e)', () => {
   });
 
   afterEach(async () => {
-    await app.get(CallStreamingService).disposeAll();
     await app.close();
   });
 

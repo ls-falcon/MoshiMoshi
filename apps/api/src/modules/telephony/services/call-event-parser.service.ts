@@ -19,6 +19,9 @@ export const SUPPORTED_CALL_EVENTS = [
   'call.speak.ended',
   'call.transcription',
   'call.recording.saved',
+  // Spec 006: the carrier's synthetic-voice verdict, or its failure.
+  'call.deepfake_detection.result',
+  'call.deepfake_detection.error',
 ] as const;
 
 export type SupportedCallEvent = (typeof SUPPORTED_CALL_EVENTS)[number];
@@ -35,6 +38,19 @@ export interface ParsedTranscription {
   text: string;
   confidence: number;
   isFinal: boolean;
+}
+
+/**
+ * Spec 006: the carrier's deepfake verdict, or the reason one never arrived.
+ *
+ * One verdict per answered call. `result` is null for the error event, which is
+ * reported as a diagnostic and never as evidence.
+ */
+export interface ParsedDeepfake {
+  result: 'real' | 'fake' | 'silence_timeout' | null;
+  score: number | null;
+  consistency: number | null;
+  errorMessage: string | null;
 }
 
 /**
@@ -74,6 +90,8 @@ export interface ParsedCallEvent {
   transcription?: ParsedTranscription;
   /** Spec 019: present only for `call.recording.saved`. */
   recording?: ParsedRecording;
+  /** Spec 006: present only for the two deepfake webhooks. */
+  deepfake?: ParsedDeepfake;
 }
 
 interface TelnyxCallControlEnvelope {
@@ -94,6 +112,11 @@ interface TelnyxCallControlEnvelope {
       recording_id?: unknown;
       recording_urls?: unknown;
       duration_millis?: unknown;
+      /// Spec 006: `call.deepfake_detection.result` / `.error`.
+      result?: unknown;
+      score?: unknown;
+      consistency?: unknown;
+      error_message?: unknown;
     };
   };
 }
@@ -143,6 +166,42 @@ export class CallEventParserService {
         payload.recording_urls,
         payload.duration_millis,
       ),
+      deepfake: this.parseDeepfake(
+        payload.result,
+        payload.score,
+        payload.consistency,
+        payload.error_message,
+      ),
+    };
+  }
+
+  /**
+   * Spec 006: reads the carrier verdict.
+   *
+   * The event is total like the rest of the parser: an unknown `result` becomes
+   * null rather than throwing, and a missing score stays null, which is exactly how
+   * `silence_timeout` is reported.
+   */
+  private parseDeepfake(
+    rawResult: unknown,
+    rawScore: unknown,
+    rawConsistency: unknown,
+    rawError: unknown,
+  ): ParsedDeepfake | undefined {
+    if (rawResult === undefined && rawError === undefined) {
+      return undefined;
+    }
+
+    const result =
+      rawResult === 'real' || rawResult === 'fake' || rawResult === 'silence_timeout'
+        ? rawResult
+        : null;
+
+    return {
+      result,
+      score: typeof rawScore === 'number' ? rawScore : null,
+      consistency: typeof rawConsistency === 'number' ? rawConsistency : null,
+      errorMessage: typeof rawError === 'string' ? rawError : null,
     };
   }
 

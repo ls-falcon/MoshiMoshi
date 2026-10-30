@@ -17,9 +17,9 @@ process.env.DEFAULT_COUNTRY_CODE = process.env.DEFAULT_COUNTRY_CODE || 'PE';
 process.env.LIST_HASH_SECRET =
   process.env.LIST_HASH_SECRET || 'e2e-personal-list-secret';
 
-// Spec 018: the assistant-first flow is opt-in and must never depend on a
-// developer's local .env, so the e2e suites force it off.
-process.env.ASSISTANT_SCREENING_ENABLED = 'false';
+// Spec 006: detection is on by default in production; the e2e suites force it off
+// so the answer payload stays deterministic and no test depends on a vendor call.
+process.env.TELNYX_DEEPFAKE_DETECTION = 'false';
 
 // Spec 015/020: the same reasoning for the personal-list bypass. A developer who
 // sets DISABLE_PERSONAL_LISTS=true for manual testing must not silently disable
@@ -44,11 +44,6 @@ process.env.TELNYX_CONNECTION_ID = process.env.TELNYX_CONNECTION_ID || 'e2e-conn
 process.env.TELNYX_PUBLIC_KEY =
   process.env.TELNYX_PUBLIC_KEY || 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 
-// Spec 005 RF-1: the public WebSocket URL Telnyx streams media back to. The e2e
-// suite replaces the transport, but the service reads this at answer time.
-process.env.MEDIA_STREAM_URL =
-  process.env.MEDIA_STREAM_URL || 'wss://localhost:8080/media';
-
 // Spec 017: how long the cloud waits for the app to register after the wake-up
 // push before dialling. Forced to zero so the suites do not pay the real delay.
 process.env.DIRECT_RING_REGISTER_DELAY_MS = '0';
@@ -56,8 +51,3 @@ process.env.DIRECT_RING_REGISTER_DELAY_MS = '0';
 // Spec 019 RF-5: the greeting cue the mailbox plays before recording. Forced so
 // the handoff path is exercised regardless of a developer's local `.env`.
 process.env.VOICEMAIL_GREETING_URL = 'https://media.example.test/voicemail-greeting.wav';
-
-// Manual-testing switch (see `TelephonyWebhookController`). Forced off rather
-// than defaulted, so a developer's local `.env` cannot silently replace the
-// media/VAD pipeline the e2e suite exercises.
-process.env.SCREENING_BYPASS_VAD = 'false';

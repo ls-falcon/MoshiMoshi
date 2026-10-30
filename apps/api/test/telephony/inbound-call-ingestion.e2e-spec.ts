@@ -16,6 +16,7 @@ import {
   TELNYX_TIMESTAMP_HEADER,
 } from '../../src/modules/telephony/guards/telnyx-webhook.guard';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
+import { AssistantScreeningService } from '../../src/modules/telephony/services/assistant-screening.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
@@ -127,6 +128,15 @@ describe('Spec 004 inbound call ingestion (e2e)', () => {
       .useValue(prisma)
       .overrideProvider(TelnyxCallControlService)
       .useValue(callControl)
+      // Spec 018 owns the assistant path; this suite asserts ingestion and the
+      // signed-webhook contract, so the speaking is stubbed out of the way.
+      .overrideProvider(AssistantScreeningService)
+      .useValue({
+        start: jest.fn().mockResolvedValue(undefined),
+        handleSpeakEnded: jest.fn().mockResolvedValue(undefined),
+        handleTranscription: jest.fn().mockResolvedValue(undefined),
+        handleHangup: jest.fn().mockResolvedValue(undefined),
+      })
       .compile();
 
     // rawBody is what the guard signs/verifies over (RF-16); the e2e must build

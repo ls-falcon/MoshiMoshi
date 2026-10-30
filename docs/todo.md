@@ -278,14 +278,13 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
 - [x] **Spec 007's screen is now reachable.** `ConfigurationScreen` routes to
       `BlockedPrefixesScreen` and `BlacklistWhitelistScreen`, and `CallHistoryScreen` is the history
       tab. The earlier "not mounted" note is resolved.
-- [ ] **The `MediaSocket` WebSocket server exists but its audio format is
-      unverified.** `media-stream.server.ts` attaches a `ws` server to the API's
-      HTTP port at `/media` (Spec 005 RF-1), upgraded on the shared listener so
-      the ALB can route it. The two `streaming_start` bugs it was built alongside
-      are fixed  Ethe invalid `stream_bidirectional: 'inbound'` parameter and the
-      PCMU/16 kHz-PCM codec mismatch are now `stream_track: 'inbound_track'` and
-      `stream_codec: 'L16'`  Ebut that Telnyx honours `L16` in production is still
-      unverified (see "Blocked" above).
+- [x] **The `MediaSocket`/`L16` question is resolved by deletion (2026-10-29).** Specs 005/006 were
+      superseded: the VAD/robocall pipeline, the `/media` WebSocket server, `CallStreamingService` and
+      the `streaming_start` command are gone, so nothing depends on the codec Telnyx would have used.
+- [ ] **Carrier deepfake detection is unverified live.** The answer command carries the
+      `deepfake_detection` object and the two result webhooks are parsed, stored and applied, but no
+      real verdict has been observed. If the parameter is rejected the answer is retried without it,
+      which means a silent regression to "no detection" that only a log line records.
 - [ ] **`InMemoryPrisma` backs every e2e suite.** Hermetic and fast, but it
       cannot prove the schema's unique indexes or the real query plans. Only the
       perf suite touches real Postgres.

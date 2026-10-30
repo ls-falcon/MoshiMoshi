@@ -1,4 +1,4 @@
-import type { ScreeningHandoff } from '../../audio/services/robocall-detection.ports';
+import type { ScreeningHandoff } from './answer-offer.service';
 import { AnswerOfferRegistry } from './answer-offer.registry';
 import {
   AnswerOfferService,
@@ -14,8 +14,7 @@ function handoff(overrides: Partial<ScreeningHandoff> = {}): ScreeningHandoff {
   return {
     callControlId: CALL_ID,
     userId: USER,
-    reason: 'analysis_window_elapsed',
-    audioFrames: [],
+    reason: 'assistant_completed',
     ...overrides,
   };
 }
@@ -62,7 +61,6 @@ function harness() {
     activeCall as never,
     callControl as never,
     prisma as never,
-    null,
     null,
     voicemail as never,
   );

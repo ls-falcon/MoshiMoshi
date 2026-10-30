@@ -17,8 +17,6 @@ import { AnswerOfferService } from './services/answer-offer.service';
 import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
 import { DirectReceptionService, DIRECT_RING_PUSH_PORT } from './services/direct-reception.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
-import { CallStreamingService } from './services/call-streaming.service';
-import { MediaStreamServer } from './media-stream.server';
 import { RealtimeServer } from './realtime.server';
 import { RingbackToneController } from './ringback-tone.controller';
 import { VoicemailGreetingToneController } from './voicemail-greeting-tone.controller';
@@ -34,6 +32,7 @@ import {
   AssistantScreeningService,
   SCREENING_UPDATE_PORT,
 } from './services/assistant-screening.service';
+import { DeepfakeScreeningService } from './services/deepfake-screening.service';
 import { VoicemailService, VOICEMAIL_PUSH_PORT } from './services/voicemail.service';
 import { TakeoverNotificationService } from './services/takeover-notification.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
@@ -81,11 +80,6 @@ import { VoicemailController } from './voicemail.controller';
     InboundCallService,
     VoicemailService,
     CallHistoryService,
-    CallStreamingService,
-    // Spec 005 RF-1: the WebSocket server Telnyx pushes call media to. It is a
-    // plain provider (not a `@WebSocketGateway`) so booting `AppModule` never
-    // requires a WebSocket adapter to be configured.
-    MediaStreamServer,
     CallComfortAudioService,
     ActiveCallService,
     DeviceSipBridgeService,
@@ -114,6 +108,7 @@ import { VoicemailController } from './voicemail.controller';
     // Spec 018: transcript updates use the same authenticated channel.
     { provide: SCREENING_UPDATE_PORT, useExisting: RealtimeServer },
     AssistantScreeningService,
+    DeepfakeScreeningService,
     // Spec 008 RF-1 / Spec 009 RF-16: bind the real FCM transport when a Firebase
     // service account is configured, and the inert logging port otherwise. The
     // fallback is not a stub kept for tidiness: with no credentials an offer is
@@ -144,12 +139,9 @@ import { VoicemailController } from './voicemail.controller';
     TelnyxWebRtcService,
     TelephonyService,
     VirtualNumberService,
-    // Spec 005: the audio module drives the silence gate from this service's
-    // stream events, so it must be importable from outside.
-    CallStreamingService,
     TelnyxCallControlService,
-    // Spec 009: AudioModule aliases this to `SCREENING_HANDOFF_PORT` so a human
-    // verdict from the robocall stage reaches the offer lifecycle.
+    // Spec 018: the assistant hands a screened call to this service, so it must be
+    // importable from outside the module.
     AnswerOfferService,
   ],
 })

@@ -248,6 +248,9 @@ model Call {
   duration_seconds       Int       @default(0)
   final_status           String
   calculated_risk_level  Int       @default(0)
+  /// Spec 006: the carrier's deepfake score, when a verdict arrived. Null means
+  /// the call was never classified (screening disabled, phantom silence, hangup).
+  robocall_confidence    Float?
   /// Spec 007 RF-11, US-3: which of the user's prefixes caused the rejection.
   blocked_prefix_id      Int?
   /// Spec 016: cached identity/risk for a call.
@@ -273,6 +276,10 @@ model Screening {
   tts_user_response String  @default("")
   full_transcript  String   @default("")
   name_match       String?
+  /// Spec 006: the carrier's one deepfake verdict per answered call.
+  deepfake_result      String?
+  deepfake_score       Float?
+  deepfake_consistency Float?
   created_at       DateTime @default(now())
   call             Call     @relation(fields: [call_id], references: [call_id], onDelete: Cascade)
 }

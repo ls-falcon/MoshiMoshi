@@ -27,6 +27,12 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
   let callControl: { rejectCall: jest.Mock; answerCall: jest.Mock };
   let comfortAudio: { playRingbackTone: jest.Mock; stopRingback: jest.Mock };
   let answerOffer: { handleCallerHangup: jest.Mock; beginScreening: jest.Mock };
+  let assistantScreening: {
+    start: jest.Mock;
+    handleSpeakEnded: jest.Mock;
+    handleTranscription: jest.Mock;
+    handleHangup: jest.Mock;
+  };
   let deviceSipBridge: {
     notifyDeviceLegAnswered: jest.Mock;
     notifyDeviceLegHangup: jest.Mock;
@@ -61,6 +67,12 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       handleCallerHangup: jest.fn().mockResolvedValue(false),
       beginScreening: jest.fn().mockResolvedValue(undefined),
     };
+    assistantScreening = {
+      start: jest.fn().mockResolvedValue(undefined),
+      handleSpeakEnded: jest.fn().mockResolvedValue(undefined),
+      handleTranscription: jest.fn().mockResolvedValue(undefined),
+      handleHangup: jest.fn().mockResolvedValue(undefined),
+    };
     // Spec 014: dialled device legs are claimed by the bridge before the generic
     // handlers run; an untouched map falls through.
     deviceSipBridge = {
@@ -75,17 +87,15 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       rejectCall: jest.fn().mockResolvedValue(true),
       answerCall: jest.fn().mockResolvedValue(true),
     };
-    config = { get: jest.fn().mockReturnValue(undefined) };
+    config = {
+      get: jest.fn((key: string) =>
+        key === 'TELNYX_DEEPFAKE_DETECTION' ? 'false' : undefined,
+      ),
+    };
 
     controller = new TelephonyWebhookController(
       parser as unknown as CallEventParserService,
       inbound as unknown as InboundCallService,
-      // Spec 005: the controller also answers/streams on initiate and releases
-      // the session on hangup. No-op so the Spec 004 assertions stay focused.
-      {
-        answerAndStream: jest.fn().mockResolvedValue(false),
-        endSession: jest.fn().mockResolvedValue(undefined),
-      } as never,
       prefixFilter as never,
       // Spec 015: no personal-list verdict, so the Spec 007 path is unchanged.
       {
@@ -97,12 +107,9 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       callControl as never,
       comfortAudio as never,
       answerOffer as never,
-      {
-        start: jest.fn().mockResolvedValue(undefined),
-        handleSpeakEnded: jest.fn().mockResolvedValue(undefined),
-        handleTranscription: jest.fn().mockResolvedValue(undefined),
-        handleHangup: jest.fn().mockResolvedValue(undefined),
-      } as never,
+      assistantScreening as never,
+      // Spec 006: verdict handling has its own suite.
+      { handleResult: jest.fn(), handleError: jest.fn() } as never,
       {
         isActive: jest.fn().mockReturnValue(false),
         handleTranscription: jest.fn().mockResolvedValue(undefined),
@@ -194,13 +201,16 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     expect(result.data.outcome).toBe('error');
   });
 
-  // Spec 009 Task 4: the hold tone.
-  it('starts the hold tone for a non-blocked inbound call (Spec 009 RF-1)', async () => {
+  // Specs 005/006 superseded the audio path: an unknown caller is answered and the
+  // assistant speaks, so there is no ringback on this route any more (it remains for
+  // direct ring, where the device is the one ringing).
+  it('does not play a hold tone on the screening path (Spec 018)', async () => {
     parser.parse.mockReturnValue(parsed());
 
     await controller.handleCallControl({});
 
-    expect(comfortAudio.playRingbackTone).toHaveBeenCalledWith('v3:1');
+    expect(comfortAudio.playRingbackTone).not.toHaveBeenCalled();
+    expect(assistantScreening.start).toHaveBeenCalledTimes(1);
   });
 
   it('never starts the hold tone for a blocked call (Spec 009 RF-1)', async () => {
@@ -221,28 +231,19 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     expect(comfortAudio.stopRingback).toHaveBeenCalledWith('v3:1');
   });
 
-  // Manual-testing switch: answer and offer with no media stream, so no VAD gate
-  // is armed and silence cannot terminate the call.
-  it('answers and offers immediately when the VAD bypass is enabled', async () => {
+  // Spec 018: the assistant is the only screening path now that Specs 005/006
+  // superseded the audio pipeline, so every unknown call answers and starts it.
+  it('answers and starts the assistant for an unknown caller', async () => {
     parser.parse.mockReturnValue(parsed());
     inbound.handleInitiatedCall.mockResolvedValue({
       call: { user_id: 7, call_id: 3 },
       duplicate: false,
     });
-    config.get.mockImplementation((key: string) =>
-      key === 'SCREENING_BYPASS_VAD' ? 'true' : undefined,
-    );
 
     const result = await controller.handleCallControl({});
 
     expect(result.data.outcome).toBe('processed');
-    expect(callControl.answerCall).toHaveBeenCalledWith('v3:1');
-    expect(comfortAudio.playRingbackTone).toHaveBeenCalledWith('v3:1');
-    expect(answerOffer.beginScreening).toHaveBeenCalledWith({
-      callControlId: 'v3:1',
-      userId: 7,
-      reason: 'analysis_window_elapsed',
-      audioFrames: [],
-    });
+    expect(callControl.answerCall).toHaveBeenCalledWith('v3:1', { deepfakeDetection: false });
+    expect(assistantScreening.start).toHaveBeenCalledWith('v3:1', 7, 3);
   });
 });

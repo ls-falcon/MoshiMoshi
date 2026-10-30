@@ -515,7 +515,13 @@ export function AppNavigator({
         return {
           ...current,
           nameMatch: update.nameMatch,
-          transcript: update.fragments.map((fragment) => fragment.text).join(' '),
+          // Spec 006: a verdict update carries no fragments, so keep the transcript
+          // that is already on screen instead of blanking it.
+          transcript:
+            update.fragments.length > 0
+              ? update.fragments.map((fragment) => fragment.text).join(' ')
+              : current.transcript,
+          deepfake: update.deepfake ?? current.deepfake,
         };
       });
     });

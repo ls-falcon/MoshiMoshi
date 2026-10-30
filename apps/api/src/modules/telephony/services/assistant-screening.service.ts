@@ -283,9 +283,8 @@ export class AssistantScreeningService {
     await this.answerOffer.beginScreening({
       callControlId,
       userId: session.userId,
-      reason: 'analysis_window_elapsed',
+      reason: 'assistant_completed',
       nameMatch: session.nameMatch,
-      audioFrames: [],
     });
     await this.broadcast(callControlId, session);
 

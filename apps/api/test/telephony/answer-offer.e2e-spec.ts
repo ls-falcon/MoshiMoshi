@@ -17,7 +17,6 @@ import { TelnyxCallControlService } from '../../src/modules/telephony/services/t
 import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx-webrtc.service';
 import { AnswerOfferRegistry } from '../../src/modules/telephony/services/answer-offer.registry';
 import { AnswerOfferService } from '../../src/modules/telephony/services/answer-offer.service';
-import { SCREENING_HANDOFF_PORT } from '../../src/modules/audio/services/robocall-detection.service';
 import { RealtimeServer } from '../../src/modules/telephony/realtime.server';
 import {
   TELNYX_SIGNATURE_HEADER,
@@ -233,8 +232,7 @@ describe('Spec 009 answer offer (e2e)', () => {
     await offerService().beginScreening({
       callControlId,
       userId,
-      reason: 'analysis_window_elapsed',
-      audioFrames: [],
+      reason: 'assistant_completed',
     });
   }
 
@@ -305,8 +303,10 @@ describe('Spec 009 answer offer (e2e)', () => {
   }
 
   describe('human verdict wiring (RF-2, RF-3, RF-4)', () => {
-    it('routes a human verdict to the offer lifecycle (RF-2)', () => {
-      expect(app.get(SCREENING_HANDOFF_PORT)).toBe(offerService());
+    it('routes the assistant verdict to the offer lifecycle (RF-2)', () => {
+      // Spec 018 replaced the audio module as the handoff producer; the assistant
+      // calls this same service directly.
+      expect(app.get(AnswerOfferService)).toBe(offerService());
     });
 
     it('creates one offer with a 15-second deadline and signals the device (RF-2, RF-10, RF-24)', async () => {
@@ -336,8 +336,8 @@ describe('Spec 009 answer offer (e2e)', () => {
     });
   });
 
-  describe('hold tone (RF-1, RF-7, RF-28)', () => {
-    it('starts the tone on an answered inbound call (RF-1)', async () => {
+  describe('screening answer (Spec 018)', () => {
+    it('answers without a hold tone: the assistant speaks first', async () => {
       process.env[RINGBACK_TONE_ENV] = 'https://media.example.test/ringback.wav';
 
       await postWebhook({
@@ -352,7 +352,9 @@ describe('Spec 009 answer offer (e2e)', () => {
         },
       });
 
-      expect(callControl.playbacks).toContainEqual({
+      // Specs 005/006 removed the audio pipeline; the hold tone now belongs to
+      // direct ring only, where the device is the thing ringing.
+      expect(callControl.playbacks).not.toContainEqual({
         callControlId: CALL_CONTROL_ID,
         url: 'https://media.example.test/ringback.wav',
       });

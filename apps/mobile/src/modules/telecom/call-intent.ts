@@ -1,4 +1,4 @@
-import type { CallerIdentity, DirectRingPushPayload } from '@moshimoshi/shared';
+import type { CallerIdentity, DeepfakeVerdict, DirectRingPushPayload } from '@moshimoshi/shared';
 
 /**
  * Spec 008 RF-1: waking the app to offer a live call.
@@ -80,6 +80,8 @@ export interface ActiveCallTakeoverPayload {
    * so the surface rings like a normal call instead of showing a screening summary.
    */
   directRing?: boolean;
+  /** Spec 006: the carrier's synthetic-voice verdict, once it exists. */
+  deepfake?: DeepfakeVerdict;
 }
 
 /** The minimum shape of a remote message this module inspects. */

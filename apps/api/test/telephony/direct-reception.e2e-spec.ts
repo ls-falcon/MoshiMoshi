@@ -13,7 +13,6 @@ import { PersonalListSignalingFilterService } from '../../src/modules/filtering/
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx-webrtc.service';
 import { TokenService } from '../../src/modules/auth/services/token.service';
-import { CallStreamingService } from '../../src/modules/telephony/services/call-streaming.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
@@ -163,7 +162,6 @@ describe('Spec 017 direct reception (e2e)', () => {
   });
 
   afterEach(async () => {
-    await app.get(CallStreamingService).disposeAll();
     await app.close();
   });
 
