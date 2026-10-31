@@ -6,6 +6,14 @@
  * thresholds (RF-6, RF-12, RF-15).
  */
 
+/**
+ * The placeholder an origin number takes when the carrier concealed it (Spec 004
+ * RF-4). It is a wire value, not an E.164 number, so both platforms need the same
+ * literal to tell a real caller from a hidden one — Spec 023 RF-13 refuses to
+ * report it, and the call detail hides a rating that has nothing to attach to.
+ */
+export const CONCEALED_CALLER_ID = 'ANONYMOUS';
+
 export type CallerLineType = 'MOBILE' | 'FIXED' | 'VOIP' | 'UNKNOWN';
 
 export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH';

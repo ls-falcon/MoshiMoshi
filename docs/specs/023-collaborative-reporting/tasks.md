@@ -58,6 +58,14 @@ Task 1 (schema + categories) ──► Task 2 (report service) ──► Task 3 
   categories, the optional comment with its limit, and the accepted/replaced/refused feedback.
 - **Estimated Time**: 3 h
 - **Done when**: The action appears only for eligible numbers and the result is visible after submitting.
+- **Implementation**: `apps/mobile/src/screens/call/CallDetailScreen.tsx` over `apps/mobile/src/api/reports.ts`
+  (`POST /reports`, token-scoped, unwraps the envelope). The form is offered only when the origin number is
+  not the shared `CONCEALED_CALLER_ID` and not in the device's own allow list, read locally through
+  `isLocallyWhitelisted` because that list never leaves the phone. A whitelist read that fails is treated as
+  "not listed": the backend refuses it anyway, and hiding the action would be the wrong failure direction.
+  The category is closed to the four shared labels, the comment is `sanitizeReportComment`-clean and capped
+  at 200, and the feedback distinguishes accepted from replaced client-side from the `replaced` flag. A
+  refusal shows the API's Spanish message unchanged, so the screen never invents a reason.
 
 ### Task 5: Tests
 
@@ -66,6 +74,11 @@ Task 1 (schema + categories) ──► Task 2 (report service) ──► Task 3 
   endpoint tests for ownership and refusals; mobile tests for the action's visibility and the feedback.
 - **Estimated Time**: 3 h
 - **Done when**: `pnpm -r test` is green and each RF has a failing test without its implementation.
+- **Implementation**: shared `report.spec.ts` (four labels, the 3/90 constants, tie-break and comment
+  sanitation), API `reports.service.spec.ts` (refusals, replacement, floor, tie-break, window) and
+  `reports.controller.spec.ts` (token subject, status mapping), mobile `reports.spec.ts` (request shape) and
+  `CallDetailScreen.spec.tsx` (action visibility for concealed/whitelisted numbers, the four categories,
+  accepted/replaced/refused feedback).
 
 ### Task 6: Documentation and gates
 

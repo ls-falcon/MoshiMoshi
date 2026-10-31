@@ -25,8 +25,10 @@ function item(overrides: Partial<CallHistoryItem> = {}): CallHistoryItem {
   };
 }
 
-function renderScreen(onBack?: () => void) {
-  return render(<CallHistoryScreen accessToken={ACCESS_TOKEN} onBack={onBack} />);
+function renderScreen(onBack?: () => void, onOpenCall?: (callId: number) => void) {
+  return render(
+    <CallHistoryScreen accessToken={ACCESS_TOKEN} onBack={onBack} onOpenCall={onOpenCall} />,
+  );
 }
 
 describe('CallHistoryScreen', () => {
@@ -156,5 +158,103 @@ describe('CallHistoryScreen', () => {
     fireEvent.press(screen.getByTestId('call-history-back-button'));
 
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the five filters with their Spanish labels (RF-19)', async () => {
+    renderScreen();
+
+    await waitFor(() => expect(fetchCallHistoryMock).toHaveBeenCalled());
+
+    for (const key of ['all', 'blocked', 'answered', 'transcribed', 'voicemail']) {
+      expect(screen.getByTestId(`call-history-filter-${key}`)).toBeTruthy();
+    }
+    expect(screen.getByText('Todas')).toBeTruthy();
+    expect(screen.getByText('Bloqueadas')).toBeTruthy();
+    expect(screen.getByText('Atendidas')).toBeTruthy();
+    expect(screen.getByText('Transcritas')).toBeTruthy();
+    expect(screen.getByText('Buzón')).toBeTruthy();
+  });
+
+  it('narrows the request when a filter is selected (RF-20)', async () => {
+    renderScreen();
+    await waitFor(() => expect(fetchCallHistoryMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.press(screen.getByTestId('call-history-filter-blocked'));
+
+    await waitFor(() =>
+      expect(fetchCallHistoryMock).toHaveBeenLastCalledWith(ACCESS_TOKEN, {
+        category: 'blocked',
+        q: '',
+      }),
+    );
+  });
+
+  it('only searches from two characters, and says so after one (RF-21)', async () => {
+    renderScreen();
+    await waitFor(() => expect(fetchCallHistoryMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.changeText(screen.getByTestId('call-history-search'), '9');
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+
+    expect(fetchCallHistoryMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('call-history-search-hint')).toBeTruthy();
+
+    fireEvent.changeText(screen.getByTestId('call-history-search'), '98');
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+
+    await waitFor(() =>
+      expect(fetchCallHistoryMock).toHaveBeenLastCalledWith(ACCESS_TOKEN, {
+        category: 'all',
+        q: '98',
+      }),
+    );
+  });
+
+  it('names the active filter when nothing matches (RF-24)', async () => {
+    renderScreen();
+    await waitFor(() => expect(fetchCallHistoryMock).toHaveBeenCalled());
+
+    fireEvent.press(screen.getByTestId('call-history-filter-blocked'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('call-history-empty-message').props.children).toBe(
+        'No hay llamadas bloqueadas.',
+      ),
+    );
+  });
+
+  it('shows the range that rejected a call (Spec 007 RF-22)', async () => {
+    fetchCallHistoryMock.mockResolvedValue([
+      item({
+        callId: 4,
+        status: 'BLOCKED_PREFIX',
+        statusLabel: 'Prefijo bloqueado',
+        blockedRange: '+5114',
+      }),
+    ]);
+
+    renderScreen();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('call-row-4-blocked-range').props.children).toBe(
+        'Bloqueado por prefijo +5114',
+      ),
+    );
+  });
+
+  it('opens the detail of the pressed call (RF-23)', async () => {
+    fetchCallHistoryMock.mockResolvedValue([item({ callId: 12 })]);
+    const onOpenCall = jest.fn();
+
+    renderScreen(undefined, onOpenCall);
+
+    await waitFor(() => expect(screen.getByTestId('call-row-12')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('call-row-12'));
+
+    expect(onOpenCall).toHaveBeenCalledWith(12);
   });
 });

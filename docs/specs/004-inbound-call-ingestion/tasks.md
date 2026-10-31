@@ -102,3 +102,10 @@ Task 7 (Hangup Handler & Status Immutability) ───────────�
 - **Scope**: five history chips (Todas, Bloqueadas, Atendidas, Transcritas, Buzón), a text search over the origin number and the screening transcript (two characters minimum, accent- and case-insensitive, AND with the chip), and a call detail screen that shows the transcript and hosts the reporting action of Spec 023.
 - **Done when**: each chip narrows the list to its group, the search matches a transcript fragment, the list stays reverse-chronological, and the detail is reachable from every row.
 - **Note**: the search reads Screening.full_transcript, which is unindexed; a trigram index is the next step if history volume grows.
+- **Implementation**: backend `GET /calls?category=&q=` and `GET /calls/:id` over `CallHistoryService`
+  (`listForUser`, `detailForUser`), with the shared `matchesHistoryCategory`, `matchesHistoryQuery` and
+  `normalizeSearchText` doing the matching in the service — Postgres has no `unaccent` extension here, and a
+  bounded per-user history makes reading once and filtering identical to the client's own rule. Mobile
+  `CallHistoryScreen` sends the active chip and the settled query (300 ms debounce, only from two
+  characters), names the filter in its empty state (RF-24) and opens `CallDetailScreen` from a row;
+  `AppNavigator` holds the open call id, unwinds it on Android back, and clears it on sign-out.

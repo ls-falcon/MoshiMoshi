@@ -207,6 +207,17 @@ async function deviceDatabase(): Promise<SqliteExecutor> {
   return getDatabase(openDeviceDatabase);
 }
 
+/**
+ * Spec 023 RF-1: whether a number is in the device's allow list.
+ *
+ * The rating is offered from the detail screen only for a number the user has
+ * not already declared safe, and that list never leaves the phone (AGENTS.md
+ * §2.2), so the question is answered here rather than asked of the API.
+ */
+export async function isLocallyWhitelisted(phoneNumber: string): Promise<boolean> {
+  return hasEntry(await deviceDatabase(), 'ALLOW', phoneNumber);
+}
+
 export const localPersonalListStore: PersonalListStore = {
   list: async (kind) => listPersonalEntries(await deviceDatabase(), kind),
   add: async (kind, phoneNumber) =>

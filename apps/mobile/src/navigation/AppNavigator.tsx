@@ -45,6 +45,7 @@ import {
   saveCachedProfile,
 } from '../services/storage/profile-cache';
 import { ActiveCallScreen } from '../screens/call/ActiveCallScreen';
+import { CallDetailScreen } from '../screens/call/CallDetailScreen';
 import { CallHistoryScreen } from '../screens/call/CallHistoryScreen';
 import { TakeoverOfferScreen } from '../screens/call/TakeoverOfferScreen';import { VoicemailInboxScreen } from '../screens/call/VoicemailInboxScreen';
 import { VoicemailPlayerScreen } from '../screens/call/VoicemailPlayerScreen';
@@ -147,6 +148,8 @@ export function AppNavigator({
     manager: WebRtcCallManager;
   } | null>(null);
   const [voicemailPlayer, setVoicemailPlayer] = useState<VoicemailSummary | null>(null);
+  /** Spec 004 RF-23: the call whose detail is open, or null on the shell. */
+  const [callDetailId, setCallDetailId] = useState<number | null>(null);
   const [deviceDb, setDeviceDb] = useState<SqliteExecutor | null>(null);
   const clientRef = useRef<RealtimeClient | null>(null);
   /** Latest session, read by the 401 handler without re-registering it. */
@@ -209,6 +212,7 @@ export function AppNavigator({
     setActiveCall(null);
     setTab('history');
     setConfigRoute('configuration');
+    setCallDetailId(null);
     setAuthRoute('initial');
     // Spec 009 RF-16: only a real session end forgets the push token. A rebuild
     // or remount calls `stop()` instead, which leaves the row intact.
@@ -645,6 +649,11 @@ export function AppNavigator({
         return true;
       }
 
+      if (callDetailId !== null) {
+        setCallDetailId(null);
+        return true;
+      }
+
       if (tab !== 'history') {
         setTab('history');
         return true;
@@ -656,7 +665,7 @@ export function AppNavigator({
     return () => {
       subscription.remove();
     };
-  }, [offer, session, authRoute, tab, configRoute]);
+  }, [offer, session, authRoute, tab, configRoute, callDetailId]);
 
   if (voicemailPlayer !== null && session !== null) {
     const item = voicemailPlayer;
@@ -710,6 +719,21 @@ export function AppNavigator({
           // Spec 021: the assistant says the user's phrase on this call.
           await speakToCaller(session.accessToken, offer.callControlId, request);
         }}
+      />
+    );
+  }
+
+  /**
+   * Spec 004 RF-23: the call detail is a full screen, not a panel over the shell,
+   * because it is where the user reads a transcript and files a report. It sits
+   * below the offer and in-call surfaces so an incoming call always wins.
+   */
+  if (callDetailId !== null && session !== null) {
+    return (
+      <CallDetailScreen
+        accessToken={session.accessToken}
+        callId={callDetailId}
+        onBack={() => setCallDetailId(null)}
       />
     );
   }
@@ -771,6 +795,7 @@ export function AppNavigator({
       }}
       onChangeConfigRoute={setConfigRoute}
       onOpenVoicemail={(item) => setVoicemailPlayer(item)}
+      onOpenCall={(callId) => setCallDetailId(callId)}
       deviceDb={deviceDb}
       exceptionPort={exceptionPort}
       onProfileUpdated={(profile) => {
@@ -789,6 +814,7 @@ function SignedInShell({
   onChangeTab,
   onChangeConfigRoute,
   onOpenVoicemail,
+  onOpenCall,
   deviceDb,
   exceptionPort,
   onProfileUpdated,
@@ -800,6 +826,7 @@ function SignedInShell({
   onChangeTab: (tab: Tab) => void;
   onChangeConfigRoute: (route: ConfigRoute) => void;
   onOpenVoicemail: (item: VoicemailSummary) => void;
+  onOpenCall: (callId: number) => void;
   deviceDb: SqliteExecutor | null;
   exceptionPort: ExceptionMirrorPort;
   onProfileUpdated: (profile: UserProfile) => void;
@@ -876,7 +903,7 @@ function SignedInShell({
       );
     }
 
-    return <CallHistoryScreen accessToken={session.accessToken} />;
+    return <CallHistoryScreen accessToken={session.accessToken} onOpenCall={onOpenCall} />;
   })();
 
   return (

@@ -1,10 +1,11 @@
-import type { ApiResponse, CallHistoryItem } from '@moshimoshi/shared';
+import type { ApiResponse, CallDetail, CallHistoryItem } from '@moshimoshi/shared';
 
 import { apiClient } from './client';
 import {
   answerCall,
   declineCall,
   sendToVoicemail,
+  fetchCallDetail,
   fetchCallHistory,
   type CallActionAcknowledgement,
 } from './calls';
@@ -56,6 +57,53 @@ describe('call history API client', () => {
     mockGet.mockRejectedValue(new Error('network down'));
 
     await expect(fetchCallHistory('access-token')).rejects.toThrow('network down');
+  });
+
+  it('sends the filter and query as parameters (RF-20, RF-21)', async () => {
+    mockGet.mockResolvedValue({ data: { statusCode: 200, data: [], message: 'ok' } });
+
+    await fetchCallHistory('access-token', { category: 'blocked', q: ' banco ' });
+
+    expect(mockGet).toHaveBeenCalledWith('/calls', {
+      headers: { Authorization: 'Bearer access-token' },
+      params: { category: 'blocked', q: 'banco' },
+    });
+  });
+
+  it('omits the default filter and an empty query from the request', async () => {
+    mockGet.mockResolvedValue({ data: { statusCode: 200, data: [], message: 'ok' } });
+
+    await fetchCallHistory('access-token', { category: 'all', q: '   ' });
+
+    expect(mockGet).toHaveBeenCalledWith('/calls', {
+      headers: { Authorization: 'Bearer access-token' },
+    });
+  });
+});
+
+describe('call detail API client', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+  });
+
+  it('reads one call with the token and unwraps the envelope (RF-23)', async () => {
+    const item: CallDetail = {
+      ...ITEM,
+      hasTranscript: true,
+      blockedRange: null,
+      screeningTranscript: 'Llamo por el banco',
+      voicemailTranscript: null,
+    };
+    mockGet.mockResolvedValue({
+      data: { statusCode: 200, data: item, message: 'Detalle de la llamada.' },
+    });
+
+    const result = await fetchCallDetail('access-token', 7);
+
+    expect(result).toEqual(item);
+    expect(mockGet).toHaveBeenCalledWith('/calls/7', {
+      headers: { Authorization: 'Bearer access-token' },
+    });
   });
 });
 

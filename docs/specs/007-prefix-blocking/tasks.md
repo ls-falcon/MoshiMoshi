@@ -99,3 +99,8 @@ Task 5 (Mobile SQLite Sync Service) ──┴──► Task 9 (Mobile Offline SQ
 - **Covers**: RF-21 through RF-23.
 - **Scope**: record which range matched (the column exists), and surface it in the history row and the call detail as `Bloqueado por prefijo <range>`. Confirm in writing that a prefix-blocked call produces no push, sound or vibration.
 - **Done when**: the matched range is visible without opening the prefix list, and no blocked call notifies the user.
+- **Implementation**: `Call.blocked_prefix_id` already recorded the rule; `CallHistoryService` now composes
+  the range from `BlockedPrefix` in one query (no FK, because the column is display data for a rule that can
+  be deleted) and carries it as `blockedRange` on the item and the detail. `CallHistoryScreen` and
+  `CallDetailScreen` render `Bloqueado por prefijo <range>` from that value. RF-23 needed no code change:
+  the prefix path rejects at signalling before any push, ring or transcription is dispatched.

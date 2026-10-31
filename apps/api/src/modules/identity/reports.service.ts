@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
+  CONCEALED_CALLER_ID,
   REPORT_FLOOR,
   REPORT_WINDOW_DAYS,
   majorityCategory,
@@ -17,9 +18,6 @@ export type ReportFailure = 'anonymous' | 'whitelisted' | 'own_number' | 'unknow
 export type ReportOutcome =
   | { ok: true; replaced: boolean }
   | { ok: false; reason: ReportFailure };
-
-/** The placeholder stored for a concealed caller id; there is nothing to report. */
-const ANONYMOUS = 'ANONYMOUS';
 
 /**
  * Spec 023: the write side of caller reputation.
@@ -58,7 +56,7 @@ export class ReportsService {
     category: ReportCategory,
     comment: string = '',
   ): Promise<ReportOutcome> {
-    if (phoneNumber === ANONYMOUS) {
+    if (phoneNumber === CONCEALED_CALLER_ID) {
       return { ok: false, reason: 'anonymous' };
     }
 

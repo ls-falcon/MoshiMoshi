@@ -1,9 +1,15 @@
-import type { ApiResponse, CallHistoryItem } from '@moshimoshi/shared';
+import type { ApiResponse, CallDetail, CallHistoryCategory, CallHistoryItem } from '@moshimoshi/shared';
 
 import { apiClient } from './client';
 
 /** Spec 004 RF-12: the call-history endpoint owned by the authenticated caller. */
 export const CALL_HISTORY_PATH = '/calls';
+
+/** Spec 004 RF-19 to RF-22: the filter and the text query a list request may carry. */
+export interface CallHistoryQuery {
+  category?: CallHistoryCategory;
+  q?: string;
+}
 
 /**
  * Fetches the signed-in user's call history (RF-12, RF-15).
@@ -12,11 +18,47 @@ export const CALL_HISTORY_PATH = '/calls';
  * no user id of its own: there is no parameter here that could widen the result
  * set to another account. Unwraps the shared envelope so the screen receives
  * only the wire contract.
+ *
+ * The filter and query are sent only when they narrow something: the default
+ * `all` chip and an empty search produce the same request as before Spec 004's
+ * amendment, so the common case stays a single unparameterized read.
  */
-export async function fetchCallHistory(accessToken: string): Promise<CallHistoryItem[]> {
+export async function fetchCallHistory(
+  accessToken: string,
+  query: CallHistoryQuery = {},
+): Promise<CallHistoryItem[]> {
+  const params: Record<string, string> = {};
+  if (query.category !== undefined && query.category !== 'all') {
+    params.category = query.category;
+  }
+  const text = query.q?.trim() ?? '';
+  if (text.length > 0) {
+    params.q = text;
+  }
+
   const response = await apiClient.get<ApiResponse<CallHistoryItem[]>>(CALL_HISTORY_PATH, {
     headers: { Authorization: `Bearer ${accessToken}` },
+    ...(Object.keys(params).length > 0 ? { params } : {}),
   });
+
+  return response.data.data;
+}
+
+/**
+ * Spec 004 RF-23: one call with its screening and voicemail transcripts.
+ *
+ * The backend scopes the read by the token and answers `404` for another
+ * account's call, so an unknown id and a forbidden id are indistinguishable here
+ * by design.
+ */
+export async function fetchCallDetail(
+  accessToken: string,
+  callId: number,
+): Promise<CallDetail> {
+  const response = await apiClient.get<ApiResponse<CallDetail>>(
+    `${CALL_HISTORY_PATH}/${callId}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
 
   return response.data.data;
 }

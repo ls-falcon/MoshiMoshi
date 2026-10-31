@@ -9,6 +9,17 @@ Update this file in the same change that introduces or resolves an item.
 
 ## Verified since this file was created
 
+- **Specs 023 (reporting) plus the Spec 004 / 007 history amendments implemented (2026-10-31).** A call can
+  now be rated from its detail with the four closed categories, one report per account per 90 days
+  (resubmission replaces it), and a floor of three distinct reporters before a number's category moves;
+  ties go to the more dangerous label, and concealed callers, the user's own numbers and whitelisted
+  numbers are refused. The history gained the five filter chips and a two-character search over the number
+  or the screening transcript (case- and accent-insensitive), each row opens a detail with both transcripts,
+  and a prefix-blocked row states `Bloqueado por prefijo <range>`. Gates green (shared 131, API 638, e2e
+  141, mobile 517). **Still unverified:** the report write path against a populated `PhoneNumber` table, the
+  read side of a category change reaching the device's reputation cache, and the detail layout on a real
+  screen.
+
 - **Specs 021 and 022 implemented (2026-10-30).** Quick replies and free text are spoken through the
   assistant (interruption and speech in one `speak` with `stop: 'all'`; a terminal reply ends in the
   mailbox), and the availability profile is reduced to three values with STRICT handing unknown callers to

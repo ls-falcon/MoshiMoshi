@@ -1,5 +1,6 @@
 import {
   CARRIER_LABELS,
+  CONCEALED_CALLER_ID,
   RISK_BAND_LOW_MAX,
   RISK_BAND_MEDIUM_MAX,
   RISK_LEVEL_LABELS,
@@ -8,6 +9,9 @@ import {
 } from './caller-identity';
 
 describe('caller identity and risk (Spec 016)', () => {
+  it('pins the concealed-caller placeholder both apps compare against (Spec 004 RF-4)', () => {
+    expect(CONCEALED_CALLER_ID).toBe('ANONYMOUS');
+  });
   it('maps band boundaries correctly (RF-6)', () => {
     expect(riskLevelFor(0)).toBe('LOW');
     expect(riskLevelFor(39)).toBe('LOW');

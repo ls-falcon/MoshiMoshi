@@ -1,4 +1,4 @@
-import { formatRelativeCallTime } from './formatCallTime';
+import { callDurationLabel, formatAbsoluteCallTime, formatRelativeCallTime } from './formatCallTime';
 
 /**
  * `jest.setup.js` pins `TZ=UTC`, so these are exact local-time assertions rather
@@ -36,5 +36,24 @@ describe('formatRelativeCallTime', () => {
 
   it('formats midnight as 00:00', () => {
     expect(formatRelativeCallTime('2026-10-02T00:00:00.000Z', NOW)).toBe('Hoy, 00:00');
+  });
+});
+
+describe('formatAbsoluteCallTime', () => {
+  it('shows the full date with the year for the detail screen (Spec 004 RF-23)', () => {
+    expect(formatAbsoluteCallTime('2026-09-28T08:05:00.000Z')).toBe('28 sep 2026, 08:05');
+  });
+
+  it('falls back to a neutral label for an unparsable timestamp', () => {
+    expect(formatAbsoluteCallTime('not-a-date')).toBe('Hora desconocida');
+  });
+});
+
+describe('callDurationLabel', () => {
+  it('renders mm:ss for an ended call and the in-progress marker for a live one', () => {
+    expect(
+      callDurationLabel({ endedAt: '2026-10-02T12:01:05.000Z', durationSeconds: 65 }),
+    ).toBe('01:05');
+    expect(callDurationLabel({ endedAt: null, durationSeconds: 0 })).toBe('En curso');
   });
 });

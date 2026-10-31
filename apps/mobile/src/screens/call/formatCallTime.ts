@@ -6,8 +6,25 @@
  * being useful. Spanish, like every other user-facing string.
  */
 
+import { formatCallDuration } from '@moshimoshi/shared';
+
 const MINUTES_IN_DAY = 24 * 60;
 const UNKNOWN_TIME_LABEL = 'Hora desconocida';
+
+/** A call with no end instant is still ringing, so it has no duration to show. */
+export const IN_PROGRESS_LABEL = 'En curso';
+
+/**
+ * The duration a call row shows: `mm:ss`, or the in-progress marker while the
+ * call has not ended. Shared by the history list and the call detail so the two
+ * cannot describe the same live call differently.
+ */
+export function callDurationLabel(call: {
+  endedAt: string | null;
+  durationSeconds: number;
+}): string {
+  return call.endedAt === null ? IN_PROGRESS_LABEL : formatCallDuration(call.durationSeconds);
+}
 
 const MONTHS_SHORT = [
   'ene',
@@ -64,4 +81,21 @@ export function formatRelativeCallTime(startedAt: string, now: Date = new Date()
   const day = String(parsed.getDate()).padStart(2, '0');
   const month = MONTHS_SHORT[parsed.getMonth()];
   return `${day} ${month}, ${clockTime(parsed)}`;
+}
+
+/**
+ * The exact instant of a call, for the detail screen (Spec 004 RF-23).
+ *
+ * The list answers "when relative to now"; the detail is where the user checks
+ * the date itself, so it shows the full calendar day with the year.
+ */
+export function formatAbsoluteCallTime(startedAt: string): string {
+  const parsed = new Date(startedAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return UNKNOWN_TIME_LABEL;
+  }
+
+  const day = String(parsed.getDate()).padStart(2, '0');
+  const month = MONTHS_SHORT[parsed.getMonth()];
+  return `${day} ${month} ${parsed.getFullYear()}, ${clockTime(parsed)}`;
 }

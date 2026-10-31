@@ -146,6 +146,7 @@ export type {
 /** Spec 016: caller identity, line type and preventive risk level. */
 export {
   CARRIER_LABELS,
+  CONCEALED_CALLER_ID,
   RISK_BAND_LOW_MAX,
   RISK_BAND_MEDIUM_MAX,
   RISK_LEVEL_LABELS,

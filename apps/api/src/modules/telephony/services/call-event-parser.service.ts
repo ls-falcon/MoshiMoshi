@@ -1,13 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { normalizePhoneNumber } from '@moshimoshi/shared';
+import { CONCEALED_CALLER_ID, normalizePhoneNumber } from '@moshimoshi/shared';
 
 /**
  * Spec 004 RF-4: a concealed or unnormalizable caller id is recorded under this
  * literal, not as an empty string, so the filter pipeline and the UI can treat
  * "anonymous" as a real, matchable value.
+ *
+ * The literal itself lives in the shared contract, because the mobile client
+ * compares against it too (Spec 023 RF-13 hides the rating for a concealed
+ * caller); this name is kept for the many call sites that already use it.
  */
-export const ANONYMOUS_ORIGIN = 'ANONYMOUS';
+export const ANONYMOUS_ORIGIN = CONCEALED_CALLER_ID;
 
 /** Call Control events Spec 004 handles; anything else is acknowledged but ignored. */
 export const SUPPORTED_CALL_EVENTS = [
