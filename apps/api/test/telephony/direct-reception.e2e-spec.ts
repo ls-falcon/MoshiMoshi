@@ -37,6 +37,13 @@ const DEVICE_LEG_ID = 'v3:direct-e2e-device';
 const SIP_USERNAME = 'gencred_direct_e2e';
 
 class FakeCallControl {
+  readonly spokenText: string[] = [];
+
+  async speak(callControlId: string, text: string): Promise<boolean> {
+    this.spokenText.push(callControlId + ':' + text);
+    return true;
+  }
+
   readonly answers: string[] = [];
   readonly hangups: string[] = [];
   readonly playbacks: string[] = [];
@@ -236,7 +243,17 @@ describe('Spec 017 direct reception (e2e)', () => {
     await postWebhook(initiated(CALLER_LEG_ID, WHITELISTED_ORIGIN));
     await waitForDial();
 
-    // The mailbox starts recording and transcription for the same caller leg...
+    // Spec 019 RF-5: the mailbox speaks first, and recording starts when that
+    // greeting ends, so the caller is never recorded over the prompt.
+    await waitFor(
+      () => callControl.spokenText,
+      (texts) => texts.some((entry) => entry.startsWith(CALLER_LEG_ID)),
+      'the mailbox greeting',
+    );
+    await postWebhook(
+      envelope('call.speak.ended', { call_control_id: CALLER_LEG_ID }),
+    );
+
     await waitFor(
       () => callControl.recordings,
       (recordings) => recordings.includes(CALLER_LEG_ID),

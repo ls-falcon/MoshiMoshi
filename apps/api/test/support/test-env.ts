@@ -48,6 +48,5 @@ process.env.TELNYX_PUBLIC_KEY =
 // push before dialling. Forced to zero so the suites do not pay the real delay.
 process.env.DIRECT_RING_REGISTER_DELAY_MS = '0';
 
-// Spec 019 RF-5: the greeting cue the mailbox plays before recording. Forced so
-// the handoff path is exercised regardless of a developer's local `.env`.
-process.env.VOICEMAIL_GREETING_URL = 'https://media.example.test/voicemail-greeting.wav';
+// Spec 019 RF-5: the mailbox greeting is spoken by the assistant, so there is no
+// greeting asset to configure in the e2e environment.

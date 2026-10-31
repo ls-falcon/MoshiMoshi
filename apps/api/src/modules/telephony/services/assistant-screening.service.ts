@@ -13,8 +13,10 @@ import type {
 } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
+import { AvailabilityProfileService } from '../../filtering/services/availability-profile.service';
 import { AnswerOfferService } from './answer-offer.service';
 import { TelnyxCallControlService } from './telnyx-call-control.service';
+import { VoicemailService } from './voicemail.service';
 
 /** Spec 018: the name/reason answer closes after this much silence. */
 export const SILENCE_WINDOW_MS = 5_000;
@@ -27,6 +29,12 @@ export const PHANTOM_SILENCE_STATUS = 'PHANTOM_SILENCE';
 
 /** Fallback when `call.speak.ended` is late or missing (observed in the wild). */
 export const SPEAK_END_FALLBACK_MS = 4_000;
+
+/**
+ * Spec 022 RF-4: how long a BUSY caller is given to state their reason before the
+ * mailbox takes over. The assistant has already asked; this is the answer window.
+ */
+export const BUSY_REASON_WINDOW_MS = 10_000;
 
 export interface ScreeningUpdatePort {
   emitScreeningUpdate(userId: number, payload: ScreeningUpdatePayload): Promise<boolean>;
@@ -50,6 +58,9 @@ interface ScreeningSession {
   phantomTimer: NodeJS.Timeout | null;
   speakEndFallback: NodeJS.Timeout | null;
   persistTimer: NodeJS.Timeout | null;
+  /** Spec 022 RF-4: the offer was withheld by BUSY, so the mailbox takes over. */
+  busyMailbox: boolean;
+  busyTimer: NodeJS.Timeout | null;
   promptText: string;
 }
 
@@ -101,6 +112,8 @@ export class AssistantScreeningService {
     private readonly callControl: TelnyxCallControlService,
     private readonly answerOffer: AnswerOfferService,
     @Inject(SCREENING_UPDATE_PORT) private readonly updates: ScreeningUpdatePort,
+    private readonly profiles: AvailabilityProfileService,
+    private readonly voicemail: VoicemailService,
     private readonly config: ConfigService,
   ) {}
 
@@ -124,6 +137,8 @@ export class AssistantScreeningService {
       phantomTimer: null,
       speakEndFallback: null,
       persistTimer: null,
+      busyMailbox: false,
+      busyTimer: null,
       promptText: '',
     };
     this.sessions.set(callControlId, session);
@@ -280,12 +295,23 @@ export class AssistantScreeningService {
     await this.flushPersist(session);
 
     // Spec 018 decision B: notify the user on MATCH, MISMATCH and UNKNOWN.
-    await this.answerOffer.beginScreening({
-      callControlId,
-      userId: session.userId,
-      reason: 'assistant_completed',
-      nameMatch: session.nameMatch,
-    });
+    // Spec 022 RF-3, RF-4: BUSY only offers a match; everything else still gets
+    // the reason question and then goes to the mailbox.
+    const profile = await this.profiles.getProfile(session.userId);
+    const shouldOffer = profile !== 'BUSY' || session.nameMatch === 'MATCH';
+    if (shouldOffer) {
+      await this.answerOffer.beginScreening({
+        callControlId,
+        userId: session.userId,
+        reason: 'assistant_completed',
+        nameMatch: session.nameMatch,
+      });
+    } else {
+      session.busyMailbox = true;
+      this.logger.log(
+        `BUSY profile: ${callControlId} has no name match (${session.nameMatch}); the offer is withheld.`,
+      );
+    }
     await this.broadcast(callControlId, session);
 
     const spoken = await this.callControl.speak(callControlId, ASSISTANT_REASON_GREETING);
@@ -295,6 +321,68 @@ export class AssistantScreeningService {
     session.promptText = `${session.promptText} ${ASSISTANT_REASON_GREETING}`.trim();
     this.armPhantom(callControlId, session);
     this.armSpeakEndFallback(callControlId, session);
+
+    if (session.busyMailbox) {
+      this.armBusyMailbox(callControlId, session);
+    }
+  }
+
+  /**
+   * Spec 022 RF-4: the caller answered the reason question, so the mailbox takes
+   * over. The window is the time given to speak; the assistant releases the call
+   * first so the mailbox owns the transcript from that point.
+   */
+  private armBusyMailbox(callControlId: string, session: ScreeningSession): void {
+    if (session.busyTimer) {
+      clearTimeout(session.busyTimer);
+    }
+    session.busyTimer = setTimeout(() => {
+      session.busyTimer = null;
+      void this.handBusyCallToMailbox(callControlId, session);
+    }, BUSY_REASON_WINDOW_MS);
+    session.busyTimer.unref?.();
+  }
+
+  private async handBusyCallToMailbox(
+    callControlId: string,
+    session: ScreeningSession,
+  ): Promise<void> {
+    if (this.sessions.get(callControlId) !== session) {
+      return;
+    }
+    this.clearTimers(session);
+    this.sessions.delete(callControlId);
+    try {
+      await this.voicemail.start(callControlId, session.userId, session.callId);
+    } catch (error) {
+      this.logger.warn(
+        `BUSY mailbox handoff failed for ${callControlId}: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /** Spec 021 RF-6: repeat the question the user's phrase interrupted. */
+  async resumePrompt(callControlId: string): Promise<boolean> {
+    const session = this.sessions.get(callControlId);
+    if (!session) {
+      return false;
+    }
+
+    const prompt =
+      session.phase === 'reason' || session.phase === 'awaiting_reason_speech'
+        ? ASSISTANT_REASON_GREETING
+        : ASSISTANT_NAME_GREETING;
+    const spoken = await this.callControl.speak(callControlId, prompt);
+    if (spoken) {
+      session.promptText = `${session.promptText} ${prompt}`.trim();
+      this.armSpeakEndFallback(callControlId, session);
+    }
+    return spoken;
+  }
+
+  /** Spec 021 RF-10: true while this call has a live assistant session. */
+  hasSession(callControlId: string): boolean {
+    return this.sessions.has(callControlId);
   }
 
   private async broadcast(
@@ -440,6 +528,10 @@ export class AssistantScreeningService {
     if (session.phantomTimer) {
       clearTimeout(session.phantomTimer);
       session.phantomTimer = null;
+    }
+    if (session.busyTimer) {
+      clearTimeout(session.busyTimer);
+      session.busyTimer = null;
     }
   }
 

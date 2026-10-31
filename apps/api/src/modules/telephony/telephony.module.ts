@@ -19,7 +19,6 @@ import { DirectReceptionService, DIRECT_RING_PUSH_PORT } from './services/direct
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { RealtimeServer } from './realtime.server';
 import { RingbackToneController } from './ringback-tone.controller';
-import { VoicemailGreetingToneController } from './voicemail-greeting-tone.controller';
 import { LoggingTakeoverPushService } from './telephony-default-ports';
 import { FirebaseAdminMessagingClient } from './services/firebase-admin-messaging.client';
 import { FcmTakeoverPushService } from './services/fcm-takeover-push.service';
@@ -34,6 +33,7 @@ import {
 } from './services/assistant-screening.service';
 import { DeepfakeScreeningService } from './services/deepfake-screening.service';
 import { VoicemailService, VOICEMAIL_PUSH_PORT } from './services/voicemail.service';
+import { ScreeningSpeechService } from './services/screening-speech.service';
 import { TakeoverNotificationService } from './services/takeover-notification.service';
 import { TelnyxCallControlService } from './services/telnyx-call-control.service';
 import { TelephonyRateLimiterService } from './services/telephony-rate-limiter.service';
@@ -43,6 +43,7 @@ import { VirtualNumberService } from './services/virtual-number.service';
 import { TelephonyController } from './telephony.controller';
 import { TelephonyWebhookController } from './telephony-webhook.controller';
 import { VoicemailController } from './voicemail.controller';
+import { ScreeningSpeechController } from './screening-speech.controller';
 
 /**
  * Owns the master Telnyx API key via `ConfigModule`. The key is read from the
@@ -66,9 +67,8 @@ import { VoicemailController } from './voicemail.controller';
     CallActionController,
     // Spec 009 RF-19: the public ringback asset Telnyx fetches for comfort audio.
     RingbackToneController,
-    // Spec 019 RF-5: the public greeting cue for a call handed to the mailbox.
-    VoicemailGreetingToneController,
     VoicemailController,
+    ScreeningSpeechController,
   ],
   providers: [
     TelnyxWebRtcService,
@@ -79,6 +79,7 @@ import { VoicemailController } from './voicemail.controller';
     CallEventParserService,
     InboundCallService,
     VoicemailService,
+    ScreeningSpeechService,
     CallHistoryService,
     CallComfortAudioService,
     ActiveCallService,

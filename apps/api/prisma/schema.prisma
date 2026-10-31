@@ -59,25 +59,21 @@ model FilteringConfig {
   config_id             Int                     @id @default(autoincrement())
   user_id               Int                     @unique
   profile_status        FilteringProfileStatus  @default(AVAILABLE)
-  silence_filter_active Boolean                 @default(false)
   temp_exception_active Boolean                 @default(false)
   exception_expires_at  DateTime?
   /// Spec 020: when the window started, for the status screen.
   exception_started_at  DateTime?
   exception_mode        TemporaryExceptionMode?
   profile_status_before FilteringProfileStatus?
-  silence_filter_before Boolean?
   updated_at            DateTime                @default(now()) @updatedAt
   user                  User                    @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
 }
 
 /// The user's availability, as the client shows it (Spec 007).
 enum FilteringProfileStatus {
-  WORK
-  MEETING
-  REST
   AVAILABLE
-  CUSTOM
+  BUSY
+  STRICT
 }
 
 /// How unknown calls are treated while the temporary exception is active

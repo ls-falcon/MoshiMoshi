@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 
 import { BlockedPrefixController } from './blocked-prefix.controller';
+import { AvailabilityProfileController } from './availability-profile.controller';
 import { PersonalListController } from './personal-list.controller';
 import { TemporaryExceptionController } from './temporary-exception.controller';
+import { AvailabilityProfileService } from './services/availability-profile.service';
 import { BlockedPrefixService } from './services/blocked-prefix.service';
 import { PersonalListService } from './services/personal-list.service';
 import { PersonalListSignalingFilterService } from './services/personal-list-signaling-filter.service';
@@ -27,13 +29,19 @@ import { TemporaryExceptionService } from './services/temporary-exception.servic
  * pure decision over Prisma data.
  */
 @Module({
-  controllers: [BlockedPrefixController, PersonalListController, TemporaryExceptionController],
+  controllers: [
+    BlockedPrefixController,
+    PersonalListController,
+    TemporaryExceptionController,
+    AvailabilityProfileController,
+  ],
   providers: [
     BlockedPrefixService,
     PersonalListService,
     PersonalListSignalingFilterService,
     SignalingPrefixFilterService,
     TemporaryExceptionService,
+    AvailabilityProfileService,
   ],
   exports: [
     BlockedPrefixService,
@@ -41,6 +49,7 @@ import { TemporaryExceptionService } from './services/temporary-exception.servic
     PersonalListSignalingFilterService,
     SignalingPrefixFilterService,
     TemporaryExceptionService,
+    AvailabilityProfileService,
   ],
 })
 export class FilteringModule {}

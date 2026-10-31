@@ -25,6 +25,8 @@ screened in the cloud before it could reach the phone.
   control how much filtering remains.
 - US-3: As a registered user, I want the window to revert and tell me when it ends, so that I do not
   leave my phone unprotected by mistake.
+- US-4: As a registered user, I want the timer to restore my rules by itself, so that forgetting about
+  the window cannot leave me unprotected.
 
 ## Functional Requirements (EARS Acceptance Criteria)
 
@@ -49,7 +51,9 @@ screened in the cloud before it could reach the phone.
 - RF-11: WHEN the user cancels the window, THE SYSTEM shall restore the configuration in force
   before activation.
 - RF-12: WHEN the window expires or is cancelled, THE SYSTEM shall notify the user that normal
-  filtering is back.
+  filtering is back, without sound or vibration, in a dismissible notice.
+- RF-12a: WHEN the restore job runs, THE SYSTEM shall restore every expired account regardless of its
+  availability profile, returning it to the profile in force before activation (Spec 022 RF-15).
 - RF-13: THE SYSTEM shall show the active mode and the remaining time, with a cancel action.
 - RF-14: THE SYSTEM shall not change the outcome of a call already in progress when the window is
   activated, expires or is cancelled.

@@ -1,18 +1,31 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 
-import { transcriptExcerpt } from '@moshimoshi/shared';
+import { suppressesVoicemailPush, transcriptExcerpt } from '@moshimoshi/shared';
 import type { VoicemailPushPayload, VoicemailSummary } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
+import { AvailabilityProfileService } from '../../filtering/services/availability-profile.service';
 import { CallComfortAudioService } from './call-comfort-audio.service';
+import { TERMINAL_CALL_STATUSES as TERMINAL_STATUSES } from './inbound-call.service';
 import { TelnyxCallControlService } from './telnyx-call-control.service';
 
 /** Spec 019 RF-7: the maximum message length. */
 export const VOICEMAIL_MAX_DURATION_SECONDS = 120;
 
-/** Spec 019: default greeting tone when no dedicated asset is configured. */
-export const VOICEMAIL_GREETING_ENV = 'VOICEMAIL_GREETING_URL';
+/**
+ * Spec 019 RF-5: the spoken greeting, in Spanish, with the assistant's voice.
+ *
+ * It is a phrase rather than an asset so the mailbox explains itself out of the
+ * box, and so changing the wording does not need a recording or a deploy of audio.
+ */
+export const VOICEMAIL_GREETING_TEXT =
+  'Ahora no podemos atenderte. Deja tu mensaje después del tono.';
+
+/**
+ * Fallback when `call.speak.ended` never arrives: recording starts anyway, so a
+ * lost webhook cannot cost the caller their message.
+ */
+export const GREETING_END_FALLBACK_MS = 8_000;
 
 export interface VoicemailPushPort {
   dispatchVoicemail(userId: number, payload: VoicemailPushPayload): Promise<boolean>;
@@ -29,6 +42,9 @@ interface MailboxSession {
   durationSeconds: number;
   startedAtMs: number;
   timer: NodeJS.Timeout | null;
+  /** Spec 019 RF-5: recording waits for the spoken greeting to end. */
+  greetingTimer: NodeJS.Timeout | null;
+  recordingStarted: boolean;
   finishing: boolean;
 }
 
@@ -49,7 +65,7 @@ export class VoicemailService {
     private readonly callControl: TelnyxCallControlService,
     private readonly comfortAudio: CallComfortAudioService,
     @Inject(VOICEMAIL_PUSH_PORT) private readonly push: VoicemailPushPort,
-    private readonly config: ConfigService,
+    private readonly profiles: AvailabilityProfileService,
   ) {}
 
   get activeCount(): number {
@@ -74,19 +90,52 @@ export class VoicemailService {
       durationSeconds: 0,
       startedAtMs: Date.now(),
       timer: null,
+      greetingTimer: null,
+      recordingStarted: false,
       finishing: false,
     };
     this.sessions.set(callControlId, session);
 
     await this.comfortAudio.stopRingback(callControlId);
-    const greeting = this.config.get<string>(VOICEMAIL_GREETING_ENV);
-    if (greeting) {
-      await this.callControl.startPlayback(callControlId, { audioUrl: greeting, loop: 1 });
-    } else {
+
+    // Spec 019 RF-5: the greeting is spoken in Spanish, and recording starts when
+    // it ends so the caller is never asked to speak into a playing prompt.
+    session.greetingTimer = setTimeout(() => {
+      void this.beginRecording(callControlId);
+    }, GREETING_END_FALLBACK_MS);
+    session.greetingTimer.unref?.();
+
+    const spoken = await this.callControl.speak(callControlId, VOICEMAIL_GREETING_TEXT);
+    if (!spoken) {
+      // A rejected greeting must not cost the caller their message.
       this.logger.warn(
-        `${VOICEMAIL_GREETING_ENV} is not configured; the mailbox starts with silence.`,
+        `Mailbox greeting could not be spoken for ${callControlId}; recording starts now.`,
       );
+      await this.beginRecording(callControlId);
     }
+  }
+
+  /** `call.speak.ended`: the greeting finished, so the mailbox starts recording. */
+  async handleSpeakEnded(callControlId: string): Promise<boolean> {
+    const session = this.sessions.get(callControlId);
+    if (!session || session.recordingStarted) {
+      return false;
+    }
+    await this.beginRecording(callControlId);
+    return true;
+  }
+
+  private async beginRecording(callControlId: string): Promise<void> {
+    const session = this.sessions.get(callControlId);
+    if (!session || session.recordingStarted) {
+      return;
+    }
+    session.recordingStarted = true;
+    if (session.greetingTimer) {
+      clearTimeout(session.greetingTimer);
+      session.greetingTimer = null;
+    }
+    session.startedAtMs = Date.now();
 
     await this.callControl.startRecording(callControlId);
     await this.callControl.startTranscription(callControlId);
@@ -166,6 +215,7 @@ export class VoicemailService {
         },
       });
 
+      await this.recordVerdict(session.callId);
       await this.notify(session.userId, voicemail.voicemail_id, voicemail.transcript_text, duration);
     } catch (error) {
       this.logger.warn(
@@ -174,12 +224,49 @@ export class VoicemailService {
     }
   }
 
+  /**
+   * Records the mailbox outcome on the call, unless another stage already wrote a
+   * terminal verdict.
+   *
+   * It lives here because every mailbox entry point needs it — decline, timeout,
+   * unreachable device, and a STRICT profile — and duplicating the "do not relabel a
+   * terminal call" guard in each caller is how verdicts start drifting.
+   */
+  private async recordVerdict(callId: number): Promise<void> {
+    try {
+      const call = await this.prisma.call.findUnique({
+        where: { call_id: callId },
+        select: { final_status: true },
+      });
+      if (!call || TERMINAL_STATUSES.has(call.final_status)) {
+        return;
+      }
+      await this.prisma.call.update({
+        where: { call_id: callId },
+        data: { final_status: 'FORWARDED_VOICEMAIL' },
+      });
+    } catch (error) {
+      this.logger.debug(
+        `Could not record the mailbox verdict for call ${callId}: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /** Spec 019 RF-20: the push is suppressed in BUSY and STRICT (Spec 022 RF-7). */
   private async notify(
     userId: number,
     voicemailId: number,
     transcript: string,
     _duration: number,
   ): Promise<void> {
+    const profile = await this.profiles.getProfile(userId);
+    if (suppressesVoicemailPush(profile)) {
+      this.logger.log(
+        `Voicemail ${voicemailId} stored without a push: the ${profile} profile suppresses it.`,
+      );
+      return;
+    }
+
     const call = await this.prisma.voicemail.findUnique({
       where: { voicemail_id: voicemailId },
       select: { call: { select: { origin_number: true } } },

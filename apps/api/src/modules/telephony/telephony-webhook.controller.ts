@@ -6,12 +6,14 @@ import type { ApiResponse } from '@moshimoshi/shared';
 import { SignalingPrefixFilterService } from '../filtering/services/signaling-prefix-filter.service';
 import { PersonalListSignalingFilterService } from '../filtering/services/personal-list-signaling-filter.service';
 import { TemporaryExceptionService } from '../filtering/services/temporary-exception.service';
+import { AvailabilityProfileService } from '../filtering/services/availability-profile.service';
 import { TelnyxWebhookGuard } from './guards/telnyx-webhook.guard';
 import { AnswerOfferService } from './services/answer-offer.service';
 import { AssistantScreeningService } from './services/assistant-screening.service';
 import { CallComfortAudioService } from './services/call-comfort-audio.service';
 import { CallEventParserService } from './services/call-event-parser.service';
 import { DeepfakeScreeningService } from './services/deepfake-screening.service';
+import { ScreeningSpeechService } from './services/screening-speech.service';
 import { DeviceSipBridgeService } from './services/device-sip-bridge.service';
 import { DirectReceptionService } from './services/direct-reception.service';
 import { InboundCallService } from './services/inbound-call.service';
@@ -44,11 +46,13 @@ export class TelephonyWebhookController {
     private readonly prefixFilter: SignalingPrefixFilterService,
     private readonly personalListFilter: PersonalListSignalingFilterService,
     private readonly exceptions: TemporaryExceptionService,
+    private readonly profiles: AvailabilityProfileService,
     private readonly callControl: TelnyxCallControlService,
     private readonly comfortAudio: CallComfortAudioService,
     private readonly answerOffer: AnswerOfferService,
     private readonly assistantScreening: AssistantScreeningService,
     private readonly deepfake: DeepfakeScreeningService,
+    private readonly speech: ScreeningSpeechService,
     private readonly voicemail: VoicemailService,
     private readonly deviceSipBridge: DeviceSipBridgeService,
     private readonly directReception: DirectReceptionService,
@@ -226,13 +230,31 @@ export class TelephonyWebhookController {
             break;
           }
 
+          // Spec 022 RF-5, RF-6: STRICT hands every unknown call to the mailbox
+          // without the assistant, without an offer and without detection. It runs
+          // after the exception branches, so an active window still wins (RF-14).
+          const profile = await this.profiles.getProfile(ingested.call.user_id);
+          if (profile === 'STRICT') {
+            const answered = await this.callControl.answerCall(event.callControlId);
+            if (!answered) {
+              break;
+            }
+            await this.voicemail.start(
+              event.callControlId,
+              ingested.call.user_id,
+              ingested.call.call_id,
+            );
+            this.logger.log(`STRICT profile for ${event.callControlId}: caller in the mailbox.`);
+            break;
+          }
+
           // Spec 018: the assistant answers first, asks the recipient's name,
           // and only then notifies the user. Specs 005/006 moved silence and
           // synthetic-voice handling onto this path, so it is unconditional: there is
           // no audio pipeline left that could screen the call instead.
           //
           // Spec 006 RF-1: the carrier's deepfake classification is requested on this
-          // answer only — never for whitelisted or `DIRECT_RING` calls, which are not
+          // answer only  - Enever for whitelisted or `DIRECT_RING` calls, which are not
           // screened at all.
           const answered = await this.callControl.answerCall(event.callControlId, {
             deepfakeDetection: this.deepfakeEnabled(),
@@ -248,6 +270,14 @@ export class TelephonyWebhookController {
           break;
         }
         case 'call.speak.ended':
+          // Spec 019 RF-5: the mailbox greeting ended, so recording can start.
+          if (await this.voicemail.handleSpeakEnded(event.callControlId)) {
+            break;
+          }
+          // Spec 021 RF-6, RF-7: an injected phrase ended; resume or hand over.
+          if (await this.speech.handleSpeakEnded(event.callControlId)) {
+            break;
+          }
           // Spec 018: the assistant's prompt finished; open its answer window.
           await this.assistantScreening.handleSpeakEnded(event.callControlId);
           break;
@@ -313,7 +343,7 @@ export class TelephonyWebhookController {
           // so the dialled leg must stop ringing too.
           await this.deviceSipBridge.endRingingDeviceLeg(event.callControlId);
           this.directReception.forget(event.callControlId);
-          // Spec 014: same ownership rule for the dialled leg's own hangup — the
+          // Spec 014: same ownership rule for the dialled leg's own hangup  - Ethe
           // bridge ends the caller's leg and the generic handler records that one.
           if (await this.deviceSipBridge.notifyDeviceLegHangup(event.callControlId)) {
             break;

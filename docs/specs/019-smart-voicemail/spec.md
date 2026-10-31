@@ -34,8 +34,8 @@ device has it.
 - RF-3: WHEN the user activates Send to voicemail, THE SYSTEM shall hand the caller to the mailbox.
 - RF-4: WHEN the screening offer expires without a user action, THE SYSTEM shall hand the caller to
   the mailbox.
-- RF-5: WHEN a call is handed to the mailbox, THE SYSTEM shall play an indicative tone and begin
-  recording the caller's message.
+- RF-5: WHEN a call is handed to the mailbox, THE SYSTEM shall speak a fixed Spanish greeting with the
+  assistant's voice, and shall begin recording the caller's message when the greeting ends.
 - RF-6: WHILE the mailbox is recording, THE SYSTEM shall transcribe the caller's message.
 - RF-7: WHEN the caller stops speaking or the 120-second maximum is reached, THE SYSTEM shall end
   the recording and store the voicemail with the caller's E.164 number and duration.
@@ -60,6 +60,8 @@ device has it.
 - RF-18: THE SYSTEM shall expose a voicemail and its transcript only to the owner of the call.
 - RF-19: THE SYSTEM shall present the inbox, the player, the notification text, the pending state and
   all user-facing messages in Spanish, while preserving English for internal statuses.
+- RF-20: WHILE the availability profile is BUSY or STRICT (Spec 022), THE SYSTEM shall not send a push
+  notification for a stored voicemail; the inbox shows an unread badge instead.
 
 ## Non-Functional Requirements
 

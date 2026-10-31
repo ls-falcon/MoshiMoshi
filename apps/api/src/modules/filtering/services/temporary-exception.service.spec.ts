@@ -7,13 +7,11 @@ const NOW = new Date('2026-10-27T12:00:00.000Z');
 interface Row {
   user_id: number;
   profile_status: string;
-  silence_filter_active: boolean;
   temp_exception_active: boolean;
   exception_expires_at: Date | null;
   exception_started_at: Date | null;
   exception_mode: string | null;
   profile_status_before: string | null;
-  silence_filter_before: boolean | null;
 }
 
 interface FakeStore {
@@ -31,14 +29,12 @@ function harness(config: Partial<Row> | null = null) {
   if (config !== null) {
     rows.push({
       user_id: USER_ID,
-      profile_status: 'MEETING',
-      silence_filter_active: true,
+      profile_status: 'BUSY',
       temp_exception_active: false,
       exception_expires_at: null,
       exception_started_at: null,
       exception_mode: null,
       profile_status_before: null,
-      silence_filter_before: null,
       ...config,
     });
   }
@@ -86,13 +82,11 @@ function harness(config: Partial<Row> | null = null) {
           const created: Row = {
             user_id: args.where.user_id,
             profile_status: 'AVAILABLE',
-            silence_filter_active: false,
             temp_exception_active: false,
             exception_expires_at: null,
             exception_started_at: null,
             exception_mode: null,
             profile_status_before: null,
-            silence_filter_before: null,
             ...args.create,
           };
           rows.push(created);
@@ -137,35 +131,30 @@ describe('TemporaryExceptionService (Spec 020)', () => {
     });
     expect(rows[0]).toMatchObject({
       profile_status: 'AVAILABLE',
-      silence_filter_active: false,
       profile_status_before: 'AVAILABLE',
-      silence_filter_before: false,
       temp_exception_active: true,
     });
   });
 
   it('captures a non-default configuration before relaxing it', async () => {
-    const { service, rows } = harness({ profile_status: 'MEETING', silence_filter_active: true });
+    const { service, rows } = harness({ profile_status: 'BUSY' });
 
     await service.activate(USER_ID, 'BASIC_SCREENING', 30, NOW);
 
-    expect(rows[0].profile_status_before).toBe('MEETING');
-    expect(rows[0].silence_filter_before).toBe(true);
+    expect(rows[0].profile_status_before).toBe('BUSY');
     expect(rows[0].profile_status).toBe('AVAILABLE');
-    expect(rows[0].silence_filter_active).toBe(false);
   });
 
   it('does not destroy the original snapshot when a live window is renewed (RF-10)', async () => {
-    const { service, rows } = harness({ profile_status: 'REST', silence_filter_active: true });
+    const { service, rows } = harness({ profile_status: 'STRICT' });
 
     await service.activate(USER_ID, 'DIRECT_RING', 15, NOW);
     const later = new Date(NOW.getTime() + 5 * 60_000);
     const renewed = await service.activate(USER_ID, 'BASIC_SCREENING', 60, later);
 
     // The second activation replaced the mode and recomputed the expiry, but the
-    // snapshot still holds REST/true, never the relaxed AVAILABLE/false.
-    expect(rows[0].profile_status_before).toBe('REST');
-    expect(rows[0].silence_filter_before).toBe(true);
+    // snapshot still holds the original profile, never the relaxed AVAILABLE.
+    expect(rows[0].profile_status_before).toBe('STRICT');
     expect(renewed.exception).toMatchObject({
       mode: 'BASIC_SCREENING',
       expiresAt: '2026-10-27T13:05:00.000Z',
@@ -198,7 +187,7 @@ describe('TemporaryExceptionService (Spec 020)', () => {
   });
 
   it('cancels without creating a window for an untouched account (RF-11)', async () => {
-    const { service, store } = harness({ profile_status: 'WORK' });
+    const { service, store } = harness({ profile_status: 'AVAILABLE' });
 
     const status = await service.cancel(USER_ID, NOW);
 
@@ -207,7 +196,7 @@ describe('TemporaryExceptionService (Spec 020)', () => {
   });
 
   it('restores the pre-activation configuration on cancel (RF-11)', async () => {
-    const { service, rows } = harness({ profile_status: 'MEETING', silence_filter_active: true });
+    const { service, rows } = harness({ profile_status: 'BUSY' });
 
     await service.activate(USER_ID, 'DIRECT_RING', 15, NOW);
     const status = await service.cancel(USER_ID, NOW);
@@ -215,17 +204,15 @@ describe('TemporaryExceptionService (Spec 020)', () => {
     expect(status.active).toBe(false);
     expect(status.exception).toBeNull();
     expect(rows[0]).toMatchObject({
-      profile_status: 'MEETING',
-      silence_filter_active: true,
+      profile_status: 'BUSY',
       temp_exception_active: false,
       exception_mode: null,
       profile_status_before: null,
-      silence_filter_before: null,
     });
   });
 
   it('restores every due window in one transaction, and a second run is a no-op (RF-10)', async () => {
-    const { service, rows } = harness({ profile_status: 'REST', silence_filter_active: true });
+    const { service, rows } = harness({ profile_status: 'STRICT' });
     await service.activate(USER_ID, 'DIRECT_RING', 15, NOW);
 
     const restored = await service.restoreExpired(new Date(NOW.getTime() + 16 * 60_000));
@@ -234,8 +221,7 @@ describe('TemporaryExceptionService (Spec 020)', () => {
     expect(restored).toBe(1);
     expect(again).toBe(0);
     expect(rows[0]).toMatchObject({
-      profile_status: 'REST',
-      silence_filter_active: true,
+      profile_status: 'STRICT',
       temp_exception_active: false,
     });
   });

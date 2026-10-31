@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import { TakeoverOfferScreen } from './TakeoverOfferScreen';
 import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
@@ -13,6 +13,7 @@ function renderScreen(overrides: {
   onAnswer?: () => void;
   onDecline?: () => void;
   onVoicemail?: () => void;
+  onSpeak?: (request: { quickReplyId?: string; text?: string }) => Promise<void>;
 } = {}) {
   return render(
     <TakeoverOfferScreen
@@ -20,6 +21,7 @@ function renderScreen(overrides: {
       onAnswer={overrides.onAnswer ?? jest.fn()}
       onDecline={overrides.onDecline ?? jest.fn()}
       onVoicemail={overrides.onVoicemail ?? jest.fn()}
+      onSpeak={overrides.onSpeak}
     />,
   );
 }
@@ -79,7 +81,8 @@ describe('TakeoverOfferScreen (Spec 009 RF-10, RF-25; Spec 019 RF-2)', () => {
     expect(screen.getByText('Enviar a buzón')).toBeTruthy();
   });
 
-  it('delegates the mailbox handoff without declining (Spec 019 RF-3)', () => {    const onVoicemail = jest.fn();
+  it('delegates the mailbox handoff without declining (Spec 019 RF-3)', () => {
+    const onVoicemail = jest.fn();
     const onDecline = jest.fn();
     renderScreen({ onVoicemail, onDecline });
 
@@ -87,5 +90,38 @@ describe('TakeoverOfferScreen (Spec 009 RF-10, RF-25; Spec 019 RF-2)', () => {
 
     expect(onVoicemail).toHaveBeenCalledTimes(1);
     expect(onDecline).not.toHaveBeenCalled();
+  });
+
+  describe('voice injection (Spec 021)', () => {
+    it('offers the quick replies and sends the chosen id', async () => {
+      const onSpeak = jest.fn().mockResolvedValue(undefined);
+      renderScreen({ onSpeak });
+
+      fireEvent.press(screen.getByTestId('screening-quick-who_is_calling'));
+
+      await waitFor(() =>
+        expect(onSpeak).toHaveBeenCalledWith({ quickReplyId: 'who_is_calling' }),
+      );
+      expect(screen.getByTestId('screening-speech-sent')).toHaveTextContent(
+        'Enviado: ¿De parte de quién, por favor?',
+      );
+    });
+
+    it('sends free text, capped at the shared limit', async () => {
+      const onSpeak = jest.fn().mockResolvedValue(undefined);
+      renderScreen({ onSpeak });
+
+      fireEvent.changeText(screen.getByTestId('screening-speech-input'), '  Un momento  ');
+      fireEvent.press(screen.getByTestId('screening-speech-send'));
+
+      await waitFor(() => expect(onSpeak).toHaveBeenCalledWith({ text: 'Un momento' }));
+      expect(screen.getByTestId('screening-speech-input').props.maxLength).toBe(100);
+    });
+
+    it('hides the controls when no screening session can accept a phrase', () => {
+      renderScreen();
+
+      expect(screen.queryByTestId('screening-speech')).toBeNull();
+    });
   });
 });

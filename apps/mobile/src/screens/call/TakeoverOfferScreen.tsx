@@ -1,39 +1,44 @@
-import { Pressable, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   ANSWER_ACTION_LABELS,
   CARRIER_LABELS,
   NAME_MATCH_LABELS,
+  QUICK_REPLIES,
   RISK_LEVEL_LABELS,
+  SPEECH_MAX_LENGTH,
   deepfakeLabel,
 } from '@moshimoshi/shared';
+import type { QuickReply } from '@moshimoshi/shared';
 
 import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
 
 /**
- * Spec 009 RF-10, RF-25: the incoming offer presented when a screened call is
- * routed to the user. Restyled to match `figmaPrototipes` (Tailwind via
- * NativeWind v4).
+ * The screening surface (Spec 009 RF-10; Specs 018, 020, 021).
  *
- * The backend offers the call over the realtime channel (and as a high-priority
- * push). Both paths converge on the same `ActiveCallTakeoverPayload`, so this
- * screen knows nothing about how it was woken. The action labels come from
- * `ANSWER_ACTION_LABELS` in `@moshimoshi/shared`, so "Contestar", "Rechazar" and
- * "Enviar a buzón" are defined in exactly one place for both platforms (RF-25;
- * Spec 019 RF-2). The screen owns no policy: answering, declining and the mailbox
- * handoff are all delegated, and the 15-second deadline (RF-8, RF-24) is enforced
- * server-side. An expired offer goes to the mailbox too, so this surface can
- * simply stop drawing.
+ * The main decision is Answer / Decline / Mailbox. On top of that, Spec 021 lets
+ * the user make the assistant say something while the caller waits, and Spec 006
+ * adds the carrier's voice verdict once it arrives.
  */
 
-export const INCOMING_CALL_LABEL = 'Llamada entrante';
+const INCOMING_CALL_LABEL = 'Llamada entrante';
+const SPEECH_ERROR = 'No pudimos reproducir la frase.';
 
 export interface TakeoverOfferScreenProps {
   offer: ActiveCallTakeoverPayload;
   onAnswer: () => void;
   onDecline: () => void;
   onVoicemail: () => void;
+  /** Spec 021: undefined when no screening session can accept a phrase. */
+  onSpeak?: (request: { quickReplyId?: string; text?: string }) => Promise<void>;
 }
 
 export function TakeoverOfferScreen({
@@ -41,14 +46,47 @@ export function TakeoverOfferScreen({
   onAnswer,
   onDecline,
   onVoicemail,
+  onSpeak,
 }: TakeoverOfferScreenProps) {
   const insets = useSafeAreaInsets();
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const speak = useCallback(
+    async (request: { quickReplyId?: string; text?: string }, label: string) => {
+      if (onSpeak === undefined) {
+        return;
+      }
+      setSending(true);
+      setError(null);
+      try {
+        await onSpeak(request);
+        setSent(label);
+        setDraft('');
+      } catch {
+        setError(SPEECH_ERROR);
+      } finally {
+        setSending(false);
+      }
+    },
+    [onSpeak],
+  );
+
+  const sendText = useCallback(() => {
+    const text = draft.trim();
+    if (text.length === 0 || text.length > SPEECH_MAX_LENGTH) {
+      return;
+    }
+    void speak({ text }, text);
+  }, [draft, speak]);
 
   return (
     <View
       testID="takeover-offer"
-      className="flex-1 items-center bg-white px-6"
-      style={{ paddingTop: insets.top + 48 }}
+      className="flex-1 bg-white px-6"
+      style={{ paddingTop: insets.top + 32 }}
     >
       <Text className="text-lg font-semibold text-[#5b6472]">{INCOMING_CALL_LABEL}</Text>
       <Text testID="takeover-offer-number" className="mt-3 text-[28px] font-bold text-[#11181c]">
@@ -56,7 +94,7 @@ export function TakeoverOfferScreen({
       </Text>
 
       {offer.callerIdentity ? (
-        <View testID="caller-identity-panel" className="mt-6 w-full rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] p-4">
+        <View testID="caller-identity-panel" className="mt-4 w-full rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] p-4">
           <Text className="text-sm text-[#5b6472]">
             {`Operador: ${offer.callerIdentity.carrier ?? 'Desconocido'}`}
           </Text>
@@ -84,7 +122,7 @@ export function TakeoverOfferScreen({
       {offer.nameMatch && !offer.directRing ? (
         <Text
           testID="screening-name-match"
-          className={`mt-4 text-sm font-semibold ${
+          className={`mt-3 text-sm font-semibold ${
             offer.nameMatch === 'MATCH' ? 'text-[#12b76a]' : 'text-[#b54708]'
           }`}
         >
@@ -95,7 +133,7 @@ export function TakeoverOfferScreen({
       {offer.deepfake ? (
         <Text
           testID="screening-deepfake"
-          className={`mt-4 text-sm font-semibold ${
+          className={`mt-3 text-sm font-semibold ${
             offer.deepfake.result === 'fake' ? 'text-[#b42318]' : 'text-[#5b6472]'
           }`}
         >
@@ -106,7 +144,7 @@ export function TakeoverOfferScreen({
       {offer.transcript && !offer.directRing ? (
         <View
           testID="screening-transcript"
-          className="mt-4 w-full rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] p-4"
+          className="mt-3 w-full rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] p-4"
         >
           <Text className="text-xs font-semibold uppercase tracking-wide text-[#777382]">
             Motivo de la llamada
@@ -115,7 +153,64 @@ export function TakeoverOfferScreen({
         </View>
       ) : null}
 
-      <View className="mt-16 w-full gap-3">
+      {onSpeak !== undefined && !offer.directRing ? (
+        <View testID="screening-speech" className="mt-4 w-full">
+          <View className="flex-row gap-2">
+            {QUICK_REPLIES.map((reply: QuickReply) => (
+              <Pressable
+                key={reply.id}
+                testID={`screening-quick-${reply.id}`}
+                accessibilityRole="button"
+                disabled={sending}
+                onPress={() => void speak({ quickReplyId: reply.id }, reply.text)}
+                className="flex-1 items-center rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] px-3 py-3 active:opacity-70"
+              >
+                <Text className="text-xs font-semibold text-[#373242]" numberOfLines={2}>
+                  {reply.text}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View className="mt-2 flex-row items-center gap-2">
+            <TextInput
+              testID="screening-speech-input"
+              value={draft}
+              onChangeText={setDraft}
+              maxLength={SPEECH_MAX_LENGTH}
+              placeholder="Escribe lo que dirá el asistente"
+              placeholderTextColor="#9a96a8"
+              className="flex-1 rounded-2xl border border-[#e9e6ee] bg-white px-4 py-3 text-sm text-[#11181c]"
+            />
+            <Pressable
+              testID="screening-speech-send"
+              accessibilityRole="button"
+              disabled={sending || draft.trim().length === 0}
+              onPress={sendText}
+              className="rounded-2xl bg-brand px-4 py-3 active:opacity-80"
+            >
+              {sending ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text className="text-sm font-semibold text-white">Enviar</Text>
+              )}
+            </Pressable>
+          </View>
+
+          {sent ? (
+            <Text testID="screening-speech-sent" className="mt-2 text-xs text-[#5b6472]">
+              {`Enviado: ${sent}`}
+            </Text>
+          ) : null}
+          {error ? (
+            <Text testID="screening-speech-error" className="mt-2 text-xs text-[#b42318]">
+              {error}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View className="mt-8 w-full gap-3">
         <OfferAction
           testID="takeover-offer-answer"
           label={ANSWER_ACTION_LABELS.answer}

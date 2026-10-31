@@ -50,8 +50,8 @@ membership itself is owned by Spec 015.
   the ringing, and hand the call to the voicemail flow.
 - RF-8: IF the user does not answer within 30 seconds, THEN THE SYSTEM shall hand
   the call to the voicemail flow and dismiss the native interface.
-- RF-9: WHEN a call is handed to the voicemail flow, THE SYSTEM shall play a greeting
-  tone and record the caller's message.
+- RF-9: WHEN a call is handed to the voicemail flow, THE SYSTEM shall run the mailbox defined by Spec 019,
+  including its spoken Spanish greeting.
 - RF-10: WHEN the recording ends because the caller hangs up or the 120-second
   maximum message duration is reached, THE SYSTEM shall store the voicemail with the
   caller's number and the recording duration, and end the call.

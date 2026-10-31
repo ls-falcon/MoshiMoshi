@@ -12,6 +12,7 @@ import { setSessionRefreshedHandler, setUnauthorizedHandler } from '../api/clien
 import { clearDeviceToken, registerDeviceToken } from '../api/device-token';
 import { fetchUserProfile } from '../api/user';
 import { deleteLocalVoicemail, deleteVoicemail, fetchVoicemails } from '../api/voicemails';
+import { speakToCaller } from '../api/speech';
 import { mirrorActivation, mirrorCancel } from '../api/exception';
 import { getDatabase } from '../services/database/database';
 import type { SqliteExecutor } from '../services/database/database';
@@ -83,7 +84,7 @@ export interface AppNavigatorProps {
   createRealtimeClient?: () => RealtimeClient;
   /**
    * Handles the user answering an offer. When provided it takes precedence over
-   * {@link createCallManager} — the legacy test seam an orchestrator plugs into.
+   * {@link createCallManager}  Ethe legacy test seam an orchestrator plugs into.
    * With neither, answering opens the in-call screen on the real media path.
    */
   onAnswerOffer?: (offer: ActiveCallTakeoverPayload, session: DashboardSession) => void;
@@ -209,7 +210,7 @@ export function AppNavigator({
 
   /**
    * Spec 013 RF-4, RF-9: revoke the presented session server-side, then end the
-   * local session. The revoke is fire-and-forget — awaiting it would delay, or
+   * local session. The revoke is fire-and-forget  Eawaiting it would delay, or
    * offline prevent, the return to the initial screen. The push-registration
    * token is forgotten by the device-token teardown that runs once the session
    * clears (Spec 009 RF-16, RF-5).
@@ -242,8 +243,7 @@ export function AppNavigator({
    * navigator adopts the new pair so every call site that threads
    * `session.accessToken` (history, prefixes, profile, realtime, device sync)
    * picks it up on the next render. `sessionRef` is updated synchronously too, so
-   * a read taken before the re-render — the takeover coordinator's `getSession` —
-   * sees the fresh token as well.
+   * a read taken before the re-render  Ethe takeover coordinator's `getSession`  E   * sees the fresh token as well.
    */
   useEffect(() => {
     setSessionRefreshedHandler((refreshed) => {
@@ -692,6 +692,10 @@ export function AppNavigator({
           // Spec 019 RF-3: the caller is not rejected, the mailbox takes over.
           void coordinatorRef.current?.voicemail();
         }}
+        onSpeak={async (request) => {
+          // Spec 021: the assistant says the user's phrase on this call.
+          await speakToCaller(session.accessToken, offer.callControlId, request);
+        }}
       />
     );
   }
@@ -803,7 +807,12 @@ function SignedInShell({
         return <BlacklistWhitelistScreen onBack={() => onChangeConfigRoute('configuration')} />;
       }
       if (configRoute === 'user-status') {
-        return <UserStatusScreen onBack={() => onChangeConfigRoute('configuration')} />;
+        return (
+          <UserStatusScreen
+            accessToken={session.accessToken}
+            onBack={() => onChangeConfigRoute('configuration')}
+          />
+        );
       }
       if (configRoute === 'voicemails') {
         return (

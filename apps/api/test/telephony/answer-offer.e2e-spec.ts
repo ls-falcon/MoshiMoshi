@@ -57,6 +57,13 @@ const SIP_USERNAME = 'gencred_e2e_user';
 jest.setTimeout(20_000);
 
 class FakeCallControl {
+  readonly spokenText: string[] = [];
+
+  async speak(callControlId: string, text: string): Promise<boolean> {
+    this.spokenText.push(callControlId + ':' + text);
+    return true;
+  }
+
   readonly dials: Array<{ connectionId: string | undefined; to: string; from?: string }> = [];
   readonly bridges: Array<{ callControlId: string; destination: string }> = [];
   readonly playbacks: Array<{ callControlId: string; url: string }> = [];
@@ -518,6 +525,15 @@ describe('Spec 009 answer offer (e2e)', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual({ outcome: 'voicemail' });
+      // Spec 019 RF-5: the greeting is spoken first; recording follows its end.
+      expect(callControl.spokenText.some((entry) => entry.startsWith(CALL_CONTROL_ID))).toBe(true);
+      await postWebhook({
+        data: {
+          event_type: 'call.speak.ended',
+          occurred_at: new Date().toISOString(),
+          payload: { call_control_id: CALL_CONTROL_ID },
+        },
+      });
       expect(callControl.recordings).toContain(CALL_CONTROL_ID);
       expect(callControl.transcriptions).toContain(CALL_CONTROL_ID);
       expect(callControl.hangups).not.toContain(CALL_CONTROL_ID);
@@ -533,8 +549,15 @@ describe('Spec 009 answer offer (e2e)', () => {
 
       await offerService().handleDeadlineExpired(CALL_CONTROL_ID);
 
-      // Spec 019: the mailbox starts the recording and transcription, and the
-      // caller stays connected.
+      // Spec 019: the greeting is spoken, then the mailbox records and
+      // transcribes while the caller stays connected.
+      await postWebhook({
+        data: {
+          event_type: 'call.speak.ended',
+          occurred_at: new Date().toISOString(),
+          payload: { call_control_id: CALL_CONTROL_ID },
+        },
+      });
       expect(callControl.recordings).toContain(CALL_CONTROL_ID);
       expect(callControl.transcriptions).toContain(CALL_CONTROL_ID);
       expect(callControl.hangups).not.toContain(CALL_CONTROL_ID);

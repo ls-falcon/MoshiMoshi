@@ -86,6 +86,24 @@ export {
 } from './call/deepfake';
 export type { DeepfakeResult, DeepfakeVerdict } from './call/deepfake';
 
+/** Spec 021: quick replies and free text spoken through the assistant. */
+export {
+  QUICK_REPLIES,
+  SPEECH_MAX_LENGTH,
+  findQuickReply,
+  sanitizeSpeechText,
+} from './call/screening-speech';
+export type { QuickReply } from './call/screening-speech';
+
+/** Spec 022: the user's availability profile. */
+export {
+  AVAILABILITY_PROFILES,
+  PROFILE_LABELS,
+  isAvailabilityProfile,
+  suppressesVoicemailPush,
+} from './profile/availability-profile';
+export type { AvailabilityProfile } from './profile/availability-profile';
+
 /** Spec 020: the temporary "expecting a call" exception. */export {
   EXCEPTION_DURATION_MINUTES,
   EXCEPTION_LABELS,

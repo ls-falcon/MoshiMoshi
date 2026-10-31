@@ -101,6 +101,16 @@ export class TelnyxCallControlService {
   }
 
   /**
+   * Spec 021 RF-5: stop whatever audio is playing on the leg, including speech.
+   *
+   * Telnyx plays `speak` and `playback_start` through the same audio path, so
+   * `playback_stop` is what silences the assistant before the user's phrase.
+   */
+  async stopSpeaking(callControlId: string): Promise<boolean> {
+    return this.postAction(callControlId, 'playback_stop', {}, { tolerateInactiveCall: true });
+  }
+
+  /**
    * Spec 008 RF-2: `POST /v2/calls/{call_control_id}/actions/playback_start`.
    *
    * Plays an asset to the caller, which is how the ringback comfort tone is

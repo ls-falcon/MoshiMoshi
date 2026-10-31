@@ -31,10 +31,10 @@ import { PrismaService } from '../../../prisma/prisma.service';
  *
  * ## The snapshot is written once per window
  *
- * `profile_status_before` / `silence_filter_before` hold the configuration the
- * exception overrode. They are written when a window starts and cleared when it
- * ends. Re-activating a live window must **not** re-snapshot, or it would capture
- * the already-relaxed values and the restore would have nothing to restore.
+ * `profile_status_before` holds the profile the exception overrode. It is written
+ * when a window starts and cleared when it ends. Re-activating a live window must
+ * **not** re-snapshot, or it would capture the already-relaxed value and the
+ * restore would have nothing to restore.
  */
 @Injectable()
 export class TemporaryExceptionService {
@@ -88,9 +88,7 @@ export class TemporaryExceptionService {
           }
         : {
             profile_status_before: config.profile_status,
-            silence_filter_before: config.silence_filter_active,
             profile_status: 'AVAILABLE',
-            silence_filter_active: false,
             temp_exception_active: true,
             exception_mode: mode,
             exception_expires_at: expiresAt,
@@ -182,22 +180,18 @@ export class TemporaryExceptionService {
     }
   }
 
-  /** RF-10, RF-11: the columns that put the pre-activation configuration back. */
+  /** RF-10, RF-11: the columns that put the pre-activation profile back. */
   private restoreData(row: {
     profile_status: string;
-    silence_filter_active: boolean;
     profile_status_before: string | null;
-    silence_filter_before: boolean | null;
   }) {
     return {
       profile_status: (row.profile_status_before ?? row.profile_status) as never,
-      silence_filter_active: row.silence_filter_before ?? row.silence_filter_active,
       temp_exception_active: false,
       exception_expires_at: null,
       exception_started_at: null,
       exception_mode: null,
       profile_status_before: null,
-      silence_filter_before: null,
     };
   }
 
@@ -205,7 +199,6 @@ export class TemporaryExceptionService {
   private toStatus(
     row: {
       profile_status: string;
-      silence_filter_active: boolean;
       temp_exception_active: boolean;
       exception_expires_at: Date | null;
       exception_started_at: Date | null;

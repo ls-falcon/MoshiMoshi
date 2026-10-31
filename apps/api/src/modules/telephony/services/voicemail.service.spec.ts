@@ -1,10 +1,11 @@
-import type { ConfigService } from '@nestjs/config';
-
 import { PrismaService } from '../../../prisma/prisma.service';
+import type { AvailabilityProfileService } from '../../filtering/services/availability-profile.service';
 import type { CallComfortAudioService } from './call-comfort-audio.service';
 import type { TelnyxCallControlService } from './telnyx-call-control.service';
 import {
   VoicemailService,
+  GREETING_END_FALLBACK_MS,
+  VOICEMAIL_GREETING_TEXT,
   VOICEMAIL_MAX_DURATION_SECONDS,
   type VoicemailPushPort,
 } from './voicemail.service';
@@ -13,7 +14,7 @@ const CALL_ID = 'v3:mailbox-1';
 const USER_ID = 7;
 const CALL_ROW_ID = 3;
 
-function harness() {
+function harness(profile: 'AVAILABLE' | 'BUSY' | 'STRICT' = 'AVAILABLE') {
   const rows: Array<Record<string, unknown>> = [];
   const prisma = {
     voicemail: {
@@ -34,29 +35,33 @@ function harness() {
       }),
       delete: jest.fn(async () => rows[0]),
     },
-    call: { findFirst: jest.fn(async () => ({ origin_number: '+51999999999' })) },
+    call: {
+      findFirst: jest.fn(async () => ({ origin_number: '+51999999999' })),
+      findUnique: jest.fn(async () => ({ final_status: 'ANSWERED' })),
+      update: jest.fn(async () => ({})),
+    },
   };
   const callControl = {
     startRecording: jest.fn().mockResolvedValue(true),
     stopRecording: jest.fn().mockResolvedValue(true),
     startTranscription: jest.fn().mockResolvedValue(true),
     stopTranscription: jest.fn().mockResolvedValue(true),
-    startPlayback: jest.fn().mockResolvedValue(true),
+    speak: jest.fn().mockResolvedValue(true),
     deleteRecording: jest.fn().mockResolvedValue(true),
   };
   const comfortAudio = { stopRingback: jest.fn().mockResolvedValue(true) };
   const push = { dispatchVoicemail: jest.fn().mockResolvedValue(true) };
-  const config = { get: jest.fn().mockReturnValue(undefined) };
+  const profiles = { getProfile: jest.fn().mockResolvedValue(profile) };
 
   const service = new VoicemailService(
     prisma as unknown as PrismaService,
     callControl as unknown as TelnyxCallControlService,
     comfortAudio as unknown as CallComfortAudioService,
     push as unknown as VoicemailPushPort,
-    config as unknown as ConfigService,
+    profiles as unknown as AvailabilityProfileService,
   );
 
-  return { service, prisma, callControl, comfortAudio, push, config, rows };
+  return { service, prisma, callControl, comfortAudio, push, profiles, rows };
 }
 
 describe('VoicemailService (Spec 019)', () => {
@@ -68,19 +73,44 @@ describe('VoicemailService (Spec 019)', () => {
     jest.useRealTimers();
   });
 
-  it('starts recording and transcription for the mailbox', async () => {
+  it('speaks the Spanish greeting before recording (RF-5)', async () => {
     const { service, callControl } = harness();
 
     await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
 
+    expect(callControl.speak).toHaveBeenCalledWith(CALL_ID, VOICEMAIL_GREETING_TEXT);
+    // The caller is not recorded over the prompt.
+    expect(callControl.startRecording).not.toHaveBeenCalled();
+
+    await service.handleSpeakEnded(CALL_ID);
+
     expect(callControl.startRecording).toHaveBeenCalledWith(CALL_ID);
     expect(callControl.startTranscription).toHaveBeenCalledWith(CALL_ID);
+  });
+
+  it('starts recording anyway when the greeting event never arrives', async () => {
+    const { service, callControl } = harness();
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await jest.advanceTimersByTimeAsync(GREETING_END_FALLBACK_MS + 10);
+
+    expect(callControl.startRecording).toHaveBeenCalledWith(CALL_ID);
+  });
+
+  it('starts recording when the greeting cannot be spoken', async () => {
+    const { service, callControl } = harness();
+    callControl.speak.mockResolvedValue(false);
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+
+    expect(callControl.startRecording).toHaveBeenCalledWith(CALL_ID);
   });
 
   it('persists the transcript and duration on hangup', async () => {
     const { service, prisma, push } = harness();
 
     await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
     await service.handleTranscription(CALL_ID, 'hola, llamo por el pedido');
     await service.handleHangup(CALL_ID);
 
@@ -95,10 +125,35 @@ describe('VoicemailService (Spec 019)', () => {
     expect(push.dispatchVoicemail).toHaveBeenCalled();
   });
 
+  it('records the mailbox verdict without relabelling a terminal call', async () => {
+    const { service, prisma } = harness();
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleHangup(CALL_ID);
+
+    expect(prisma.call.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ final_status: 'FORWARDED_VOICEMAIL' }),
+      }),
+    );
+  });
+
+  it('suppresses the push in BUSY and STRICT (Spec 022 RF-7)', async () => {
+    const { service, push } = harness('BUSY');
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleHangup(CALL_ID);
+
+    expect(push.dispatchVoicemail).not.toHaveBeenCalled();
+  });
+
   it('ends the recording at the 120-second maximum', async () => {
     const { service, callControl } = harness();
 
     await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
     await jest.advanceTimersByTimeAsync(VOICEMAIL_MAX_DURATION_SECONDS * 1000 + 10);
 
     expect(callControl.stopRecording).toHaveBeenCalledWith(CALL_ID);
@@ -108,6 +163,7 @@ describe('VoicemailService (Spec 019)', () => {
     const { service, prisma, callControl } = harness();
 
     await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
     await service.handleRecordingSaved(CALL_ID, 'rec-1', 'https://recordings/rec-1.mp3', 12);
     await service.handleHangup(CALL_ID);
 
@@ -125,6 +181,7 @@ describe('VoicemailService (Spec 019)', () => {
     const { service, callControl } = harness();
 
     await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
     await service.handleRecordingSaved(CALL_ID, 'rec-1', 'https://recordings/rec-1.mp3', 12);
     await service.handleHangup(CALL_ID);
 

@@ -104,12 +104,16 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       } as never,
       // Spec 020: no exception window, so every call follows the normal path.
       { activeMode: jest.fn().mockResolvedValue(null) } as never,
+      // Spec 022: AVAILABLE, so the screening path is the one under test.
+      { getProfile: jest.fn().mockResolvedValue('AVAILABLE') } as never,
       callControl as never,
       comfortAudio as never,
       answerOffer as never,
       assistantScreening as never,
       // Spec 006: verdict handling has its own suite.
       { handleResult: jest.fn(), handleError: jest.fn() } as never,
+      // Spec 021: injected phrases are covered by their own suite.
+      { handleSpeakEnded: jest.fn().mockResolvedValue(false) } as never,
       {
         isActive: jest.fn().mockReturnValue(false),
         handleTranscription: jest.fn().mockResolvedValue(undefined),

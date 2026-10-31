@@ -123,9 +123,9 @@ Backend tables and fields must strictly adhere to the names and types defined be
 * **`RefreshToken`**: `token_id` (PK, int), `user_id` (FK, int), `token_hash` (string), `expires_at` (datetime), `revoked_at` (datetime, nullable), `created_at` (datetime).
 
   Only the hash of the refresh token is stored. Rotation: issuing a new access token also issues a new refresh token and revokes the presented one, so a replayed refresh token is detectable and logout is revocable server-side.
-* **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'WORK'`, `'MEETING'`, `'REST'`, `'AVAILABLE'`, `'CUSTOM'`), `silence_filter_active` (boolean), `temp_exception_active` (boolean), `exception_expires_at` (datetime, nullable), `exception_started_at` (datetime, nullable), `exception_mode` (ENUM, nullable: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM, nullable), `silence_filter_before` (boolean, nullable), `updated_at` (datetime).
+* **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'AVAILABLE'`, `'BUSY'`, `'STRICT'`), `temp_exception_active` (boolean), `exception_expires_at` (datetime, nullable), `exception_started_at` (datetime, nullable), `exception_mode` (ENUM, nullable: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM, nullable), `updated_at` (datetime).
 
-  The two `*_before` columns hold the snapshot of the configuration that the temporary exception overrode. They are written only while an exception is active and are cleared back to `NULL` when it is restored, so the restore is deterministic and never depends on external state.
+  The three profiles are the user's availability (Spec 022): `AVAILABLE` screens and offers, `BUSY` offers only a name match, `STRICT` hands unknown calls to the mailbox without the assistant. The exception columns hold the temporary window (Spec 020); `profile_status_before` is the snapshot a restore returns to, and is cleared back to `NULL` when it is restored. The old `silence_filter_*` columns were removed with the VAD pipeline (Spec 005).
 * **`BlockedPrefix`**: `prefix_id` (PK, int), `user_id` (FK, int, 1:N), `country_code` (string, ISO 3166-1 alpha-2, e.g. `PE`), `prefix` (string), `is_default` (boolean), `is_active` (boolean).
 
   A prefix is always scoped to a country, so the UI must ask for the country and the prefix together, and the two together form the match key. Matching is a plain `startsWith` on the E.164 string after the country code, never a regular expression: `BlockedPrefix` declares `prefix` as a UK string, and a regex adds a ReDoS surface for no functional gain.
@@ -161,14 +161,16 @@ The local engine on the phone must be structured with the following entities. Al
 * **`LOCAL_BLOCKED_PREFIX`**: `prefix_id` (PK), `country_code` (string, ISO 3166-1 alpha-2), `prefix` (UK, Indexed), `is_default`, `is_active`.
 
   A prefix is always scoped to a country, matching the Postgres schema in §5. Match on the E.164 string after the country code, never with a regular expression.
-* **`CUSTOM_PROFILE`**: `profile_id` (PK), `profile_name`, `custom_tts_response`, `silence_filter`, `is_active`.
+* **`CUSTOM_PROFILE`**: `profile_id` (PK), `profile_name`, `custom_tts_response`, `is_active`.
 
-  At most one profile has `is_active = true`. `profile_status = 'CUSTOM'` means "apply the active profile", so `CUSTOM_PROFILE.silence_filter` is the authority whenever the status is `CUSTOM`, and `FilteringConfig.silence_filter_active` is the authority otherwise. The two fields are never read together.
+  At most one profile has `is_active = true`. The active custom response is used by the assistant only while
+  the availability profile is `AVAILABLE` (Spec 022 RF-16); `BUSY` and `STRICT` use the standard script. The
+  former `silence_filter` column was removed with the VAD pipeline.
 * **`REPUTATION_CACHE`**: `cache_id` (PK), `phone_number` (UK, Indexed), `category`, `risk_score`, `expires_at`.
 * **`LOCAL_CALL_LOG`**: `log_id` (PK), `origin_number`, `created_at`, `action_taken` (ENUM: `'ALLOWED_CONTACT'`, `'BLOCKED_BLACKLIST'`, `'BLOCKED_PREFIX'`, `'SILENCED_PROFILE'`, `'FORWARDED_SCREENING'`, `'FORWARDED_VOICEMAIL'`), `cache_id` (FK).
-* **`LOCAL_FILTER_EXCEPTION`**: `exception_id` (PK), `profile_status_effective` (ENUM), `silence_filter_effective` (boolean), `exception_mode` (ENUM: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM), `silence_filter_before` (boolean), `exception_started_at` (datetime), `exception_expires_at` (datetime, Indexed), `synced_at`.
+* **`LOCAL_FILTER_EXCEPTION`**: `exception_id` (PK), `profile_status_effective` (ENUM), `exception_mode` (ENUM: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM), `exception_started_at` (datetime), `exception_expires_at` (datetime, Indexed), `synced_at`.
 
-  Carries both the relaxed values (`*_effective`, always `'AVAILABLE'` / `false`) and the snapshot of the normal configuration, so the device can evaluate the exception with no network coverage (§3 of `constitution.md`). The row is deleted when the exception is restored.
+  Carries both the relaxed value (`profile_status_effective`, always `'AVAILABLE'`) and the snapshot of the normal profile, so the device can evaluate the exception with no network coverage (§3 of `constitution.md`). The row is deleted when the exception is restored.
 
 ---
 
@@ -182,8 +184,8 @@ A temporary exception allows calls to bypass filtering for a limited time (for e
 
 **Start of exception** (device UI → authenticated backend call, then `TemporaryExceptionService.activate`):
 1. Read the current `FilteringConfig`.
-2. Snapshot `profile_status` into `profile_status_before` and `silence_filter_active` into `silence_filter_before`.
-3. Set `profile_status = 'AVAILABLE'`, `silence_filter_active = false` and `exception_mode` to the chosen mode.
+2. Snapshot `profile_status` into `profile_status_before`.
+3. Set `profile_status = 'AVAILABLE'` and `exception_mode` to the chosen mode.
 4. Set `temp_exception_active = true` and `exception_expires_at` to the requested instant.
 5. Push `LOCAL_FILTER_EXCEPTION` to the device with the same values and a fresh `synced_at`, so the two copies agree.
 

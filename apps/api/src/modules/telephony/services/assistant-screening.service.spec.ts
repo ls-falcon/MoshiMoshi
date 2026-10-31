@@ -43,12 +43,16 @@ function harness(profileName = 'Ana Torres') {
   const config = {
     get: jest.fn().mockReturnValue(undefined),
   };
+  const profiles = { getProfile: jest.fn().mockResolvedValue('AVAILABLE') };
+  const voicemail = { start: jest.fn().mockResolvedValue(undefined) };
 
   const service = new AssistantScreeningService(
     prisma as unknown as PrismaService,
     callControl as unknown as TelnyxCallControlService,
     answerOffer as unknown as AnswerOfferService,
     updates as unknown as ScreeningUpdatePort,
+    profiles as never,
+    voicemail as never,
     config as never,
   );
 
