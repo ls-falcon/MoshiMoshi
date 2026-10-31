@@ -92,3 +92,10 @@ Task 5 (Mobile SQLite Sync Service) ──┴──► Task 9 (Mobile Offline SQ
   - **Estimated Time**: 30 min
   - **Done when**: 100% of test assertions pass green for all Spec 007 criteria.
   - **Implementation**: `apps/api/test/filtering/prefix-blocking.e2e-spec.ts` — 21 tests driving the real HTTP stack with the real JWT guard, the real `ValidationPipe`, real routing and the real filter; only PostgreSQL and the Telnyx Call Control API are replaced. Covers the 401 surface, registration with normalization, country-block/duplicate/redundant/subsumption rejections, listing, deletion and 404, the pre-answer reject with the handset never answered or streamed, the immutable record, cross-country non-matching, immediate effect of deletion, the 300 ms signaling budget measured across a full webhook round trip with 21 rules, and `BLOCKED_PREFIX` surviving a subsequent hangup webhook. Mobile coverage is split across the schema, sync, filter, and screen suites (36 tests). **Naming deviation**: the file ends `.e2e-spec.ts` because `test/jest-e2e.json` only collects that suffix; the literal name would never have run. **One test expectation was deliberately inverted** after the implementation proved it right: an earlier version asserted the DTO must reject non-digits, but the DTO must *accept* `1-4` so the mobile form and the API agree, and the shared validator is what rejects `1a4`. Full suite green: **552 API unit, 108 API e2e, 160 mobile unit, 66 shared**, with typecheck, lint, and `nest build` clean across all packages.
+---
+
+### Amendment (2026-10-31): prefix detail in the history
+
+- **Covers**: RF-21 through RF-23.
+- **Scope**: record which range matched (the column exists), and surface it in the history row and the call detail as `Bloqueado por prefijo <range>`. Confirm in writing that a prefix-blocked call produces no push, sound or vibration.
+- **Done when**: the matched range is visible without opening the prefix list, and no blocked call notifies the user.

@@ -39,6 +39,21 @@ The virtual assistant, call screening, and preventive filtering engines depend o
 - RF-15: THE SYSTEM shall never expose call records or origin numbers to any user other than the owner of the destination virtual number.
 - RF-16: THE SYSTEM shall authenticate and validate Telnyx webhook signatures (public key verification) before processing any call event.
 - RF-17: THE SYSTEM shall present all client-facing UI messages, status badges, and screen layouts in Spanish, while preserving English for internal error codes, database schemas, and API telemetry.
+- RF-18: THE SYSTEM shall list calls in reverse chronological order with the origin number, the start time, the
+  duration and the status label.
+- RF-19: THE SYSTEM shall offer five history filters: `Todas`, `Bloqueadas`, `Atendidas`, `Transcritas` and
+  `Buzón`.
+- RF-20: WHEN a filter is selected, THE SYSTEM shall show only that group: calls rejected at signalling
+  (prefix, personal blacklist, synthetic voice), calls the user answered, calls with a screening transcript,
+  or calls stored as a voicemail.
+- RF-21: WHEN the user enters at least two characters, THE SYSTEM shall match them against the origin number
+  or the screening transcript, ignoring case and accents.
+- RF-22: THE SYSTEM shall combine the active filter and the text query with AND, and shall keep the list
+  reverse-chronological in every case.
+- RF-23: WHEN a call is selected, THE SYSTEM shall show a detail with the number, start time, duration,
+  status, the available transcript and the actions that apply to that call.
+- RF-24: WHEN no call matches the active filter or query, THE SYSTEM shall show an empty state that names
+  what is being filtered.
 
 ## Edge Cases
 
@@ -60,12 +75,13 @@ The virtual assistant, call screening, and preventive filtering engines depend o
 
 ## Completion Criteria
 
-- Automated unit and integration tests verify RF-1 through RF-17.
+- Automated unit and integration tests verify RF-1 through RF-24.
 - Simulated Telnyx webhook creates a call record linked to the correct user in <300ms.
 - Duplicate webhook submissions with the same `telnyx_call_control_id` do not create duplicate records.
 - Calls to unassigned numbers are rejected with proper Telnyx hangup commands.
 - End-to-end verification assigns a virtual number to a newly verified user.
-- Mobile `CallHistoryScreen` displays calls with Spanish status badges and handles pull-to-refresh smoothly.
+- Mobile `CallHistoryScreen` displays calls with Spanish status badges, the five filters, the text search and
+  the call detail, and handles pull-to-refresh smoothly.
 
 ## Open Questions
 

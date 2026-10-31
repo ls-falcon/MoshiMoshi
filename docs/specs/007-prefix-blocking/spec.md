@@ -42,6 +42,10 @@ Commercial call campaigns and organized telemarketing operations often generate 
 - RF-18: THE SYSTEM shall complete prefix matching during inbound signaling within 300 milliseconds on the backend and within 5 milliseconds in the local mobile SQLite engine.
 - RF-19: THE SYSTEM shall index prefix lookups to ensure \(O(1)\) or logarithmic evaluation regardless of the count of registered prefixes.
 - RF-20: THE SYSTEM shall present all client-facing UI messages, input validation errors, and screen layouts in Spanish, while preserving English for internal database states and error codes.
+- RF-21: WHEN a call is rejected because of a blocked prefix, THE SYSTEM shall record which range matched.
+- RF-22: THE SYSTEM shall show that range in the call history row and in the call detail, as
+  `Bloqueado por prefijo <range>`.
+- RF-23: THE SYSTEM shall not notify the user by push, sound or vibration for a call rejected by a prefix.
 
 ## Edge Cases
 
@@ -64,7 +68,7 @@ Commercial call campaigns and organized telemarketing operations often generate 
 
 ## Completion Criteria
 
-- Automated unit and integration tests verify RF-1 through RF-20.
+- Automated unit and integration tests verify RF-1 through RF-23.
 - Registration rejects prefixes with 0 digits after country code.
 - Redundant longer prefixes are rejected; broader prefixes replace narrower ones.
 - Inbound call matching an active prefix is rejected at signaling in <300ms without ringing the device.

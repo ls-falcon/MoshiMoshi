@@ -44,6 +44,8 @@ model User {
   list_memberships            ListMembership[]
   /// Spec 020: this user's filtering configuration and exception snapshot.
   filtering_config            FilteringConfig?
+  /// Spec 023: the post-call ratings this account submitted.
+  reports                     Report[]
 }
 
 /// Spec 020: the filtering posture in force for a user, plus the snapshot a
@@ -154,6 +156,8 @@ enum PhoneNumberCategory {
   PHISHING_SCAM
   OFFICIAL_ENTITY
   VERIFIED_SAFE
+  /// Spec 023: a legitimate delivery/service number, positive like VERIFIED_SAFE.
+  DELIVERY
   UNIDENTIFIED
 }
 
@@ -304,4 +308,25 @@ model PhoneNumber {
   carrier           String?
   line_type         String?
   last_reported_at  DateTime?
+  reports           Report[]
+}
+
+/// Spec 023: one account's post-call rating of a number.
+///
+/// `(user_id, phone_number_id)` is unique so the "one report per account per
+/// number per window" rule is enforced by the database, not only by the service.
+/// The window itself is evaluated from `reported_at`, which a resubmission
+/// refreshes rather than duplicating.
+model Report {
+  report_id         Int         @id @default(autoincrement())
+  user_id           Int
+  phone_number      String
+  reported_category String
+  comment           String      @default("")
+  reported_at       DateTime    @default(now())
+  user              User        @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  number            PhoneNumber @relation(fields: [phone_number], references: [phone_number], onDelete: Cascade)
+
+  @@unique([user_id, phone_number])
+  @@index([phone_number, reported_at])
 }

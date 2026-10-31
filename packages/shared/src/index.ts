@@ -95,6 +95,21 @@ export {
 } from './call/screening-speech';
 export type { QuickReply } from './call/screening-speech';
 
+/** Spec 023: collaborative post-call reporting. */
+export {
+  REPORT_CATEGORIES,
+  REPORT_COMMENT_MAX,
+  REPORT_FLOOR,
+  REPORT_LABELS,
+  REPORT_WINDOW_DAYS,
+  dangerRank,
+  isReportCategory,
+  majorityCategory,
+  reportLabel,
+  sanitizeReportComment,
+} from './reputation/report';
+export type { ReportCategory } from './reputation/report';
+
 /** Spec 022: the user's availability profile. */
 export {
   AVAILABILITY_PROFILES,
