@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Platform, Pressable, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  BackHandler,
+  Platform,
+  Pressable,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { isDirectRingPushPayload } from '@moshimoshi/shared';
@@ -838,6 +846,18 @@ function SignedInShell({
             port={exceptionPort}
             onBack={() => onChangeConfigRoute('configuration')}
           />
+        );
+      }
+      // Both screens need the device database. Rendering the configuration list
+      // while it opens would look like the tap did nothing.
+      if (configRoute === 'user-status' || configRoute === 'exception') {
+        return (
+          <View
+            testID="config-database-loading"
+            className="flex-1 items-center justify-center bg-[#f8f7fb]"
+          >
+            <ActivityIndicator color="#6452dd" />
+          </View>
         );
       }
       return <ConfigurationScreen onNavigate={onChangeConfigRoute} />;

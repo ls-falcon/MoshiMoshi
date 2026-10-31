@@ -11,8 +11,8 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { ApiResponse, VoicemailSummary } from '@moshimoshi/shared';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { ApiResponse as ApiEnvelope, VoicemailSummary } from '@moshimoshi/shared';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -36,7 +36,7 @@ export class VoicemailController {
   @Get()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Lista los mensajes de voz del usuario (RF-14)' })
-  async list(@Req() request: AuthenticatedRequest): Promise<ApiResponse<VoicemailSummary[]>> {
+  async list(@Req() request: AuthenticatedRequest): Promise<ApiEnvelope<VoicemailSummary[]>> {
     const data = await this.voicemails.listForUser(request.user.user_id);
     return { statusCode: 200, data, message: 'Mensajes de voz.' };
   }
@@ -47,7 +47,7 @@ export class VoicemailController {
   async audio(
     @Param('id', ParseIntPipe) id: number,
     @Req() request: AuthenticatedRequest,
-  ): Promise<ApiResponse<{ url: string }>> {
+  ): Promise<ApiEnvelope<{ url: string }>> {
     const row = await this.voicemails.getForUser(id, request.user.user_id);
     if (!row) {
       throw new NotFoundException('El mensaje no existe.');
@@ -58,6 +58,23 @@ export class VoicemailController {
     return { statusCode: 200, data: { url: row.recording_url }, message: 'Audio.' };
   }
 
+  @Post(':id/read')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Marca el mensaje como leído (RF-7)' })
+  @ApiResponse({ status: 200, description: 'Mensaje marcado como leído.' })
+  @ApiResponse({ status: 404, description: 'El mensaje no existe o no pertenece al usuario.' })
+  async read(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<null>> {
+    const ok = await this.voicemails.markRead(id, request.user.user_id);
+    if (!ok) {
+      throw new NotFoundException('El mensaje no existe.');
+    }
+    return { statusCode: 200, data: null, message: 'Mensaje marcado como leído.' };
+  }
+
   @Post(':id/downloaded')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -65,7 +82,7 @@ export class VoicemailController {
   async downloaded(
     @Param('id', ParseIntPipe) id: number,
     @Req() request: AuthenticatedRequest,
-  ): Promise<ApiResponse<null>> {
+  ): Promise<ApiEnvelope<null>> {
     const ok = await this.voicemails.confirmDownload(id, request.user.user_id);
     if (!ok) {
       throw new NotFoundException('El mensaje no existe.');
@@ -80,7 +97,7 @@ export class VoicemailController {
   async remove(
     @Param('id', ParseIntPipe) id: number,
     @Req() request: AuthenticatedRequest,
-  ): Promise<ApiResponse<null>> {
+  ): Promise<ApiEnvelope<null>> {
     const ok = await this.voicemails.deleteForUser(id, request.user.user_id);
     if (!ok) {
       throw new NotFoundException('El mensaje no existe.');

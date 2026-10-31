@@ -3,7 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ListRenderItem } from 'react-native';
 
-import { VOICEMAIL_LABELS } from '@moshimoshi/shared';
+import { VOICEMAIL_LABELS, isUnread } from '@moshimoshi/shared';
 import type { VoicemailSummary } from '@moshimoshi/shared';
 
 import { extractApiErrorMessage } from '../../api/auth';
@@ -11,6 +11,7 @@ import {
   downloadVoicemailAudio,
   fetchVoicemails,
   localVoicemailExists,
+  markVoicemailRead,
 } from '../../api/voicemails';
 
 export interface VoicemailInboxScreenProps {
@@ -60,13 +61,23 @@ export function VoicemailInboxScreen({
     async (item: VoicemailSummary) => {
       try {
         setDownloading(item.voicemailId);
+        // Spec 022 RF-7: opening is what clears the badge; a failed mark is not
+        // fatal, the message still plays and the badge simply stays.
+        await markVoicemailRead(accessToken, item.voicemailId).catch(() => undefined);
         // RF-10, RF-15: the audio must be local before the player opens. A
         // failure keeps the cloud copy and leaves the pending state visible.
         const local = await localVoicemailExists(item.voicemailId);
         if (!local) {
           await downloadVoicemailAudio(accessToken, item.voicemailId);
-          setReloadKey((current) => current + 1);
         }
+        setItems((current) =>
+          current.map((entry) =>
+            entry.voicemailId === item.voicemailId
+              ? { ...entry, readAt: entry.readAt ?? new Date().toISOString() }
+              : entry,
+          ),
+        );
+        setReloadKey((current) => current + 1);
         setError(null);
         onOpen?.(item);
       } catch {
@@ -86,9 +97,18 @@ export function VoicemailInboxScreen({
       className="mb-2 rounded-2xl border border-[#e9e6ee] bg-white px-4 py-3 active:bg-[#f6f4fb]"
     >
       <View className="flex-row items-center justify-between">
-        <Text className="text-[16px] font-semibold text-[#11181c]">
-          {item.callerNumber || VOICEMAIL_LABELS.unknownCaller}
-        </Text>
+        <View className="flex-1 flex-row items-center">
+          {isUnread(item) ? (
+            <View
+              testID={`voicemail-row-${item.voicemailId}-unread`}
+              accessibilityLabel={VOICEMAIL_LABELS.unread}
+              className="mr-2 h-2 w-2 rounded-full bg-brand"
+            />
+          ) : null}
+          <Text className="text-[16px] font-semibold text-[#11181c]">
+            {item.callerNumber || VOICEMAIL_LABELS.unknownCaller}
+          </Text>
+        </View>
         {downloading === item.voicemailId ? (
           <ActivityIndicator color="#6452dd" />
         ) : item.status === 'PENDING_DOWNLOAD' ? (

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
@@ -83,10 +84,14 @@ export function TakeoverOfferScreen({
   }, [draft, speak]);
 
   return (
-    <View
+    <ScrollView
       testID="takeover-offer"
-      className="flex-1 bg-white px-6"
-      style={{ paddingTop: insets.top + 32 }}
+      className="flex-1 bg-white"
+      contentContainerStyle={{
+        paddingHorizontal: 24,
+        paddingTop: insets.top + 32,
+        paddingBottom: insets.bottom + 24,
+      }}
     >
       <Text className="text-lg font-semibold text-[#5b6472]">{INCOMING_CALL_LABEL}</Text>
       <Text testID="takeover-offer-number" className="mt-3 text-[28px] font-bold text-[#11181c]">
@@ -232,7 +237,7 @@ export function TakeoverOfferScreen({
           />
         </View>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 

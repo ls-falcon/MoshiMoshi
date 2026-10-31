@@ -5,6 +5,7 @@ import {
   downloadVoicemailAudio,
   fetchVoicemails,
   localVoicemailExists,
+  markVoicemailRead,
 } from '../../api/voicemails';
 import { VoicemailInboxScreen } from './VoicemailInboxScreen';
 
@@ -12,6 +13,7 @@ jest.mock('../../api/voicemails', () => ({
   fetchVoicemails: jest.fn(),
   localVoicemailExists: jest.fn(),
   downloadVoicemailAudio: jest.fn(),
+  markVoicemailRead: jest.fn(),
 }));
 
 const fetchVoicemailsMock = fetchVoicemails as jest.MockedFunction<typeof fetchVoicemails>;
@@ -20,6 +22,9 @@ const localVoicemailExistsMock = localVoicemailExists as jest.MockedFunction<
 >;
 const downloadVoicemailAudioMock = downloadVoicemailAudio as jest.MockedFunction<
   typeof downloadVoicemailAudio
+>;
+const markVoicemailReadMock = markVoicemailRead as jest.MockedFunction<
+  typeof markVoicemailRead
 >;
 
 const ACCESS_TOKEN = 'access-token';
@@ -34,6 +39,7 @@ function message(overrides: Partial<VoicemailSummary> = {}): VoicemailSummary {
     durationSeconds: 12,
     recordedAt: '2026-10-27T12:00:00.000Z',
     status: 'PENDING_DOWNLOAD',
+    readAt: null,
     ...overrides,
   };
 }
@@ -44,6 +50,7 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
     fetchVoicemailsMock.mockResolvedValue([]);
     localVoicemailExistsMock.mockResolvedValue(false);
     downloadVoicemailAudioMock.mockResolvedValue('file:///documents/voicemails/voicemail-1.mp3');
+    markVoicemailReadMock.mockResolvedValue(undefined);
   });
 
   it('loads the owner inbox with the bearer token (RF-14)', async () => {
@@ -95,6 +102,19 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
 
     await waitFor(() => expect(onOpen).toHaveBeenCalled());
     expect(downloadVoicemailAudioMock).not.toHaveBeenCalled();
+  });
+
+  it('shows the unread dot until the message is opened (Spec 022 RF-7)', async () => {
+    fetchVoicemailsMock.mockResolvedValue([message()]);
+    const onOpen = jest.fn();
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} onOpen={onOpen} />);
+    await waitFor(() => expect(screen.getByTestId('voicemail-row-1-unread')).toBeTruthy());
+
+    fireEvent.press(screen.getByTestId('voicemail-row-1'));
+
+    await waitFor(() => expect(markVoicemailReadMock).toHaveBeenCalledWith(ACCESS_TOKEN, 1));
+    await waitFor(() => expect(screen.queryByTestId('voicemail-row-1-unread')).toBeNull());
   });
 
   it('keeps the message pending and offers a retry when the download fails (RF-15)', async () => {

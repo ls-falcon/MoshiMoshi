@@ -300,7 +300,29 @@ export class VoicemailService {
       durationSeconds: row.duration_seconds,
       recordedAt: row.recorded_at.toISOString(),
       status: row.download_status as VoicemailSummary['status'],
+      readAt: row.read_at?.toISOString() ?? null,
     }));
+  }
+
+  /**
+   * Spec 022 RF-7: opening a message marks it read.
+   *
+   * Idempotent: a second open leaves the original timestamp, so the inbox cannot
+   * shuffle the order by re-reading. Returns null when the message is not the
+   * owner's, which the controller turns into a 404.
+   */
+  async markRead(voicemailId: number, userId: number): Promise<boolean> {
+    const row = await this.getForUser(voicemailId, userId);
+    if (!row) {
+      return false;
+    }
+    if (!row.read_at) {
+      await this.prisma.voicemail.update({
+        where: { voicemail_id: voicemailId },
+        data: { read_at: new Date() },
+      });
+    }
+    return true;
   }
 
   async getForUser(voicemailId: number, userId: number) {

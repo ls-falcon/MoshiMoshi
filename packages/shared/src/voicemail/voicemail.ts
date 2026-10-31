@@ -13,6 +13,13 @@ export interface VoicemailSummary {
   durationSeconds: number;
   recordedAt: string;
   status: VoicemailDownloadStatus;
+  /** Spec 022 RF-7: null until the user opens the message; drives the inbox badge. */
+  readAt: string | null;
+}
+
+/** True while the message has never been opened (Spec 022 RF-7). */
+export function isUnread(voicemail: Pick<VoicemailSummary, 'readAt'>): boolean {
+  return voicemail.readAt === null;
 }
 
 export const VOICEMAIL_PUSH_TYPE = 'voicemail_ready';
@@ -33,6 +40,7 @@ export const VOICEMAIL_LABELS = Object.freeze({
   pending: 'Descarga pendiente',
   retry: 'Reintentar descarga',
   unknownCaller: 'Desconocido',
+  unread: 'Sin leer',
   back: 'Volver',
 });
 

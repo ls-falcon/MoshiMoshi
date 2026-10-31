@@ -174,6 +174,12 @@ Every RF is claimed.
 
 Gates at the time of writing: shared 104, API 751, API e2e 143, mobile 440.
 
+**Unread badge (2026-10-31).** `Voicemail.read_at` (migration `20261031000000_add_voicemail_read_at`),
+`POST /voicemails/:id/read` (idempotent, owner-scoped) and the inbox dot. Opening a message marks it read
+and clears the dot without a refetch; a failed mark is swallowed so playback is never blocked. This is what
+makes Spec 022 RF-7's "unread badge" real: the push is suppressed in BUSY and STRICT, and the badge is the
+only signal left.
+
 Remaining:
 - **The push is sent when the transcript is stored, not when the device confirms the download**,
   so a pending message can notify before its audio is local. The inbox resolves this by

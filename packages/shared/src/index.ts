@@ -154,6 +154,7 @@ export {
   VOICEMAIL_LABELS,
   VOICEMAIL_PUSH_TYPE,
   VOICEMAIL_EXCERPT_MAX,
+  isUnread,
   isVoicemailPushPayload,
   transcriptExcerpt,
 } from './voicemail/voicemail';

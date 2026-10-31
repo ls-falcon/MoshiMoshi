@@ -62,6 +62,8 @@ device has it.
   all user-facing messages in Spanish, while preserving English for internal statuses.
 - RF-20: WHILE the availability profile is BUSY or STRICT (Spec 022), THE SYSTEM shall not send a push
   notification for a stored voicemail; the inbox shows an unread badge instead.
+- RF-21: WHEN the user opens a voicemail, THE SYSTEM shall mark it read, and the badge shall clear
+  without waiting for the next listing.
 
 ## Non-Functional Requirements
 

@@ -49,6 +49,18 @@ export async function deleteVoicemail(
   await apiClient.delete(`${VOICEMAILS_PATH}/${voicemailId}`, auth(accessToken));
 }
 
+/** Spec 022 RF-7: opening the message clears the inbox badge. */
+export async function markVoicemailRead(
+  accessToken: string,
+  voicemailId: number,
+): Promise<void> {
+  await apiClient.post(
+    `${VOICEMAILS_PATH}/${voicemailId}/read`,
+    undefined,
+    auth(accessToken),
+  );
+}
+
 export function localVoicemailPath(voicemailId: number): string {
   return `${LOCAL_DIR}voicemail-${voicemailId}.mp3`;
 }

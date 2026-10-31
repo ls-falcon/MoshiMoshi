@@ -10,6 +10,7 @@ function harness(row: Record<string, unknown> | null = null) {
     getForUser: jest.fn().mockResolvedValue(row),
     confirmDownload: jest.fn().mockResolvedValue(row !== null),
     deleteForUser: jest.fn().mockResolvedValue(row !== null),
+    markRead: jest.fn().mockResolvedValue(row !== null),
   };
   const controller = new VoicemailController(voicemails as never);
   const request = { user: { user_id: USER_ID } } as never;
@@ -58,5 +59,19 @@ describe('VoicemailController (Spec 019)', () => {
     const { controller, request } = harness({ ...ROW, recording_url: null });
 
     await expect(controller.audio(11, request)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('marks a message read for its owner only (RF-7)', async () => {
+    const { controller, voicemails, request } = harness(ROW);
+
+    await controller.read(11, request);
+
+    expect(voicemails.markRead).toHaveBeenCalledWith(11, USER_ID);
+  });
+
+  it('answers 404 when marking another account message read (RF-7)', async () => {
+    const { controller, request } = harness(null);
+
+    await expect(controller.read(11, request)).rejects.toBeInstanceOf(NotFoundException);
   });
 });

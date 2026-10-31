@@ -290,6 +290,8 @@ model Voicemail {
   recording_id      String?
   recording_url     String?
   downloaded_at     DateTime?
+  /// Spec 022 RF-7: when the user first opened the message. Null means unread.
+  read_at           DateTime?
   recorded_at       DateTime @default(now())
   call              Call     @relation(fields: [call_id], references: [call_id], onDelete: Cascade)
 }

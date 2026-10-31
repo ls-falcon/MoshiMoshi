@@ -187,4 +187,26 @@ describe('VoicemailService (Spec 019)', () => {
 
     expect(callControl.deleteRecording).not.toHaveBeenCalled();
   });
+
+  it('marks a message read once and leaves the timestamp alone afterwards (RF-7)', async () => {
+    const { service, prisma, rows } = harness();
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleHangup(CALL_ID);
+
+    await expect(service.markRead(11, USER_ID)).resolves.toBe(true);
+    await expect(service.markRead(11, USER_ID)).resolves.toBe(true);
+
+    // Two opens, one write: the badge clears immediately and the row is not churned.
+    expect(prisma.voicemail.update).toHaveBeenCalledTimes(1);
+    expect(rows[0].read_at).toBeInstanceOf(Date);
+  });
+
+  it('refuses to mark a message that is not the owner\u2019s (RF-7)', async () => {
+    const { service, prisma } = harness();
+    (prisma.voicemail.findFirst as jest.Mock).mockResolvedValue(null);
+
+    await expect(service.markRead(99, USER_ID)).resolves.toBe(false);
+    expect(prisma.voicemail.update).not.toHaveBeenCalled();
+  });
 });
