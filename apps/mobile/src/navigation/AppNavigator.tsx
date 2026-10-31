@@ -19,6 +19,8 @@ import type { SqliteExecutor } from '../services/database/database';
 import { openDeviceDatabase } from '../services/sync/local-prefix-store';
 import { retryPendingMirror } from '../services/exception/exception-mirror';
 import type { ExceptionMirrorPort } from '../services/exception/exception-mirror';
+import { retryPendingProfileMirror } from '../services/profile/local-profile';
+import { saveProfile } from '../api/profile';
 import { readLocalException } from '../services/exception/local-exception';
 import { clearSession, loadSession } from '../auth/session';
 import type { ActiveCallTakeoverPayload } from '../modules/telecom/call-intent';
@@ -435,6 +437,10 @@ export function AppNavigator({
       // path, and a second failure just leaves the pending state visible.
       if (deviceDb !== null) {
         void retryPendingMirror(deviceDb, exceptionPort, accessToken).catch(() => undefined);
+        // Spec 022 RF-13: a profile chosen offline reaches the cloud here.
+        void retryPendingProfileMirror(deviceDb, { save: saveProfile }, accessToken).catch(
+          () => undefined,
+        );
       }
 
       void telecomCall
@@ -806,9 +812,10 @@ function SignedInShell({
       if (configRoute === 'blacklist-whitelist') {
         return <BlacklistWhitelistScreen onBack={() => onChangeConfigRoute('configuration')} />;
       }
-      if (configRoute === 'user-status') {
+      if (configRoute === 'user-status' && deviceDb !== null) {
         return (
           <UserStatusScreen
+            db={deviceDb}
             accessToken={session.accessToken}
             onBack={() => onChangeConfigRoute('configuration')}
           />

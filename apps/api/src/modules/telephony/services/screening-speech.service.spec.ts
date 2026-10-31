@@ -33,16 +33,16 @@ function harness() {
 }
 
 describe('ScreeningSpeechService (Spec 021)', () => {
-  it('stops the assistant before speaking the phrase (RF-5)', async () => {
+  it('interrupts the assistant in the same speak command (RF-5)', async () => {
     const { service, callControl } = harness();
 
     const result = await service.speak(CALL_ID, USER_ID, { quickReplyId: 'who_is_calling' });
 
     expect(result).toEqual({ ok: true, spoken: '¿De parte de quién, por favor?' });
-    expect(callControl.stopSpeaking).toHaveBeenCalledWith(CALL_ID);
-    expect(callControl.stopSpeaking.mock.invocationCallOrder[0]).toBeLessThan(
-      callControl.speak.mock.invocationCallOrder[0],
-    );
+    // One command, so exactly one `call.speak.ended` is emitted for the phrase.
+    expect(callControl.speak).toHaveBeenCalledWith(CALL_ID, '¿De parte de quién, por favor?', {
+      stopCurrent: true,
+    });
   });
 
   it('sanitizes free text and refuses it when empty or too long (RF-11, RF-12)', async () => {
@@ -51,7 +51,7 @@ describe('ScreeningSpeechService (Spec 021)', () => {
     await expect(
       service.speak(CALL_ID, USER_ID, { text: '  hola \n mundo  ' }),
     ).resolves.toEqual({ ok: true, spoken: 'hola mundo' });
-    expect(callControl.speak).toHaveBeenCalledWith(CALL_ID, 'hola mundo');
+    expect(callControl.speak).toHaveBeenCalledWith(CALL_ID, 'hola mundo', { stopCurrent: true });
 
     await expect(service.speak(CALL_ID, USER_ID, { text: '   ' })).resolves.toEqual({
       ok: false,

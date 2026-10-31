@@ -103,8 +103,9 @@ export class TelnyxCallControlService {
   /**
    * Spec 021 RF-5: stop whatever audio is playing on the leg, including speech.
    *
-   * Telnyx plays `speak` and `playback_start` through the same audio path, so
-   * `playback_stop` is what silences the assistant before the user's phrase.
+   * Kept separate from {@link speak} because the assistant's own prompts use it
+   * when the session ends; the injected phrase itself interrupts with the `stop`
+   * parameter instead, so only one `call.speak.ended` is emitted.
    */
   async stopSpeaking(callControlId: string): Promise<boolean> {
     return this.postAction(callControlId, 'playback_stop', {}, { tolerateInactiveCall: true });
@@ -214,13 +215,21 @@ export class TelnyxCallControlService {
    * payload is plain text with `language: "es"`. A failed speak is silence, not a
    * reason to drop the call.
    */
-  async speak(callControlId: string, text: string): Promise<boolean> {
+  async speak(
+    callControlId: string,
+    text: string,
+    options: { stopCurrent?: boolean } = {},
+  ): Promise<boolean> {
     const voice = this.configService.get<string>('TELNYX_TTS_VOICE') || '';
     return this.postAction(callControlId, 'speak', {
       payload: text,
       voice,
       language: 'es',
       payload_type: 'text',
+      // Spec 021 RF-5: Telnyx interrupts and speaks in one command. Doing it as
+      // `playback_stop` + `speak` would emit two `call.speak.ended` events, and the
+      // first one would be mistaken for the end of the injected phrase.
+      ...(options.stopCurrent === true ? { stop: 'all' } : {}),
     });
   }
 

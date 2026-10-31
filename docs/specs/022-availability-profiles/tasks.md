@@ -113,3 +113,23 @@ Every RF is claimed.
 - **BUSY is a promise the assistant cannot fully keep.** The name comparison is advisory and depends on
   transcription; a caller who mumbles a name will be treated as `UNKNOWN` and reach the mailbox.
 - **STRICT removes the only conversational check.** The user learns who called only from the voicemail.
+
+---
+
+## Implementation Status (2026-10-30)
+
+- Task 1: the enum is `AVAILABLE` / `BUSY` / `STRICT`; the migration maps the deleted values to
+  `AVAILABLE` and drops the silence-filter columns; shared labels and the `AvailabilityProfile` type.
+- Task 2: `AvailabilityProfileService` (one indexed read, fails open to `AVAILABLE`) behind
+  `GET`/`PUT /filtering/profile`.
+- Task 3: STRICT answers and hands the caller to the mailbox without the assistant or detection; BUSY
+  withholds the offer unless the name matched and hands over after the reason window; voicemail pushes are
+  suppressed in BUSY and STRICT; an active exception still overrides every profile.
+- Task 4: the placeholder screen is replaced by the three-profile selector. The selection is written to
+  `LOCAL_AVAILABILITY_PROFILE` first and mirrored, with a foreground retry
+  (`retryPendingProfileMirror`).
+- Task 5: shared, controller, service and e2e coverage (profile CRUD, isolation, validation, STRICT
+  handoff).
+
+Remaining: the device-side engine does not consume the profile yet, and BUSY cannot be decided offline
+because the name comparison happens in the cloud.

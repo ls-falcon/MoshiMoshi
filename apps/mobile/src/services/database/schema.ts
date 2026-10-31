@@ -56,6 +56,15 @@ export const LOCAL_FILTER_EXCEPTION_TABLE = 'LOCAL_FILTER_EXCEPTION';
 /** Serves the expiry check the engine runs on every call. */
 export const LOCAL_EXCEPTION_EXPIRY_INDEX = 'idx_local_exception_expiry';
 
+/**
+ * Spec 022 RF-13: the profile the device is enforcing, so a selection made offline
+ * survives a restart and can be mirrored when connectivity returns.
+ *
+ * One row at most. `synced_at` is the mirror bookkeeping: null means the cloud is
+ * not applying this profile yet.
+ */
+export const LOCAL_AVAILABILITY_PROFILE_TABLE = 'LOCAL_AVAILABILITY_PROFILE';
+
 const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   [LOCAL_BLOCKED_PREFIX_TABLE]: Object.freeze([
     `CREATE TABLE IF NOT EXISTS ${LOCAL_BLOCKED_PREFIX_TABLE} (` +
@@ -122,6 +131,13 @@ const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
       ')',
     `CREATE INDEX IF NOT EXISTS ${LOCAL_EXCEPTION_EXPIRY_INDEX} ` +
       `ON ${LOCAL_FILTER_EXCEPTION_TABLE} (exception_expires_at)`,
+  ]),
+  [LOCAL_AVAILABILITY_PROFILE_TABLE]: Object.freeze([
+    `CREATE TABLE IF NOT EXISTS ${LOCAL_AVAILABILITY_PROFILE_TABLE} (` +
+      'profile_id INTEGER PRIMARY KEY CHECK (profile_id = 1), ' +
+      "profile TEXT NOT NULL CHECK (profile IN ('AVAILABLE', 'BUSY', 'STRICT')), " +
+      'synced_at TEXT' +
+      ')',
   ]),
 });
 

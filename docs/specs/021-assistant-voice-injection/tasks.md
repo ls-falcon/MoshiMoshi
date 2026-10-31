@@ -106,3 +106,22 @@ Every RF is claimed.
   audible.
 - **Free text is user-authored.** It may contain names or numbers; nothing is stored, and the spec forbids
   adding it to the transcript.
+
+---
+
+## Implementation Status (2026-10-30)
+
+- Task 1: `QUICK_REPLIES` (two replies, `call_later` terminal), `SPEECH_MAX_LENGTH = 100` and
+  `sanitizeSpeechText` live in `packages/shared/src/call/screening-speech.ts`.
+- Task 2: `POST /calls/:callControlId/speak` with ownership and "still screening" checks.
+  `ScreeningSpeechService` remembers the pending phrase and resolves it on `call.speak.ended`: a terminal
+  reply hands the call to the mailbox, an informational one makes the assistant repeat the interrupted
+  question. Interruption and speech are **one** `speak` command with `stop: 'all'`, so exactly one
+  `call.speak.ended` is emitted — a separate `playback_stop` would have produced two.
+- Task 3: quick replies, the text field and sent/error feedback on the screening surface, hidden for
+  direct-ring calls.
+- Task 4: shared catalogue and sanitizer tests; service tests (ownership, non-screening, sanitization,
+  terminal, informational, refused synthesis); screen tests.
+- Task 5: gates green.
+
+Remaining: the interruption relies on `speak.stop` and is unverified on a live call.

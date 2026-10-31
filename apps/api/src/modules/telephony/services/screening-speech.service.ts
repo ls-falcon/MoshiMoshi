@@ -65,10 +65,12 @@ export class ScreeningSpeechService {
       return { ok: false, reason: 'not_screening' };
     }
 
-    // RF-5: silence the assistant before speaking over it.
-    await this.callControl.stopSpeaking(callControlId).catch(() => undefined);
-
-    const spoken = await this.callControl.speak(callControlId, phrase.text);
+    // RF-5: interrupt the assistant and speak in one command. A separate stop would
+    // emit an extra `call.speak.ended` that this service would read as the end of
+    // the injected phrase.
+    const spoken = await this.callControl.speak(callControlId, phrase.text, {
+      stopCurrent: true,
+    });
     if (!spoken) {
       this.logger.warn(`The carrier refused the injected phrase for ${callControlId}.`);
       return { ok: false, reason: 'synthesis_failed' };

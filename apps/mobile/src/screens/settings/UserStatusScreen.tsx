@@ -5,24 +5,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AVAILABILITY_PROFILES, PROFILE_LABELS } from '@moshimoshi/shared';
 import type { AvailabilityProfile } from '@moshimoshi/shared';
 
-import { fetchProfile, saveProfile } from '../../api/profile';
+import { saveProfile } from '../../api/profile';
+import type { SqliteExecutor } from '../../services/database/database';
+import { readLocalProfile, saveProfileEverywhere } from '../../services/profile/local-profile';
 
 export interface UserStatusScreenProps {
   accessToken: string;
+  db: SqliteExecutor;
   onBack?: () => void;
 }
 
-const SAVE_ERROR = 'No pudimos guardar el perfil. Seguimos intentando.';
+const SAVE_ERROR = 'No pudimos avisar al servidor. El perfil queda guardado en este teléfono.';
 
 /**
  * Spec 022: the availability profile selector.
  *
- * The three options are read from the shared contract, so the labels cannot drift
- * from the labels the API and the assistant use. The screen is optimistic: the
- * selection is shown at once and a failed save says so, because the cloud copy is
- * what actually changes routing (RF-12, RF-13).
+ * The three options come from the shared contract, so their labels cannot drift
+ * from what the API and the assistant use. Selecting one writes the local row first
+ * (RF-13): the choice survives a restart even if the mirror fails, and the message
+ * says when the cloud copy is not in force yet.
  */
-export function UserStatusScreen({ accessToken, onBack }: UserStatusScreenProps) {
+export function UserStatusScreen({ accessToken, db, onBack }: UserStatusScreenProps) {
   const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState<AvailabilityProfile>('AVAILABLE');
   const [loading, setLoading] = useState(true);
@@ -32,10 +35,10 @@ export function UserStatusScreen({ accessToken, onBack }: UserStatusScreenProps)
   useEffect(() => {
     let active = true;
 
-    fetchProfile(accessToken)
-      .then((current) => {
+    readLocalProfile(db)
+      .then((local) => {
         if (active) {
-          setProfile(current);
+          setProfile(local.profile);
           setLoading(false);
         }
       })
@@ -48,27 +51,28 @@ export function UserStatusScreen({ accessToken, onBack }: UserStatusScreenProps)
     return () => {
       active = false;
     };
-  }, [accessToken]);
+  }, [db]);
 
   const select = useCallback(
     async (next: AvailabilityProfile) => {
-      const previous = profile;
       setProfile(next);
       setSaving(next);
       setError(null);
       try {
-        const saved = await saveProfile(accessToken, next);
-        setProfile(saved);
-      } catch {
-        // The optimistic value stays on screen: the user's intent is not lost, and
-        // the message says the cloud copy is not in force yet.
-        setError(SAVE_ERROR);
-        setProfile(previous);
+        const cloudActive = await saveProfileEverywhere(
+          db,
+          { save: saveProfile },
+          accessToken,
+          next,
+        );
+        if (!cloudActive) {
+          setError(SAVE_ERROR);
+        }
       } finally {
         setSaving(null);
       }
     },
-    [accessToken, profile],
+    [accessToken, db],
   );
 
   return (
