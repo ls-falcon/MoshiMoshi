@@ -40,6 +40,8 @@ describe('toCallHistoryItem (Spec 004 RF-12, RF-17)', () => {
       durationSeconds: 65,
       status: 'COMPLETED',
       statusLabel: 'Llamada completada',
+      hasTranscript: false,
+      blockedRange: null,
     });
   });
 
@@ -70,7 +72,10 @@ describe('toCallHistoryItem (Spec 004 RF-12, RF-17)', () => {
 describe('CallHistoryService (Spec 004 RF-15)', () => {
   it('queries only the given user, newest first', async () => {
     const findMany = jest.fn().mockResolvedValue([callRow()]);
-    const prisma = { call: { findMany } };
+    const prisma = {
+      call: { findMany },
+      blockedPrefix: { findMany: jest.fn().mockResolvedValue([]) },
+    };
     const service = new CallHistoryService(prisma as unknown as PrismaService);
 
     await service.listForUser(42);
@@ -78,13 +83,118 @@ describe('CallHistoryService (Spec 004 RF-15)', () => {
     expect(findMany).toHaveBeenCalledWith({
       where: { user_id: 42 },
       orderBy: { started_at: 'desc' },
+      include: { screening: { select: { full_transcript: true } } },
     });
   });
 
   it('returns an empty list for a user with no calls', async () => {
-    const prisma = { call: { findMany: jest.fn().mockResolvedValue([]) } };
+    const prisma = {
+      call: { findMany: jest.fn().mockResolvedValue([]) },
+      blockedPrefix: { findMany: jest.fn().mockResolvedValue([]) },
+    };
     const service = new CallHistoryService(prisma as unknown as PrismaService);
 
     expect(await service.listForUser(1)).toEqual([]);
+  });
+});
+
+describe('CallHistoryService filters, search and detail (Spec 004 RF-19 to RF-23)', () => {
+  function row(
+    callId: number,
+    status: string,
+    options: { transcript?: string | null; prefixId?: number | null } = {},
+  ) {
+    return {
+      call_id: callId,
+      user_id: 42,
+      origin_number: `+5198765432${callId}`,
+      started_at: new Date(`2026-10-0${callId}T12:00:00.000Z`),
+      ended_at: null,
+      duration_seconds: 10,
+      final_status: status,
+      blocked_prefix_id: options.prefixId ?? null,
+      screening: options.transcript ? { full_transcript: options.transcript } : null,
+      voicemail: options.transcript ? { transcript_text: options.transcript } : null,
+    };
+  }
+
+  function harness(calls: ReturnType<typeof row>[]) {
+    const prisma = {
+      call: {
+        findMany: jest.fn().mockResolvedValue(calls),
+        findFirst: jest.fn(async (args: { where: { call_id: number; user_id: number } }) =>
+          calls.find(
+            (call) => call.call_id === args.where.call_id && call.user_id === args.where.user_id,
+          ) ?? null,
+        ),
+      },
+      blockedPrefix: {
+        findMany: jest.fn().mockResolvedValue([
+          { prefix_id: 5, country_code: 'PE', prefix: '14' },
+        ]),
+      },
+    };
+    return { service: new CallHistoryService(prisma as unknown as PrismaService), prisma };
+  }
+
+  it('keeps the list reverse-chronological in every filter (RF-18, RF-22)', async () => {
+    const { service } = harness([
+      row(3, 'ANSWERED'),
+      row(2, 'BLOCKED_PREFIX', { prefixId: 5 }),
+      row(1, 'FORWARDED_VOICEMAIL', { transcript: 'deja tu mensaje' }),
+    ]);
+
+    const all = await service.listForUser(42);
+
+    expect(all.map((item) => item.callId)).toEqual([3, 2, 1]);
+  });
+
+  it('narrows to each group (RF-20)', async () => {
+    const { service } = harness([
+      row(3, 'ANSWERED', { transcript: 'hola' }),
+      row(2, 'BLOCKED_PREFIX', { prefixId: 5 }),
+      row(1, 'FORWARDED_VOICEMAIL', { transcript: 'mensaje' }),
+    ]);
+
+    expect((await service.listForUser(42, { category: 'blocked' })).map((i) => i.callId)).toEqual([2]);
+    expect((await service.listForUser(42, { category: 'answered' })).map((i) => i.callId)).toEqual([3]);
+    expect((await service.listForUser(42, { category: 'transcribed' })).map((i) => i.callId)).toEqual([
+      3, 1,
+    ]);
+    expect((await service.listForUser(42, { category: 'voicemail' })).map((i) => i.callId)).toEqual([
+      1,
+    ]);
+  });
+
+  it('searches the number and the reason together, ignoring accents (RF-21)', async () => {
+    const { service } = harness([
+      row(2, 'ANSWERED', { transcript: 'Llamo por el banco' }),
+      row(1, 'ANSWERED', { transcript: 'Es por el colegio' }),
+    ]);
+
+    expect((await service.listForUser(42, { q: 'banco' })).map((i) => i.callId)).toEqual([2]);
+    expect((await service.listForUser(42, { q: '98765432' })).map((i) => i.callId)).toEqual([2, 1]);
+    expect(await service.listForUser(42, { q: 'colegio' })).toHaveLength(1);
+  });
+
+  it('composes the blocked range for a rejected call (Spec 007 RF-22)', async () => {
+    const { service } = harness([row(1, 'BLOCKED_PREFIX', { prefixId: 5 })]);
+
+    const [item] = await service.listForUser(42);
+
+    expect(item.blockedRange).toBe('+5114');
+  });
+
+  it('returns the detail with both transcripts and refuses another account (RF-23)', async () => {
+    const { service } = harness([row(1, 'FORWARDED_VOICEMAIL', { transcript: 'deja tu mensaje' })]);
+
+    const detail = await service.detailForUser(42, 1);
+    expect(detail).toMatchObject({
+      callId: 1,
+      screeningTranscript: 'deja tu mensaje',
+      voicemailTranscript: 'deja tu mensaje',
+    });
+
+    await expect(service.detailForUser(99, 1)).resolves.toBeNull();
   });
 });

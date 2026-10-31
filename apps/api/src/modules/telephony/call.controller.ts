@@ -1,6 +1,21 @@
-import { Controller, Get, NotFoundException, Param, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  ParseIntPipe,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import type { ApiResponse as ApiEnvelope, CallHistoryItem } from '@moshimoshi/shared';
+import { CALL_HISTORY_CATEGORIES } from '@moshimoshi/shared';
+import type {
+  ApiResponse as ApiEnvelope,
+  CallDetail,
+  CallHistoryCategory,
+  CallHistoryItem,
+} from '@moshimoshi/shared';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
@@ -36,14 +51,43 @@ export class CallController {
   @ApiResponse({ status: 401, description: 'Token de acceso ausente o inválido.' })
   async list(
     @Req() request: AuthenticatedRequest,
+    @Query('category') category?: CallHistoryCategory,
+    @Query('q') q?: string,
   ): Promise<ApiEnvelope<CallHistoryItem[]>> {
-    const calls = await this.callHistoryService.listForUser(request.user.user_id);
+    const calls = await this.callHistoryService.listForUser(request.user.user_id, {
+      category: CALL_HISTORY_CATEGORIES.includes(category as CallHistoryCategory)
+        ? (category as CallHistoryCategory)
+        : 'all',
+      q,
+    });
 
     return {
       statusCode: 200,
       data: calls,
       message: 'Historial de llamadas obtenido correctamente.',
     };
+  }
+
+  /**
+   * Spec 004 RF-23: one call with its transcripts.
+   *
+   * Scoped by the token subject; another account's id is a 404, never a 403, so the
+   * response cannot confirm that someone else's call exists.
+   */
+  @Get(':id')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Detalle de una llamada con sus transcripciones (RF-23)' })
+  @ApiResponse({ status: 200, description: 'Detalle de la llamada.' })
+  @ApiResponse({ status: 404, description: 'La llamada no existe o no pertenece al usuario.' })
+  async detail(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<CallDetail>> {
+    const data = await this.callHistoryService.detailForUser(request.user.user_id, id);
+    if (data === null) {
+      throw new NotFoundException('La llamada no existe.');
+    }
+    return { statusCode: 200, data, message: 'Detalle de la llamada.' };
   }
 
   /**

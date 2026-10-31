@@ -34,11 +34,15 @@ export type { EphemeralTelephonyToken } from './telephony/token';
 export { REALTIME_PATH } from './telephony/realtime';
 
 export {
+  CALL_HISTORY_CATEGORIES,
   CALL_STATUS_LABELS,
   callStatusLabel,
   formatCallDuration,
+  matchesHistoryCategory,
+  matchesHistoryQuery,
+  normalizeSearchText,
 } from './call/history';
-export type { CallHistoryItem } from './call/history';
+export type { CallDetail, CallHistoryCategory, CallHistoryItem } from './call/history';
 
 /** Spec 009: the answer-offer lifecycle shared by the API and the mobile client. */
 export {

@@ -23,7 +23,7 @@ describe('CallController (Spec 004 RF-12, RF-15)', () => {
 
     const result = await controller.list({ user: { user_id: 7 } });
 
-    expect(listForUser).toHaveBeenCalledWith(7);
+    expect(listForUser).toHaveBeenCalledWith(7, { category: 'all', q: undefined });
     expect(result.statusCode).toBe(200);
     expect(result.data).toEqual([ITEM]);
   });
@@ -39,8 +39,8 @@ describe('CallController (Spec 004 RF-12, RF-15)', () => {
     // the controller has no such input, so only the token subject is used.
     await controller.list({ user: { user_id: 7 }, query: { userId: '99' } } as never);
 
-    expect(listForUser).toHaveBeenCalledWith(7);
-    expect(listForUser).not.toHaveBeenCalledWith(99);
+    expect(listForUser).toHaveBeenCalledWith(7, { category: 'all', q: undefined });
+    expect(listForUser).not.toHaveBeenCalledWith(99, expect.anything());
   });
 
   it('annotates each row with a Spanish status label (RF-17)', async () => {

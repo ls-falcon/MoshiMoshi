@@ -51,6 +51,82 @@ export interface CallHistoryItem {
   durationSeconds: number;
   status: string;
   statusLabel: string;
+  /** Spec 004 RF-20, RF-23: a screening transcript exists for this call. */
+  hasTranscript?: boolean;
+  /** Spec 007 RF-22: the blocked range that rejected the call, when one did. */
+  blockedRange?: string | null;
+}
+
+/** Spec 004 RF-23: what the call detail shows on top of the list row. */
+export interface CallDetail extends CallHistoryItem {
+  screeningTranscript: string | null;
+  voicemailTranscript: string | null;
+}
+
+/** Spec 004 RF-19: the five history chips, `all` being the default. */
+export type CallHistoryCategory =
+  | 'all'
+  | 'blocked'
+  | 'answered'
+  | 'transcribed'
+  | 'voicemail';
+
+export const CALL_HISTORY_CATEGORIES: readonly CallHistoryCategory[] = Object.freeze([
+  'all',
+  'blocked',
+  'answered',
+  'transcribed',
+  'voicemail',
+]);
+
+const BLOCKED_STATUSES = new Set(['BLOCKED_PREFIX', 'BLOCKED_BLACKLIST', 'ROBOCALL_BLOCKED']);
+const ANSWERED_STATUSES = new Set(['ANSWERED', 'USER_ANSWERED']);
+
+/** Spec 004 RF-20: which group a call belongs to. A call may match several. */
+export function matchesHistoryCategory(
+  item: Pick<CallHistoryItem, 'status' | 'hasTranscript'>,
+  category: CallHistoryCategory,
+): boolean {
+  switch (category) {
+    case 'all':
+      return true;
+    case 'blocked':
+      return BLOCKED_STATUSES.has(item.status);
+    case 'answered':
+      return ANSWERED_STATUSES.has(item.status);
+    case 'transcribed':
+      return item.hasTranscript === true;
+    case 'voicemail':
+      return item.status === 'FORWARDED_VOICEMAIL';
+  }
+}
+
+/**
+ * Spec 004 RF-21: case- and accent-insensitive comparison text.
+ *
+ * Applied to both sides of the comparison, so "banco" finds "Banco" and "bancó"
+ * without asking the database for an `unaccent` extension it does not have.
+ */
+export function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/** Spec 004 RF-21, RF-22: the query matches the number or the reason. */
+export function matchesHistoryQuery(
+  item: Pick<CallHistoryItem, 'originNumber'> & { screeningTranscript?: string | null },
+  query: string,
+): boolean {
+  const needle = normalizeSearchText(query);
+  if (needle.length === 0) {
+    return true;
+  }
+  const number = normalizeSearchText(item.originNumber);
+  const reason = normalizeSearchText(item.screeningTranscript ?? '');
+  return number.includes(needle) || reason.includes(needle);
 }
 
 /**
