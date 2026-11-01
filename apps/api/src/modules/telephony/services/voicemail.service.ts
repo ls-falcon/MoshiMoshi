@@ -221,6 +221,31 @@ export class VoicemailService {
       this.logger.warn(
         `Voicemail store failed for call ${session.callId}: ${(error as Error).message}`,
       );
+      // Spec 017 RF-11: a message that could not be stored must not leave the
+      // caller connected to a mailbox that will never answer.
+      await this.recordStoreFailure(session.callId);
+    }
+
+    // Spec 019 RF-7: the mailbox ends at the caller's hangup or at the 120-second
+    // cap. The cap stops the recording above, and this releases the leg; a
+    // redelivered hangup is a no-op.
+    await this.callControl.hangupCall(callControlId).catch(() => undefined);
+  }
+
+  /** Spec 017 RF-11: records the miss unless another stage already decided. */
+  private async recordStoreFailure(callId: number): Promise<void> {
+    try {
+      await this.prisma.call.updateMany({
+        where: {
+          call_id: callId,
+          final_status: { notIn: [...TERMINAL_STATUSES] },
+        },
+        data: { final_status: 'MISSED', ended_at: new Date() },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not record the mailbox failure for call ${callId}: ${(error as Error).message}`,
+      );
     }
   }
 

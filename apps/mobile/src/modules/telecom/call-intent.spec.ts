@@ -3,6 +3,7 @@ import {
   createTakeoverIntentHandler,
   isActiveCallTakeoverPayload,
   toDirectRingOffer,
+  toTakeoverPayload,
 } from './call-intent';
 
 const CALL_ID = 'v3:takeover-1';
@@ -119,6 +120,30 @@ describe('call intent (Spec 008 RF-1)', () => {
   });
 
   describe('payload projection (RF-1, RF-4)', () => {
+    it('reads the deadline and the stringified identity from FCM data (Spec 009 RF-8, Spec 016 RF-7)', () => {
+      const payload = toTakeoverPayload({
+        type: 'active_call_takeover',
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: '42',
+        deadlineAt: '1700000000000',
+        callerIdentity: JSON.stringify({
+          carrier: 'Claro',
+          lineType: 'MOBILE',
+          riskScore: 55,
+          riskLevel: 'MEDIUM',
+        }),
+      });
+
+      expect(payload.deadlineAtMs).toBe(1_700_000_000_000);
+      expect(payload.callerIdentity).toEqual({
+        carrier: 'Claro',
+        lineType: 'MOBILE',
+        riskScore: 55,
+        riskLevel: 'MEDIUM',
+      });
+    });
+
     it('exposes only the fields the takeover UI needs', () => {
       const payload: ActiveCallTakeoverPayload = {
         callControlId: CALL_ID,
@@ -160,6 +185,8 @@ describe('call intent (Spec 008 RF-1)', () => {
         callControlId: CALL_ID,
         callerNumber: CALLER,
         startedAtMs: 1_700_000_000_000,
+        // Spec 017 RF-17: the fallback surface must not show screening chrome.
+        directRing: true,
       });
     });
 

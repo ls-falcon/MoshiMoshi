@@ -131,6 +131,7 @@ export class DirectReceptionService {
       this.logger.warn(
         `A direct call is already ringing for user ${userId}; ${callControlId} goes to the mailbox.`,
       );
+      await this.recordDirectOutcome(callId, 'MISSED');
       await this.handToVoicemail(callControlId, userId, callId);
       return 'voicemail';
     }
@@ -156,6 +157,7 @@ export class DirectReceptionService {
         // thing the user hears is the tone meant for the caller.
         await this.comfortAudio.stopRingback(callControlId);
         await this.activeCall.markAnswered(callControlId).catch(() => undefined);
+        await this.recordDirectOutcome(callId, 'ANSWERED');
         this.logger.log(`Direct call ${callControlId} rang the device and was bridged.`);
         return 'bridged';
       }
@@ -165,6 +167,7 @@ export class DirectReceptionService {
           result.reason ?? 'unknown'
         }); handing the caller to the mailbox.`,
       );
+      await this.recordDirectOutcome(callId, 'MISSED');
       await this.handToVoicemail(callControlId, userId, callId);
       return 'voicemail';
     } finally {
@@ -239,6 +242,7 @@ export class DirectReceptionService {
 
       await this.deviceSipBridge.endRingingDeviceLeg(callerCallControlId);
       this.forget(callerCallControlId);
+      await this.recordDirectOutcome(call.call_id, 'DECLINED');
       await this.handToVoicemail(callerCallControlId, userId, call.call_id);
       this.logger.log(`User declined direct call ${callerCallControlId}; caller in the mailbox.`);
       return 'voicemail';
@@ -317,12 +321,30 @@ export class DirectReceptionService {
         return false;
       }
       await this.activeCall.markAnswered(callerCallControlId).catch(() => undefined);
+      await this.recordDirectOutcome(call.call_id, 'ANSWERED');
       return true;
     } catch (error) {
       this.logger.error(
         `Direct accept failed for ${callerCallControlId}: ${(error as Error).message}`,
       );
       return false;
+    }
+  }
+
+  /** Spec 017 RF-16: records how the direct-ring call ended, beside its status. */
+  private async recordDirectOutcome(
+    callId: number,
+    outcome: 'ANSWERED' | 'DECLINED' | 'MISSED',
+  ): Promise<void> {
+    try {
+      await this.prisma.call.update({
+        where: { call_id: callId },
+        data: { direct_outcome: outcome },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not record direct outcome for call ${callId}: ${(error as Error).message}`,
+      );
     }
   }
 

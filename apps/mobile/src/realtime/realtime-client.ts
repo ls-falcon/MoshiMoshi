@@ -81,6 +81,21 @@ function createPlatformSocket(url: string, headers: Record<string, string>): Rea
 
 const DEFAULT_SOCKET_FACTORY: RealtimeSocketFactory = { create: createPlatformSocket };
 
+/** Spec 014 RF-9: the frame that closes a surface whose offer is already over. */
+export interface OfferWithdrawnUpdate {
+  type: 'offer_withdrawn';
+  callControlId: string;
+  reason: string;
+}
+
+function isOfferWithdrawnFrame(value: unknown): value is OfferWithdrawnUpdate {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return record.type === 'offer_withdrawn' && typeof record.callControlId === 'string';
+}
+
 /**
  * Opens, parses, and reconnects the per-user realtime channel.
  *
@@ -90,6 +105,7 @@ const DEFAULT_SOCKET_FACTORY: RealtimeSocketFactory = { create: createPlatformSo
 export class RealtimeClient {
   private readonly takeoverHandlers = new Set<(payload: ActiveCallTakeoverPayload) => void>();
   private readonly screeningHandlers = new Set<(payload: ScreeningUpdatePayload) => void>();
+  private readonly withdrawnHandlers = new Set<(update: OfferWithdrawnUpdate) => void>();
   private socket: RealtimeSocket | null = null;
   private tokenProvider: AccessTokenProvider | null = null;
   private stopped = true;
@@ -113,6 +129,11 @@ export class RealtimeClient {
     this.screeningHandlers.add(handler);
   }
 
+  /** Spec 014 RF-9: registers a listener for an offer the backend already closed. */
+  onOfferWithdrawn(handler: (update: OfferWithdrawnUpdate) => void): void {
+    this.withdrawnHandlers.add(handler);
+  }
+
   /** Begins connecting and reconnecting until {@link stop} is called. */
   start(getAccessToken: AccessTokenProvider): void {
     this.tokenProvider = getAccessToken;
@@ -127,6 +148,7 @@ export class RealtimeClient {
     this.tokenProvider = null;
     this.takeoverHandlers.clear();
     this.screeningHandlers.clear();
+    this.withdrawnHandlers.clear();
 
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
@@ -230,6 +252,17 @@ export class RealtimeClient {
 
     if (isScreeningUpdatePayload(parsed)) {
       for (const handler of this.screeningHandlers) {
+        try {
+          handler(parsed);
+        } catch {
+          // One faulty subscriber must not break the others.
+        }
+      }
+      return;
+    }
+
+    if (isOfferWithdrawnFrame(parsed)) {
+      for (const handler of this.withdrawnHandlers) {
         try {
           handler(parsed);
         } catch {

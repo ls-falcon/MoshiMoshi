@@ -1,4 +1,4 @@
-import { answerCall, declineCall } from '../../api/calls';
+import { answerCall, connectFailedCall } from '../../api/calls';
 import type { AudioRoutePort } from '../audio/audio-route-manager';
 import { TelnyxVoiceSession } from './telnyx-voice-session';
 import { NOOP_FOREGROUND_CALL, WebRtcCallManager } from './webrtc-call-manager';
@@ -15,9 +15,9 @@ import { NOOP_FOREGROUND_CALL, WebRtcCallManager } from './webrtc-call-manager';
  *   and answers what the backend places; it never dials a destination itself.
  * - **Audio route** — a no-op until a native route module ships; the manager's
  *   policy (labels, reset-on-teardown) is already final, so this is a later swap.
- * - **Failure (RF-21)** — asks the backend to apologise to the caller and hang
- *   up; the mobile client maps that to the decline endpoint, which releases the
- *   caller under exactly the state the failure describes.
+ * - **Failure (RF-21)** — tells the backend the device media path failed; it
+ *   speaks an apology and releases the caller. This is not a decline: by then the
+ *   offer is already answered, so declining would be refused with a 409.
  * - **Answer (RF-4/RF-17)** — the consent POST. No leg id and no credential are
  *   sent: the backend recovers the registration it issued and dials the
  *   device itself.
@@ -38,7 +38,7 @@ export function createCallManager(accessToken: string): WebRtcCallManager {
     noopAudioRoute,
     {
       apologyAndTerminate: async (callControlId) => {
-        await declineCall(accessToken, callControlId);
+        await connectFailedCall(accessToken, callControlId);
       },
     },
     NOOP_FOREGROUND_CALL,

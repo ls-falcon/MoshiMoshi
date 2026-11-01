@@ -245,6 +245,9 @@ model Call {
   line_type              String?
   risk_score             Int       @default(0)
   risk_level             String?
+  /// Spec 017 RF-16: how a direct-ring call ended (ANSWERED, DECLINED, MISSED).
+  /// Null for screened calls, which use `final_status` for the same question.
+  direct_outcome         String?
 
   user                   User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
   voicemail              Voicemail?

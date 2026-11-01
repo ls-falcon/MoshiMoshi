@@ -77,12 +77,12 @@ export class ActiveCallService {
   }
 
   /** RF-12: the user pressed hangup. */
-  async finalizeUserHangup(callControlId: string, durationSeconds: number): Promise<void> {
+  async finalizeUserHangup(callControlId: string, durationSeconds?: number): Promise<void> {
     await this.finalizeCall(callControlId, 'user_hangup', durationSeconds);
   }
 
   /** RF-13: the caller hung up while the call was live. */
-  async finalizeCallerHangup(callControlId: string, durationSeconds: number): Promise<void> {
+  async finalizeCallerHangup(callControlId: string, durationSeconds?: number): Promise<void> {
     await this.finalizeCall(callControlId, 'caller_hangup', durationSeconds);
   }
 
@@ -90,12 +90,13 @@ export class ActiveCallService {
    * RF-12, RF-13, RF-14: conclude an active call and record why.
    *
    * Returns without writing when the call was never taken over, because the
-   * earlier stages own that verdict.
+   * earlier stages own that verdict. When the caller does not know the duration,
+   * it is derived from the call's own start instant so the record stays honest.
    */
   async finalizeCall(
     callControlId: string,
     reason: ActiveCallEndReason,
-    durationSeconds: number,
+    durationSeconds?: number,
   ): Promise<void> {
     if (this.concluded.has(callControlId)) {
       return;
@@ -112,10 +113,15 @@ export class ActiveCallService {
 
     const status = reason === 'user_hangup' ? USER_ANSWERED_STATUS : CALLER_HANGUP_STATUS;
 
+    const duration =
+      durationSeconds === undefined
+        ? Math.max(0, Math.round((Date.now() - new Date(call.started_at).getTime()) / 1000))
+        : Math.max(0, Math.round(durationSeconds));
+
     await this.update(call.call_id, {
       final_status: status,
       ended_at: new Date(),
-      duration_seconds: Math.max(0, Math.round(durationSeconds)),
+      duration_seconds: duration,
     });
 
     this.logger.log(`Call ${callControlId} concluded as ${status} (${reason}).`);
@@ -139,11 +145,12 @@ export class ActiveCallService {
   private async findCall(callControlId: string): Promise<{
     call_id: number;
     final_status: string;
+    started_at: Date;
   } | null> {
     try {
       return await this.prisma.call.findUnique({
         where: { telnyx_call_control_id: callControlId },
-        select: { call_id: true, final_status: true },
+        select: { call_id: true, final_status: true, started_at: true },
       });
     } catch (error) {
       this.logger.error(

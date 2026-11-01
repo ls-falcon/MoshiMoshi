@@ -70,6 +70,16 @@ export const MISSED_CALL_STATUS = 'MISSED';
 /** Spec 019: the user sent the screened call to the mailbox. */
 export const FORWARDED_VOICEMAIL_STATUS = 'FORWARDED_VOICEMAIL';
 
+/** Spec 009 RF-21: the device could not connect, so the call was not established. */
+export const REJECTED_CALL_STATUS = 'REJECTED';
+
+/** How long the caller hears the apology before the leg is released. */
+export const APOLOGY_WINDOW_MS = 4_000;
+
+/** Spoken when the device media path fails after the backend bridged (RF-21). */
+export const CONNECT_FAILED_APOLOGY =
+  'No pudimos conectar la llamada. Por favor, intenta de nuevo más tarde.';
+
 /** The outcome of an Answer, Decline or Voicemail action, for the controller to map. */
 export type AnswerActionResult =
   | { outcome: 'answered' }
@@ -259,14 +269,56 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     if (!offer) {
       return false;
     }
+
+    // Spec 008 RF-13: once the user has answered, the caller dropping is the end
+    // of a live call, not a withdrawn offer. `finalizeCallerHangup` only writes
+    // on an ANSWERED row, so it cannot relabel an earlier verdict.
+    if (offer.state === 'answered') {
+      await this.activeCall.finalizeCallerHangup(callControlId);
+      return true;
+    }
+
     if (this.registry.settle(callControlId, 'withdrawn') !== 'settled') {
       return false;
     }
 
+    await this.notification.withdrawOffer(offer.userId, callControlId);
     await this.comfortAudio.stopRingback(callControlId);
     await this.recordOutcome(callControlId, CALLER_HANGUP_STATUS);
     this.logger.log(`Caller hung up during the offer for ${callControlId}.`);
     return true;
+  }
+
+  /**
+   * Spec 009 RF-21 / Spec 014 RF-10: the device answered, the backend bridged, and
+   * then the device media path failed. The caller is still connected to nobody, so
+   * this speaks an apology and releases the leg instead of leaving a dead call.
+   *
+   * The apology is not awaited to completion: `speak` returns when the command is
+   * accepted, so the hangup is scheduled after the phrase has had time to play.
+   */
+  async connectFailed(
+    callControlId: string,
+    userId: number,
+  ): Promise<{ outcome: 'failed' | 'not_found' | 'already_final' }> {
+    const offer = this.registry.get(callControlId);
+    if (!offer || offer.userId !== userId) {
+      return { outcome: 'not_found' };
+    }
+    if (offer.state !== 'answered' && offer.state !== 'answering') {
+      return { outcome: 'already_final' };
+    }
+
+    await this.callControl.speak(callControlId, CONNECT_FAILED_APOLOGY).catch(() => false);
+    await this.recordOutcome(callControlId, REJECTED_CALL_STATUS);
+
+    const timer = setTimeout(() => {
+      void this.callControl.hangupCall(callControlId).catch(() => undefined);
+    }, APOLOGY_WINDOW_MS);
+    timer.unref?.();
+
+    this.logger.warn(`Device media failed for ${callControlId}; apologised and released the caller.`);
+    return { outcome: 'failed' };
   }
 
   /**
@@ -285,6 +337,8 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     }
 
     await this.comfortAudio.stopRingback(callControlId);
+    // Spec 014 RF-8: the device may still be showing the offer on screen.
+    await this.notification.withdrawOffer(offer.userId, callControlId, 'expired');
 
     // Spec 019 RF-4: an unanswered screening offer goes to voicemail, not to a
     // silent hangup. The mailbox starts the tone, recording and transcription.
@@ -298,6 +352,22 @@ export class AnswerOfferService implements ScreeningHandoffPort {
 
     await this.callControl.hangupCall(callControlId);
     this.logger.log(`Offer for ${callControlId} expired unanswered; call concluded.`);
+  }
+
+  /**
+   * Spec 021 RF-7: a terminal phrase already handed the caller to the mailbox.
+   * The offer must not stay answerable, or the user could bridge into a mailbox
+   * recording that already owns the call.
+   */
+  async withdrawForMailbox(callControlId: string): Promise<void> {
+    const offer = this.registry.get(callControlId);
+    if (!offer) {
+      return;
+    }
+    if (this.registry.settle(callControlId, 'declined') !== 'settled') {
+      return;
+    }
+    await this.notification.withdrawOffer(offer.userId, callControlId, 'mailbox');
   }
 
   /** RF-9, RF-16: the offer could not be delivered, so the call is concluded. */

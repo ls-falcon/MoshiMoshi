@@ -1,5 +1,6 @@
 import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
 import type { TelecomCallPort } from '../../modules/telecom/telecom-call-port';
+import { ANSWER_OFFER_DEADLINE_MS } from '@moshimoshi/shared';
 import type { ExceptionMode } from '@moshimoshi/shared';
 
 /**
@@ -13,8 +14,9 @@ import type { ExceptionMode } from '@moshimoshi/shared';
  *
  * The coordinator owns only the presentation and offer lifecycle. The live media
  * path is the manager's job (the screen connects), and the caller-side settlement
- * on timeout/hangup is the backend's (Spec 009) — there is no timer here, so a
- * coordinator that is asleep for a minute cannot end an exception early or late.
+ * on timeout/hangup is the backend's (Spec 009). The local deadline timer is a
+ * dismissal fallback, not an authority: it only hides a surface whose offer the
+ * backend has already expired, and a missed frame can never keep an offer alive.
  *
  * Signed-out is a hard no-op (RF-14): with no session there is nothing to answer,
  * and presenting would only offer a call the device cannot settle.
@@ -53,6 +55,9 @@ export class TakeoverCoordinator {
   /** Set once a call has been answered or settled, so a late duplicate is ignored. */
   private handledCallId: string | null = null;
 
+  /** Spec 009 RF-8: hides a surface whose offer the backend already expired. */
+  private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
   private subscriptions: (() => void)[] = [];
 
   constructor(private readonly deps: TakeoverCoordinatorDeps) {}
@@ -80,6 +85,8 @@ export class TakeoverCoordinator {
       unsubscribe();
     }
     this.subscriptions = [];
+    // A pending deadline must not outlive the coordinator that armed it.
+    this.clearDeadline();
   }
 
   get currentOffer(): ActiveCallTakeoverPayload | null {
@@ -104,6 +111,7 @@ export class TakeoverCoordinator {
 
     const presentedOffer = await this.withExceptionMode(offer);
     this.current = presentedOffer;
+    this.armDeadline(presentedOffer);
 
     let presented = false;
     try {
@@ -138,6 +146,7 @@ export class TakeoverCoordinator {
     }
 
     this.current = offer;
+    this.armDeadline(offer);
     this.deps.showOverlay(offer);
   }
 
@@ -239,6 +248,16 @@ export class TakeoverCoordinator {
     void this.deps.telecom.dismissIncomingCall(offer.callControlId);
   }
 
+  /**
+   * Spec 014 RF-9: the backend says this offer no longer exists (caller hung up
+   * or the window expired). Dismiss the surface without sending a request.
+   */
+  withdraw(callControlId: string): void {
+    if (this.current?.callControlId === callControlId) {
+      this.settle();
+    }
+  }
+
   private async handleSystemAnswered(callControlId: string): Promise<void> {
     const offer = this.current;
     if (
@@ -277,6 +296,28 @@ export class TakeoverCoordinator {
   private finish(offer: ActiveCallTakeoverPayload): void {
     this.handledCallId = offer.callControlId;
     this.current = null;
+    this.clearDeadline();
     this.deps.hideSurface();
+  }
+
+  /** Spec 009 RF-8: dismiss at the offer's deadline even if no frame arrives. */
+  private armDeadline(offer: ActiveCallTakeoverPayload): void {
+    this.clearDeadline();
+    const deadline = offer.deadlineAtMs ?? offer.startedAtMs + ANSWER_OFFER_DEADLINE_MS;
+    const delay = Math.max(0, deadline - Date.now());
+    this.deadlineTimer = setTimeout(() => {
+      this.deadlineTimer = null;
+      this.settle();
+    }, delay);
+    // Jest/Node keeps the process alive for a pending timer; React Native's
+    // numeric handle simply has no `unref`, hence the optional call.
+    (this.deadlineTimer as unknown as { unref?: () => void }).unref?.();
+  }
+
+  private clearDeadline(): void {
+    if (this.deadlineTimer !== null) {
+      clearTimeout(this.deadlineTimer);
+      this.deadlineTimer = null;
+    }
   }
 }

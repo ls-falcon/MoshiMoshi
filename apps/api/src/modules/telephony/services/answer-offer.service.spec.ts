@@ -35,6 +35,7 @@ function harness(
   const registry = new AnswerOfferRegistry();
   const notification = {
     notifyTakeoverAvailable: jest.fn().mockResolvedValue({ signalled: true, pushed: true }),
+    withdrawOffer: jest.fn().mockResolvedValue(undefined),
   };
   const comfortAudio = {
     stopRingback: jest.fn().mockResolvedValue(true),
@@ -46,6 +47,7 @@ function harness(
   const callControl = {
     hangupCall: jest.fn().mockResolvedValue(true),
     stopTranscription: jest.fn().mockResolvedValue(true),
+    speak: jest.fn().mockResolvedValue(true),
   };
   const prisma = {
     call: {
@@ -342,6 +344,27 @@ describe('AnswerOfferService (Spec 009)', () => {
       expect(result.outcome).toBe('not_found');
       expect(h.registry.get(CALL_ID)?.state).toBe('offered');
       expect(h.callControl.hangupCall).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('device media failure (Spec 009 RF-21)', () => {
+    it('apologises and releases the caller instead of leaving a dead call', async () => {
+      const h = harness();
+      await h.service.beginScreening(handoff());
+      await h.service.answer(CALL_ID, USER);
+
+      const result = await h.service.connectFailed(CALL_ID, USER);
+
+      expect(result.outcome).toBe('failed');
+      expect(h.callControl.speak).toHaveBeenCalledWith(
+        CALL_ID,
+        expect.stringContaining('No pudimos conectar'),
+      );
+      expect(h.prisma.call.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ final_status: 'REJECTED' }),
+        }),
+      );
     });
   });
 });

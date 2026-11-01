@@ -271,7 +271,12 @@ describe('AppNavigator signed-in shell', () => {
 });
 
 describe('AppNavigator session restore and realtime offer (Spec 008 RF-1, Spec 009 RF-10)', () => {
-  const OFFER = { callControlId: 'ctrl-9', callerNumber: '+51911111111', startedAtMs: 1 };
+  const OFFER = {
+    callControlId: 'ctrl-9',
+    callerNumber: '+51911111111',
+    startedAtMs: 1,
+    deadlineAtMs: Date.now() + 60_000,
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();

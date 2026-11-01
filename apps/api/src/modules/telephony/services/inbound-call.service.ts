@@ -111,7 +111,9 @@ export class InboundCallService {
           user_id: recipient.user_id,
           telnyx_call_control_id: event.callControlId,
           origin_number: event.originNumber,
-          started_at: new Date(),
+          // Spec 004 RF-3: the instant the carrier says the call started, not
+          // the instant this webhook happened to arrive.
+          started_at: event.startedAt,
           final_status: INITIAL_CALL_STATUS,
         },
       });

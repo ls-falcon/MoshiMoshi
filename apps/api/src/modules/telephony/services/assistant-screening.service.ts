@@ -7,6 +7,7 @@ import {
   SCREENING_TRANSCRIPT_TYPE,
 } from '@moshimoshi/shared';
 import type {
+  AvailabilityProfile,
   NameMatchResult,
   ScreeningTranscriptFragment,
   ScreeningUpdatePayload,
@@ -48,6 +49,8 @@ interface ScreeningSession {
   userId: number;
   callId: number;
   profileName: string;
+  /** Spec 022 RF-11: snapshotted when the call starts, never re-read mid-call. */
+  profileStatus: AvailabilityProfile;
   phase: Phase;
   nameText: string;
   reasonText: string;
@@ -56,12 +59,18 @@ interface ScreeningSession {
   sequence: number;
   silenceTimer: NodeJS.Timeout | null;
   phantomTimer: NodeJS.Timeout | null;
+  /** Spec 005 RF-2: the 5 s window after a prompt ends. */
+  answerTimer: NodeJS.Timeout | null;
   speakEndFallback: NodeJS.Timeout | null;
   persistTimer: NodeJS.Timeout | null;
   /** Spec 022 RF-4: the offer was withheld by BUSY, so the mailbox takes over. */
   busyMailbox: boolean;
   busyTimer: NodeJS.Timeout | null;
   promptText: string;
+  /** Spec 005 RF-9: STT could not start, so windows must not hang up. */
+  transcriptionFailed: boolean;
+  /** Spec 005 RF-5, 009 RF-12: an offer exists, so abandonment is its verdict. */
+  offered: boolean;
 }
 
 /** Lowercase, strip accents and punctuation, collapse whitespace. */
@@ -123,10 +132,15 @@ export class AssistantScreeningService {
     }
 
     const profileName = await this.profileNameFor(userId);
+    // Spec 022 RF-11: the profile is a property of the call once it starts. A
+    // change made while the assistant is talking must not change this call's
+    // outcome, so it is read once here and never again.
+    const profileStatus = await this.profiles.getProfile(userId);
     const session: ScreeningSession = {
       userId,
       callId,
       profileName,
+      profileStatus,
       phase: 'awaiting_name_speech',
       nameText: '',
       reasonText: '',
@@ -135,19 +149,25 @@ export class AssistantScreeningService {
       sequence: 0,
       silenceTimer: null,
       phantomTimer: null,
+      answerTimer: null,
       speakEndFallback: null,
       persistTimer: null,
       busyMailbox: false,
       busyTimer: null,
       promptText: '',
+      transcriptionFailed: false,
+      offered: false,
     };
     this.sessions.set(callControlId, session);
 
     const transcriptionStarted = await this.callControl.startTranscription(callControlId);
     this.logger.log(`Assistant screening started for ${callControlId} (user ${userId}).`);
     if (!transcriptionStarted) {
+      // Spec 005 RF-9: never hang up because the transcriber is unavailable.
+      // The session falls through to the offer (or the BUSY mailbox) instead.
+      session.transcriptionFailed = true;
       this.logger.error(
-        `transcription_start was refused for ${callControlId}; no transcript will arrive.`,
+        `transcription_start was refused for ${callControlId}; screening will not wait for speech.`,
       );
     }
     const spoken = await this.callControl.speak(callControlId, ASSISTANT_NAME_GREETING);
@@ -158,8 +178,14 @@ export class AssistantScreeningService {
       return;
     }
     session.promptText = ASSISTANT_NAME_GREETING;
-    this.armPhantom(callControlId, session);
-    this.armSpeakEndFallback(callControlId, session);
+    if (session.transcriptionFailed) {
+      // Nothing will ever be transcribed, so the answer window is pointless.
+      // Finalize as soon as the greeting ends (or by the fallback).
+      this.armSpeakEndFallback(callControlId, session);
+    } else {
+      this.armAnswerWindow(callControlId, session);
+      this.armSpeakEndFallback(callControlId, session);
+    }
   }
 
   /** `call.speak.ended`: the prompt finished, so the answer window can open. */
@@ -172,23 +198,61 @@ export class AssistantScreeningService {
     this.clearSpeakEndFallback(session);
     this.logger.log(`Speak ended for ${callControlId}; opening the ${session.phase} window.`);
     if (session.phase === 'name' || session.phase === 'reason') {
-      // The fallback may have opened the window first; restart the silence
-      // budget from the real prompt end.
-      this.armPhantom(callControlId, session);
+      // The fallback already opened the window; its timer owns the budget.
       return;
     }
-    this.openAnswerWindow(callControlId, session);
+    await this.openAnswerWindow(callControlId, session);
   }
 
-  private openAnswerWindow(callControlId: string, session: ScreeningSession): void {
+  private async openAnswerWindow(
+    callControlId: string,
+    session: ScreeningSession,
+  ): Promise<void> {
     if (session.phase === 'awaiting_name_speech') {
       session.phase = 'name';
-      this.armPhantom(callControlId, session);
+      if (session.transcriptionFailed) {
+        // Spec 005 RF-9: no STT means no answer to wait for. The name is
+        // UNKNOWN and the call falls through instead of being dropped.
+        await this.finalizeName(callControlId, session);
+        return;
+      }
+      this.armAnswerWindow(callControlId, session);
       return;
     }
+
     if (session.phase === 'awaiting_reason_speech') {
       session.phase = 'reason';
-      this.armPhantom(callControlId, session);
+      // BUSY withholds the offer, so the mailbox needs a window after the reason
+      // prompt. Every other profile already has an offer on the screen and the
+      // offer deadline owns the wait; arming silence here would hang up a call
+      // the user can still answer (Spec 005 RF-5).
+      if (session.busyMailbox) {
+        this.armBusyMailbox(callControlId, session);
+      }
+    }
+  }
+
+  /**
+   * Spec 005 RF-2: five seconds after the prompt, no fragment means the caller
+   * never started; the ten-second phantom window then runs before the drop.
+   */
+  private armAnswerWindow(callControlId: string, session: ScreeningSession): void {
+    this.clearAnswerTimer(session);
+    session.answerTimer = setTimeout(() => {
+      session.answerTimer = null;
+      const spoke =
+        session.phase === 'name' ? session.nameText.length > 0 : session.reasonText.length > 0;
+      if (!spoke) {
+        this.armPhantom(callControlId, session);
+      }
+    }, this.silenceWindowMs());
+    session.answerTimer.unref?.();
+  }
+
+  private clearAnswerTimer(session: ScreeningSession): void {
+    if (session.answerTimer) {
+      clearTimeout(session.answerTimer);
+      session.answerTimer = null;
     }
   }
 
@@ -199,7 +263,7 @@ export class AssistantScreeningService {
       this.logger.warn(
         `No call.speak.ended for ${callControlId}; opening the ${session.phase} window by fallback.`,
       );
-      this.openAnswerWindow(callControlId, session);
+      void this.openAnswerWindow(callControlId, session);
     }, SPEAK_END_FALLBACK_MS);
     session.speakEndFallback.unref?.();
   }
@@ -243,6 +307,7 @@ export class AssistantScreeningService {
     await this.broadcast(callControlId, session);
     this.schedulePersist(session);
 
+    this.clearAnswerTimer(session);
     this.clearSilence(session);
     session.silenceTimer = setTimeout(() => {
       void this.onSilence(callControlId);
@@ -260,6 +325,12 @@ export class AssistantScreeningService {
     const session = this.sessions.get(callControlId);
     if (!session) {
       return;
+    }
+    // Spec 005 RF-6: a caller who drops before the offer exists abandoned the
+    // screening, which is a different event from a call that completed. Once an
+    // offer exists, Spec 009 RF-12 owns the verdict (CALLER_HANGUP).
+    if (!session.offered) {
+      await this.recordCallerAbandoned(session.callId);
     }
     await this.flushPersist(session);
     this.clearTimers(session);
@@ -297,9 +368,9 @@ export class AssistantScreeningService {
     // Spec 018 decision B: notify the user on MATCH, MISMATCH and UNKNOWN.
     // Spec 022 RF-3, RF-4: BUSY only offers a match; everything else still gets
     // the reason question and then goes to the mailbox.
-    const profile = await this.profiles.getProfile(session.userId);
-    const shouldOffer = profile !== 'BUSY' || session.nameMatch === 'MATCH';
+    const shouldOffer = session.profileStatus !== 'BUSY' || session.nameMatch === 'MATCH';
     if (shouldOffer) {
+      session.offered = true;
       await this.answerOffer.beginScreening({
         callControlId,
         userId: session.userId,
@@ -316,15 +387,18 @@ export class AssistantScreeningService {
 
     const spoken = await this.callControl.speak(callControlId, ASSISTANT_REASON_GREETING);
     if (!spoken) {
+      // Without the reason prompt there is nothing to wait for: BUSY goes to the
+      // mailbox now, and every other profile already has its offer on screen.
+      if (session.busyMailbox) {
+        await this.handBusyCallToMailbox(callControlId, session);
+      }
       return;
     }
     session.promptText = `${session.promptText} ${ASSISTANT_REASON_GREETING}`.trim();
-    this.armPhantom(callControlId, session);
+    // No phantom after an offer (Spec 005 RF-5): the caller may be silent while
+    // the user decides, and the offer deadline is what bounds that wait. A BUSY
+    // call arms its mailbox window when the prompt ends (handleSpeakEnded).
     this.armSpeakEndFallback(callControlId, session);
-
-    if (session.busyMailbox) {
-      this.armBusyMailbox(callControlId, session);
-    }
   }
 
   /**
@@ -383,6 +457,21 @@ export class AssistantScreeningService {
   /** Spec 021 RF-10: true while this call has a live assistant session. */
   hasSession(callControlId: string): boolean {
     return this.sessions.has(callControlId);
+  }
+
+  /**
+   * Releases the assistant without writing a verdict. Used when another stage
+   * takes the call over (the mailbox, or the user answering), so its timers stop
+   * without the call being labelled abandoned.
+   */
+  async release(callControlId: string): Promise<void> {
+    const session = this.sessions.get(callControlId);
+    if (!session) {
+      return;
+    }
+    await this.flushPersist(session);
+    this.clearTimers(session);
+    this.sessions.delete(callControlId);
   }
 
   private async broadcast(
@@ -511,6 +600,31 @@ export class AssistantScreeningService {
     }
   }
 
+  /**
+   * Spec 005 RF-6: the caller hung up before the assistant finished. Written
+   * before the generic hangup handler runs, which then leaves the terminal row
+   * untouched. Only a non-terminal row is touched, so another verdict wins.
+   */
+  private async recordCallerAbandoned(callId: number): Promise<void> {
+    try {
+      await this.prisma.call.updateMany({
+        where: {
+          call_id: callId,
+          final_status: { in: ['RINGING', 'FORWARDED_SCREENING'] },
+        },
+        data: {
+          final_status: 'CALLER_ABANDONED',
+          ended_at: new Date(),
+          duration_seconds: 0,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not record caller abandonment for call ${callId}: ${(error as Error).message}`,
+      );
+    }
+  }
+
   private clearSilence(session: ScreeningSession): void {
     if (session.silenceTimer) {
       clearTimeout(session.silenceTimer);
@@ -520,6 +634,7 @@ export class AssistantScreeningService {
 
   private clearTimers(session: ScreeningSession): void {
     this.clearSilence(session);
+    this.clearAnswerTimer(session);
     this.clearSpeakEndFallback(session);
     if (session.persistTimer) {
       clearTimeout(session.persistTimer);

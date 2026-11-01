@@ -37,6 +37,7 @@ function harness() {
     call: {
       findFirst: jest.fn().mockResolvedValue({ call_id: CALL_ROW_ID, origin_number: '+51999999999', started_at: new Date() }),
       findUnique: jest.fn().mockResolvedValue({ origin_number: '+51999999999', started_at: new Date() }),
+      update: jest.fn().mockResolvedValue({}),
     },
   };
 
@@ -101,8 +102,8 @@ describe('DirectReceptionService (Spec 017 Task 1)', () => {
     expect(deviceSipBridge.bridgeCallerToUserDevice).toHaveBeenCalledTimes(1);
   });
 
-  it('stops the ringback and records the answer once the legs meet (RF-4, RF-5)', async () => {
-    const { service, comfortAudio, activeCall, voicemail } = harness();
+  it('stops the ringback and records the answer once the legs meet (RF-4, RF-5, RF-16)', async () => {
+    const { service, comfortAudio, activeCall, voicemail, prisma } = harness();
 
     const outcome = await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
 
@@ -110,6 +111,9 @@ describe('DirectReceptionService (Spec 017 Task 1)', () => {
     expect(comfortAudio.stopRingback).toHaveBeenCalledWith(CALL_ID);
     expect(activeCall.markAnswered).toHaveBeenCalledWith(CALL_ID);
     expect(voicemail.start).not.toHaveBeenCalled();
+    expect(prisma.call.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { direct_outcome: 'ANSWERED' } }),
+    );
   });
 
   it('hands the caller to the mailbox when the device cannot be dialled (RF-12)', async () => {
@@ -125,8 +129,8 @@ describe('DirectReceptionService (Spec 017 Task 1)', () => {
     expect(voicemail.start).toHaveBeenCalledWith(CALL_ID, USER_ID, CALL_ROW_ID);
   });
 
-  it('hands the caller to the mailbox when the device never answers (RF-8)', async () => {
-    const { service, deviceSipBridge, voicemail } = harness();
+  it('hands the caller to the mailbox when the device never answers (RF-8, RF-16)', async () => {
+    const { service, deviceSipBridge, voicemail, prisma } = harness();
     deviceSipBridge.bridgeCallerToUserDevice.mockResolvedValue({
       bridged: false,
       reason: 'device_unanswered',
@@ -134,6 +138,9 @@ describe('DirectReceptionService (Spec 017 Task 1)', () => {
 
     expect(await service.start(CALL_ID, USER_ID, CALL_ROW_ID)).toBe('voicemail');
     expect(voicemail.start).toHaveBeenCalledWith(CALL_ID, USER_ID, CALL_ROW_ID);
+    expect(prisma.call.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { direct_outcome: 'MISSED' } }),
+    );
   });
 
   it('sends a second simultaneous call to the mailbox instead of stealing the ringing one (RF-12)', async () => {

@@ -49,6 +49,16 @@ export interface TakeoverSignal {
 /** Foreground fast path. Resolves true when at least one client received it. */
 export interface TakeoverSignalPort {
   emitTakeoverAvailable(signal: TakeoverSignal): Promise<boolean>;
+  /**
+   * Spec 014 RF-8/RF-9, Spec 018 RF-15: the offer no longer exists, so the
+   * device must dismiss whatever surface it is showing. Optional so older
+   * implementations and test doubles remain valid.
+   */
+  emitOfferWithdrawn?(
+    userId: number,
+    callControlId: string,
+    reason: string,
+  ): Promise<boolean>;
 }
 
 /** The two action identifiers the notification offers (RF-10). */
@@ -183,6 +193,27 @@ export class TakeoverNotificationService {
     this.announced.delete(callControlId);
   }
 
+  /**
+   * Spec 014 RF-8/RF-9, Spec 018 RF-15: tell the device the offer is gone.
+   *
+   * Fire-and-forget: the call is already being concluded server-side, and a
+   * disconnected device (the normal case for a locked phone) must not delay the
+   * carrier hangup or the mailbox handoff.
+   */
+  async withdrawOffer(
+    userId: number,
+    callControlId: string,
+    reason: string = 'no_longer_available',
+  ): Promise<void> {
+    try {
+      await this.signalPort.emitOfferWithdrawn?.(userId, callControlId, reason);
+    } catch (error) {
+      this.logger.debug(
+        `Withdrawal for ${callControlId} not delivered: ${(error as Error).message}`,
+      );
+    }
+  }
+
   private async attemptSignal(signal: TakeoverSignal): Promise<boolean> {
     try {
       return await this.signalPort.emitTakeoverAvailable(signal);
@@ -206,6 +237,7 @@ export class TakeoverNotificationService {
           startedAtMs: signal.startedAtMs,
           deadlineAtMs: signal.deadlineAtMs,
           nameMatch: signal.nameMatch,
+          callerIdentity: signal.callerIdentity,
         }),
       );
     } catch (error) {

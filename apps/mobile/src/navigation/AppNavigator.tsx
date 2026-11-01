@@ -543,6 +543,10 @@ export function AppNavigator({
         };
       });
     });
+    client.onOfferWithdrawn?.((update) => {
+      // Spec 014 RF-9: the caller left or the window closed; dismiss the surface.
+      coordinatorRef.current?.withdraw(update.callControlId);
+    });
     client.start(() => accessToken);
 
     return () => {

@@ -378,6 +378,20 @@ describe('RealtimeServer (Spec 008 RF-1)', () => {
       expect(JSON.parse(socket.sent[0])).toEqual(toTakeoverFrame(signal()));
     });
 
+    it('dismisses the surface with an offer_withdrawn frame (Spec 014 RF-9)', async () => {
+      const { server } = createHarness();
+      const socket = new FakeWebSocket();
+      server.handleConnection(socket.asWebSocket(), 7);
+
+      await expect(server.emitOfferWithdrawn(7, 'v3:call-1', 'expired')).resolves.toBe(true);
+
+      expect(JSON.parse(socket.sent[0])).toEqual({
+        type: 'offer_withdrawn',
+        callControlId: 'v3:call-1',
+        reason: 'expired',
+      });
+    });
+
     it('skips a socket that is not open', async () => {
       const { server } = createHarness();
       const socket = new FakeWebSocket();

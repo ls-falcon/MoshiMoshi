@@ -3,6 +3,7 @@ import type { AnswerOfferService } from './answer-offer.service';
 import type { TelnyxCallControlService } from './telnyx-call-control.service';
 import {
   AssistantScreeningService,
+  BUSY_REASON_WINDOW_MS,
   PHANTOM_SILENCE_MS,
   SILENCE_WINDOW_MS,
   compareNames,
@@ -56,7 +57,7 @@ function harness(profileName = 'Ana Torres') {
     config as never,
   );
 
-  return { service, prisma, callControl, answerOffer, updates, config };
+  return { service, prisma, callControl, answerOffer, updates, config, profiles, voicemail };
 }
 
 describe('compareNames (Spec 018 RF-3, RF-4)', () => {
@@ -183,12 +184,18 @@ describe('AssistantScreeningService (Spec 018)', () => {
     expect(answerOffer.beginScreening).toHaveBeenCalledTimes(1);
   });
 
-  it('drops the call after 10 s of phantom silence', async () => {
+  it('drops the call after the 5 s answer window and 10 s of phantom silence', async () => {
     const { service, callControl, prisma } = harness();
 
     await service.start(CALL_ID, USER_ID, 3);
     await service.handleSpeakEnded(CALL_ID);
-    await jest.advanceTimersByTimeAsync(PHANTOM_SILENCE_MS + 10);
+
+    // Spec 005 RF-2: the answer window runs first; silence there does not drop
+    // the call by itself.
+    await jest.advanceTimersByTimeAsync(SILENCE_WINDOW_MS - 100);
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(100 + PHANTOM_SILENCE_MS + 10);
 
     expect(callControl.hangupCall).toHaveBeenCalledWith(CALL_ID);
     expect(prisma.call.updateMany).toHaveBeenCalledWith(
@@ -206,6 +213,70 @@ describe('AssistantScreeningService (Spec 018)', () => {
     await service.handleTranscription(CALL_ID, 'ana', false);
     await jest.advanceTimersByTimeAsync(PHANTOM_SILENCE_MS + 10);
 
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
+  });
+
+  it('records CALLER_ABANDONED when the caller drops before an offer (Spec 005 RF-6)', async () => {
+    const { service, prisma } = harness();
+
+    await service.start(CALL_ID, USER_ID, 3);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleHangup(CALL_ID);
+
+    expect(prisma.call.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ final_status: 'CALLER_ABANDONED' }),
+      }),
+    );
+  });
+
+  it('leaves the verdict to the offer once one exists (Spec 009 RF-12)', async () => {
+    const { service, prisma, answerOffer } = harness();
+
+    await service.start(CALL_ID, USER_ID, 3);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleTranscription(CALL_ID, 'ana torres', false);
+    await jest.advanceTimersByTimeAsync(SILENCE_WINDOW_MS + 10);
+    expect(answerOffer.beginScreening).toHaveBeenCalled();
+
+    await service.handleHangup(CALL_ID);
+
+    expect(prisma.call.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ final_status: 'CALLER_ABANDONED' }),
+      }),
+    );
+  });
+
+  it('falls through to the offer when STT cannot start, never hangs up (Spec 005 RF-9)', async () => {
+    const { service, callControl, answerOffer } = harness();
+    callControl.startTranscription.mockResolvedValue(false);
+
+    await service.start(CALL_ID, USER_ID, 3);
+    await service.handleSpeakEnded(CALL_ID);
+    await jest.advanceTimersByTimeAsync(PHANTOM_SILENCE_MS + SILENCE_WINDOW_MS + 100);
+
+    expect(answerOffer.beginScreening).toHaveBeenCalledWith(
+      expect.objectContaining({ nameMatch: 'UNKNOWN' }),
+    );
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
+  });
+
+  it('withholds the offer and mails a BUSY caller after the reason prompt (Spec 022 RF-3, RF-4)', async () => {
+    const { service, profiles, answerOffer, voicemail, callControl } = harness();
+    profiles.getProfile.mockResolvedValue('BUSY');
+
+    await service.start(CALL_ID, USER_ID, 3);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleTranscription(CALL_ID, 'no recuerdo', false);
+    await jest.advanceTimersByTimeAsync(SILENCE_WINDOW_MS + 10);
+
+    expect(answerOffer.beginScreening).not.toHaveBeenCalled();
+    // The reason prompt has to finish before the mailbox window opens.
+    await service.handleSpeakEnded(CALL_ID);
+    await jest.advanceTimersByTimeAsync(BUSY_REASON_WINDOW_MS + 10);
+
+    expect(voicemail.start).toHaveBeenCalledWith(CALL_ID, USER_ID, 3);
     expect(callControl.hangupCall).not.toHaveBeenCalled();
   });
 });

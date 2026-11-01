@@ -48,6 +48,7 @@ function harness(profile: 'AVAILABLE' | 'BUSY' | 'STRICT' = 'AVAILABLE') {
     stopTranscription: jest.fn().mockResolvedValue(true),
     speak: jest.fn().mockResolvedValue(true),
     deleteRecording: jest.fn().mockResolvedValue(true),
+    hangupCall: jest.fn().mockResolvedValue(true),
   };
   const comfortAudio = { stopRingback: jest.fn().mockResolvedValue(true) };
   const push = { dispatchVoicemail: jest.fn().mockResolvedValue(true) };

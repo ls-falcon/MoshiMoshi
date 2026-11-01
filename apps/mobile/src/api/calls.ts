@@ -136,6 +136,24 @@ export async function answerCall(
   return response.data.data;
 }
 
+/**
+ * Spec 009 RF-21 / Spec 014 RF-10: the device answered but its media path failed.
+ *
+ * Distinct from declining: the offer is already answered, so the backend would
+ * reject a decline with 409. This route speaks the apology and releases the
+ * caller. The acknowledgement is not consumed by the call screen.
+ */
+export async function connectFailedCall(
+  accessToken: string,
+  callControlId: string,
+): Promise<void> {
+  await apiClient.post(
+    `/calls/${encodeURIComponent(callControlId)}/connect-failed`,
+    undefined,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+}
+
 /** Declines an offered call so the caller is rejected (Spec 009 RF-6). */
 export async function declineCall(
   accessToken: string,

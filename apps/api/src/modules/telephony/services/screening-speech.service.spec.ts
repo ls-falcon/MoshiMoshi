@@ -19,17 +19,20 @@ function harness() {
   const assistant = {
     hasSession: jest.fn().mockReturnValue(true),
     resumePrompt: jest.fn().mockResolvedValue(true),
+    release: jest.fn().mockResolvedValue(undefined),
   };
   const voicemail = { start: jest.fn().mockResolvedValue(undefined) };
+  const answerOffer = { withdrawForMailbox: jest.fn().mockResolvedValue(undefined) };
 
   const service = new ScreeningSpeechService(
     prisma as unknown as PrismaService,
     callControl as unknown as TelnyxCallControlService,
     assistant as unknown as AssistantScreeningService,
     voicemail as unknown as VoicemailService,
+    answerOffer as never,
   );
 
-  return { service, prisma, callControl, assistant, voicemail };
+  return { service, prisma, callControl, assistant, voicemail, answerOffer };
 }
 
 describe('ScreeningSpeechService (Spec 021)', () => {
@@ -93,12 +96,15 @@ describe('ScreeningSpeechService (Spec 021)', () => {
   });
 
   it('hands a terminal phrase over to the mailbox when it ends (RF-7)', async () => {
-    const { service, voicemail } = harness();
+    const { service, voicemail, assistant, answerOffer } = harness();
     await service.speak(CALL_ID, USER_ID, { quickReplyId: 'call_later' });
 
     await expect(service.handleSpeakEnded(CALL_ID)).resolves.toBe(true);
 
     expect(voicemail.start).toHaveBeenCalledWith(CALL_ID, USER_ID, CALL_ROW_ID);
+    // The mailbox owns the call: the assistant stops and the offer closes.
+    expect(assistant.release).toHaveBeenCalledWith(CALL_ID);
+    expect(answerOffer.withdrawForMailbox).toHaveBeenCalledWith(CALL_ID);
   });
 
   it('repeats the interrupted question after an informational phrase (RF-6)', async () => {

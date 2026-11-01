@@ -291,6 +291,34 @@ describe('TakeoverCoordinator (Spec 014 Task 4, RF-1, RF-2, RF-11, RF-12, RF-13,
       expect(deps.declineCall).not.toHaveBeenCalled();
       expect(coordinator.currentOffer).toBeNull();
     });
+
+    it('dismisses the surface at the offer deadline even without a frame (Spec 009 RF-8)', async () => {
+      jest.useFakeTimers();
+      try {
+        const { coordinator, deps } = harness({ present: false });
+        await coordinator.presentOffer({ ...offer(), deadlineAtMs: Date.now() + 1_000 });
+
+        expect(deps.hideSurface).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1_010);
+
+        expect(deps.hideSurface).toHaveBeenCalledTimes(1);
+        expect(coordinator.currentOffer).toBeNull();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('withdraw(callId) dismisses only the matching offer (Spec 014 RF-9)', async () => {
+      const { coordinator, deps } = harness({ present: false });
+      await coordinator.presentOffer(offer());
+
+      coordinator.withdraw('some-other-call');
+      expect(deps.hideSurface).not.toHaveBeenCalled();
+
+      coordinator.withdraw(CALL_ID);
+      expect(deps.hideSurface).toHaveBeenCalledTimes(1);
+      expect(coordinator.currentOffer).toBeNull();
+    });
   });
 
   describe('teardown', () => {

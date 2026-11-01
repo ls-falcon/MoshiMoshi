@@ -49,6 +49,18 @@ export interface TakeoverAvailableFrame {
   deadlineAtMs?: number;
 }
 
+/**
+ * Spec 014 RF-8/RF-9, Spec 018 RF-15: the offer is over before the user decided.
+ *
+ * Carries only the id and a reason, so the device can dismiss the surface it is
+ * showing without learning anything about the call's verdict.
+ */
+export interface OfferWithdrawnFrame {
+  type: 'offer_withdrawn';
+  callControlId: string;
+  reason: string;
+}
+
 /** Mapped from a {@link TakeoverSignal}; `userId` is routing, not client data. */
 export function toTakeoverFrame(signal: TakeoverSignal): TakeoverAvailableFrame {
   return {
@@ -260,6 +272,42 @@ export class RealtimeServer implements TakeoverSignalPort, OnApplicationBootstra
         } catch (error) {
           this.logger.warn(
             `Failed to signal user ${signal.userId}: ${(error as Error).message}`,
+          );
+        }
+      }
+    }
+    return delivered;
+  }
+
+  /**
+   * Spec 014 RF-8/RF-9: dismiss a device surface whose offer is already over.
+   * Best-effort, like the takeover frame: no socket is the normal case.
+   */
+  async emitOfferWithdrawn(
+    userId: number,
+    callControlId: string,
+    reason: string,
+  ): Promise<boolean> {
+    const sockets = this.byUser.get(userId);
+    if (!sockets || sockets.size === 0) {
+      return false;
+    }
+
+    const frame = JSON.stringify({
+      type: 'offer_withdrawn',
+      callControlId,
+      reason,
+    } satisfies OfferWithdrawnFrame);
+
+    let delivered = false;
+    for (const socket of sockets) {
+      if (socket.readyState === socket.OPEN) {
+        try {
+          socket.send(frame);
+          delivered = true;
+        } catch (error) {
+          this.logger.warn(
+            `Failed to withdraw ${callControlId} for user ${userId}: ${(error as Error).message}`,
           );
         }
       }

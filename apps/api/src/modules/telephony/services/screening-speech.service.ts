@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { findQuickReply, sanitizeSpeechText, SPEECH_MAX_LENGTH } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
+import { AnswerOfferService } from './answer-offer.service';
 import { AssistantScreeningService } from './assistant-screening.service';
 import { TelnyxCallControlService } from './telnyx-call-control.service';
 import { VoicemailService } from './voicemail.service';
@@ -45,6 +46,7 @@ export class ScreeningSpeechService {
     private readonly callControl: TelnyxCallControlService,
     private readonly assistant: AssistantScreeningService,
     private readonly voicemail: VoicemailService,
+    private readonly answerOffer: AnswerOfferService,
   ) {}
 
   async speak(
@@ -102,13 +104,19 @@ export class ScreeningSpeechService {
 
     if (pending.terminal) {
       // RF-7: "Llame más tarde" ends the conversation, so the mailbox takes over.
-      await this.voicemail
-        .start(callControlId, pending.userId, pending.callId)
-        .catch((error: Error) =>
-          this.logger.warn(
-            `Terminal phrase mailbox handoff failed for ${callControlId}: ${error.message}`,
-          ),
+      try {
+        await this.voicemail.start(callControlId, pending.userId, pending.callId);
+        // The mailbox owns the call now: release the assistant timers and close
+        // the offer, so an Answer cannot bridge into the recording.
+        await this.assistant.release(callControlId);
+        await this.answerOffer.withdrawForMailbox(callControlId);
+      } catch (error) {
+        this.logger.warn(
+          `Terminal phrase mailbox handoff failed for ${callControlId}: ${
+            (error as Error).message
+          }`,
         );
+      }
       return true;
     }
 

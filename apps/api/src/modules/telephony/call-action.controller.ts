@@ -138,6 +138,37 @@ export class CallActionController {
     return this.acknowledge(result, 'Llamada rechazada.');
   }
 
+  @Post(':callControlId/connect-failed')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Libera al interlocutor cuando el audio del dispositivo falla (RF-21)' })
+  @ApiParam({ name: 'callControlId', description: 'Identificador de la llamada de Telnyx.' })
+  @ApiResponse({ status: 200, description: 'Se disculpó y se liberó la llamada.' })
+  @ApiResponse({ status: 404, description: 'La llamada no existe o no pertenece al usuario.' })
+  @ApiResponse({ status: 409, description: 'La oferta ya fue resuelta.' })
+  async connectFailed(
+    @Param('callControlId') callControlId: string,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<CallActionAcknowledgement>> {
+    const result = await this.answerOffer.connectFailed(
+      callControlId,
+      request.user.user_id,
+    );
+
+    if (result.outcome === 'not_found') {
+      throw new NotFoundException('La llamada no existe o no está disponible.');
+    }
+    if (result.outcome === 'already_final') {
+      throw new ConflictException('La llamada ya fue resuelta.');
+    }
+
+    return {
+      statusCode: 200,
+      data: { outcome: 'declined' },
+      message: 'No se pudo conectar la llamada.',
+    };
+  }
+
   private acknowledge(
     result: AnswerActionResult,
     message: string,

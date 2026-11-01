@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { PrismaService } from '../../../prisma/prisma.service';
 import { TelnyxCallControlService } from './telnyx-call-control.service';
+import { ActiveCallService } from './active-call.service';
 import { TelnyxWebRtcService } from './telnyx-webrtc.service';
 
 /**
@@ -85,6 +86,7 @@ export class DeviceSipBridgeService {
     private readonly telnyxWebRtc: TelnyxWebRtcService,
     private readonly callControl: TelnyxCallControlService,
     private readonly config: ConfigService,
+    private readonly activeCall: ActiveCallService,
   ) {}
 
   /**
@@ -144,6 +146,9 @@ export class DeviceSipBridgeService {
         // The entry must not outlive the wait: a stale id would make the webhook
         // controller treat a later, unrelated leg as ours.
         this.deviceLegs.delete(deviceLegId);
+        // Spec 017 RF-8: the caller is going to the mailbox, so the phone must
+        // stop ringing instead of ringing for a call that no longer exists.
+        await this.callControl.hangupCall(deviceLegId).catch(() => undefined);
         this.logger.warn(
           `The device leg for ${callerLegId} (dialled ${deviceLegId}) was never answered.`,
         );
@@ -152,6 +157,9 @@ export class DeviceSipBridgeService {
 
       const bridged = await this.callControl.bridgeCall(deviceLegId, callerLegId);
       if (!bridged) {
+        // The user answered but the bridge was refused, so the device leg is
+        // connected to nothing. Release it; the caller path handles the rest.
+        await this.callControl.hangupCall(deviceLegId).catch(() => undefined);
         return { bridged: false, reason: 'telnyx_rejected' };
       }
 
@@ -191,6 +199,10 @@ export class DeviceSipBridgeService {
 
     if (!entry.hangupHandled) {
       entry.hangupHandled = true;
+      // Spec 008 RF-12: the device leg hanging up is the user ending the call,
+      // unless the caller already did. `finalizeUserHangup` only writes on an
+      // ANSWERED row, so a call the user never took is left to its own verdict.
+      await this.activeCall.finalizeUserHangup(entry.callerLegId).catch(() => undefined);
       await this.callControl.hangupCall(entry.callerLegId);
       this.logger.log(`Device leg ${deviceLegId} hung up; ended caller leg ${entry.callerLegId}.`);
     }

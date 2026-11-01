@@ -36,6 +36,9 @@ export function toDirectRingOffer(
     callControlId: payload.callControlId,
     callerNumber: payload.callerNumber,
     startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
+    // Spec 017 RF-17: this is not a screening, so the fallback surface must not
+    // show the assistant's name-match or transcript chrome.
+    directRing: true,
   };
 }
 
@@ -87,9 +90,12 @@ export interface ActiveCallTakeoverPayload {
   nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
   /** Spec 018: accumulated live transcript of the reason. */
   transcript?: string;
+  /** Spec 009 RF-8: epoch milliseconds at which the offer expires. */
+  deadlineAtMs?: number;
   /**
-   * Spec 020 RF-3: set by the coordinator when a `DIRECT_RING` window is in force,
-   * so the surface rings like a normal call instead of showing a screening summary.
+   * Spec 017 RF-17, Spec 020 RF-3: this is not a screening. Set on a direct-ring
+   * wake-up and by the coordinator while a `DIRECT_RING` window is in force, so
+   * the surface rings like a normal call instead of showing screening chrome.
    */
   directRing?: boolean;
   /** Spec 006: the carrier's synthetic-voice verdict, once it exists. */
@@ -125,6 +131,15 @@ function readNumber(data: Record<string, unknown> | undefined, key: string): num
   return 0;
 }
 
+/** Reads a boolean field, tolerating FCM's string form. */
+function readBoolean(data: Record<string, unknown> | undefined, key: string): boolean | undefined {
+  const value = data?.[key];
+  if (typeof value === 'boolean') return value;
+  if (value === 'true' || value === '1' || value === 1) return true;
+  if (value === 'false' || value === '0' || value === 0) return false;
+  return undefined;
+}
+
 /**
  * True when a remote message is a takeover prompt we can act on.
  *
@@ -150,12 +165,19 @@ export function isActiveCallTakeoverPayload(
 
 /** Projects a validated payload to the fields the UI consumes. */
 export function toTakeoverPayload(data: Record<string, unknown>): ActiveCallTakeoverPayload {
+  // The realtime frame calls the deadline `deadlineAtMs`; the FCM payload calls
+  // it `deadlineAt`. Both are read so the device can enforce the window locally.
+  const deadlineAtMs =
+    readNumber(data, 'deadlineAtMs') || readNumber(data, 'deadlineAt') || undefined;
+
   return {
     callControlId: readString(data, 'callControlId'),
     callerNumber: readString(data, 'callerNumber'),
     startedAtMs: readNumber(data, 'startedAtMs'),
     callerIdentity: readCallerIdentity(data),
     nameMatch: readNameMatch(data),
+    ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
+    ...(readBoolean(data, 'directRing') ? { directRing: true } : {}),
   };
 }
 
