@@ -9,6 +9,14 @@ Update this file in the same change that introduces or resolves an item.
 
 ## Verified since this file was created
 
+- **Decision (2026-11-01): filtering is cloud-only.** Whitelist and blacklist are enforced by the backend
+  over the keyed HMAC `ListMembership`, at signalling. The device stores the raw lists only for editing and
+  for deriving the keyed delta; it does **not** evaluate calls, and the native `CallScreeningService` is
+  permanently out of scope. The unused local decision engine and its tests were removed. `DISABLE_PERSONAL_LISTS`
+  remains a **local development bypass** to isolate features; it must not be set in a deployed environment,
+  because it disables both lists. Offline list edits and exception windows take effect at the carrier once
+  the sync/mirror succeeds. `AGENTS.md` §1/§2/§3/§6/§7/§8/§9/§11 and Specs 007/015/020 were updated to match.
+
 - **Full spec audit and remediation (2026-11-01).** All 23 specs were audited against the code and tests, and the
   material gaps were fixed: registration now persists its refresh token and Spec 001 no longer requires SMS;
   reporting is call-scoped, Delivery lowers risk, and an over-long comment is truncated; caller identity uses a
@@ -17,10 +25,10 @@ Update this file in the same change that introduces or resolves an item.
   through when STT fails, withdraws offers over the realtime channel, and releases the caller when the device
   media path fails; the direct-ring timeout no longer leaves the phone ringing; voicemail shows its received time
   and autoplays from a notification. Gates green (shared 132, API 662+, e2e 142, mobile 522+). **Deferred and
-  recorded:** the native `CallScreeningService` (no on-device interception yet), the audio route switch, the
-  foreground service, Spec 022 RF-16's custom assistant response, and the 019 push-at-download wording (the spec
-  now describes the push at transcript time). **Still unverified:** every live Telnyx behaviour, device audio and
-  lock-screen paths, and the new Number Lookup field mapping against a real key.
+  recorded:** the audio route switch, the foreground service, and Spec 022 RF-16's custom assistant response
+  (the 019 push-at-download wording was amended to push at transcript time). **Still unverified:** every live
+  Telnyx behaviour, device audio and lock-screen paths, and the new Number Lookup field mapping against a real
+  key.
 
 - **Specs 023 (reporting) plus the Spec 004 / 007 history amendments implemented (2026-10-31).** A call can
   now be rated from its detail with the four closed categories, one report per account per 90 days
@@ -40,7 +48,7 @@ Update this file in the same change that introduces or resolves an item.
   retry. Gates green (shared 121, API 619, e2e 141, mobile 488). **Still unverified:** the live behaviour
   of `speak.stop`, the BUSY/BUSY-mismatch flow on a device, and the Spanish mailbox greeting.
 
-- **Spec 020 temporary call exception implemented (2026-10-27).** A 15/30/60-minute window with two modes: `DIRECT_RING` answers and rings the device without the assistant, `BASIC_SCREENING` runs the assistant and never blocks. The device writes `LOCAL_FILTER_EXCEPTION` first and mirrors to `POST /filtering/exception`; while active, blocked prefixes are bypassed, the blacklist still rejects and the whitelist keeps its precedence. Expiry is decided by the timestamp on both sides, a 60-second job restores the backend copy, and both expiry and cancel notify the user. Gates green (shared 111, API 761, e2e 154, mobile 463). **Corrected 2026-11-01:** the offer path *does* read the window and changes how a `DIRECT_RING` call is presented (`takeover-coordinator.ts` flags the offer); what remains missing is the native interception path, so the device-side decision never runs on a real SIM call. The restore job is still unverified against a live account.
+- **Spec 020 temporary call exception implemented (2026-10-27).** A 15/30/60-minute window with two modes: `DIRECT_RING` answers and rings the device without the assistant, `BASIC_SCREENING` runs the assistant and never blocks. The device writes `LOCAL_FILTER_EXCEPTION` first and mirrors to `POST /filtering/exception`; while active, blocked prefixes are bypassed, the blacklist still rejects and the whitelist keeps its precedence. Expiry is decided by the timestamp on both sides, a 60-second job restores the backend copy, and both expiry and cancel notify the user. Gates green (shared 111, API 761, e2e 154, mobile 463). **Corrected 2026-11-01:** the offer path *does* read the window and changes how a `DIRECT_RING` call is presented (`takeover-coordinator.ts` flags the offer). Filtering is backend-only by decision: the device does not evaluate calls, and the local window only shapes the presentation until the cloud mirror succeeds. The restore job is still unverified against a live account.
 
 - **Spec 019 smart voicemail implemented (2026-10-27).** The screening surface gained "Enviar a buzón" (`POST /calls/:callControlId/voicemail`) and an expired offer now goes to the mailbox instead of hanging up. The carrier records and transcribes; the transcript, duration and provider recording reference are stored on `Voicemail` at hangup. The device downloads the audio into its own filesystem, then calls `POST /voicemails/:id/downloaded`, which clears the stored URL and deletes the carrier copy. Inbox and player are reachable from the configuration list; playback reads the local file only; deleting a message removes the audio and the transcript. A failed download keeps the cloud copy and leaves a retry state. Gates green (shared 104, API 748, e2e 142, mobile 436); live recording, download and delete still unverified on a real call.
 

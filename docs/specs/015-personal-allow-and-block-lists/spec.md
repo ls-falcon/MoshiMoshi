@@ -19,12 +19,16 @@ Each number belongs to at most one list: adding it to one removes it from the
 other, so no call is ever governed by two contradictory rules. Personal lists take
 precedence over every adaptive, reputational or AI-based rule.
 
+> **Evaluation decision (2026-11-01).** The backend is the only evaluator: it holds the keyed membership
+> and answers at signalling. The device stores the raw lists for editing and sync, derives the hashes, and
+> does not run a call-time filter. A native `CallScreeningService` was considered and will not be built;
+> offline edits take effect once the sync succeeds.
+
 ## Users / Actors
 
 - **Registered user**: the account holder who administers both lists on their device.
 - **External caller**: the party whose number is matched against the lists.
-- **System**: the device engine that evaluates the lists locally and the cloud
-  service that evaluates them at call signaling.
+- **System**: the cloud service that evaluates the keyed membership at call signalling. The device stores and edits the raw lists and derives the keyed delta; it does not evaluate calls.
 
 ## User Stories
 
@@ -100,16 +104,15 @@ precedence over every adaptive, reputational or AI-based rule.
 
 - RF-22: THE SYSTEM shall complete list evaluation during inbound signaling within
   300 milliseconds.
-- RF-23: THE SYSTEM shall complete local list lookup on the device within 5
-  milliseconds per incoming number.
-  **Current MVP:** the indexed lookup is implemented and tested, but no native `CallScreeningService` calls it
-  yet, so the carrier-leg verdict is the only one in force. The device path is the pending work, not a
-  behavioural claim.
+- RF-23: ~~THE SYSTEM shall complete local list lookup on the device within 5 milliseconds per incoming
+  number.~~ **Superseded (2026-11-01):** the device does not evaluate calls. The backend answers
+  whitelist/blacklist membership with one indexed HMAC equality lookup inside the 300 ms signalling
+  budget (RF-22). There is no native `CallScreeningService` and none will be added.
 - RF-24: THE SYSTEM shall keep the cloud-side membership representation
   non-reversible: neither the stored values nor any single API response shall allow
   reconstructing the list contents.
-- RF-25: THE SYSTEM shall keep working with the locally held lists when the device
-  has no connectivity, for the device-side evaluation paths.
+- RF-25: WHEN the device has no connectivity, THE SYSTEM shall keep the lists editable and queue the
+  change locally, applying it to call evaluation once the keyed sync succeeds.
 
 ## Edge Cases
 
@@ -119,9 +122,9 @@ precedence over every adaptive, reputational or AI-based rule.
   import (RF-8) and never added, preserving mutual exclusivity (RF-7).
 - **Contact deleted from the device agenda after being imported**: the whitelist
   entry remains until the user removes it; the import is a copy, not a live link.
-- **Blacklist change made while offline**: effective on the device immediately and
-  at cloud signaling once connectivity returns (RF-13); a call arriving in the
-  interim is still evaluated by the cloud's previous membership state.
+- **Blacklist change made while offline**: queued on the device and effective at cloud signalling once
+  the sync succeeds (RF-13); a call arriving in the interim is still evaluated by the cloud's previous
+  membership state.
 - **List change while a call from that number is ringing**: applies only to
   subsequent calls (RF-20).
 - **Duplicate submission from a retried request**: rejected as a duplicate (RF-6)

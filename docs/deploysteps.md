@@ -229,7 +229,7 @@ Notes:
 | Manage blocked prefixes | No — add, list, delete all work offline |
 | Inbound call ingestion | **Yes** |
 | Silence gate / robocall | **Yes** |
-| Prefix blocking at signaling | No — evaluates locally on a call you already have |
+| Prefix blocking at signalling | No — backend logic is covered by the webhook e2e; a live inbound call needs Telnyx |
 | Takeover bridge (Spec 008) | **Yes, and not implemented yet** — see below |
 
 The prefix blocklist (Spec 007) is fully testable right now with no provider

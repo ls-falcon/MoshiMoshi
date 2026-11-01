@@ -1,6 +1,10 @@
 # Tasks: Spec 007 — User-Defined Prefix Blocking
 
-Execution plan for managing user-defined phone prefix blocklists across PostgreSQL and SQLite, enforcing subsumption logic, mobile management screen, and executing zero-latency string matching (<300ms backend, <5ms local) at call signaling.
+Execution plan for managing user-defined phone prefix blocklists across PostgreSQL and SQLite, enforcing subsumption logic, and the mobile management screen. Prefix evaluation runs only in the backend at signalling (<300 ms); the device stores the rules for management and sync.
+
+> **Decision update (2026-11-01).** The device-side matching task below was removed when filtering was
+> made backend-only. There is no local 5 ms evaluation path; `local-prefix-filter.ts` no longer exists.
+> The backend matches with the shared helper inside the 300 ms signalling budget.
 
 ---
 
@@ -72,7 +76,7 @@ Task 5 (Mobile SQLite Sync Service) ──┴──► Task 9 (Mobile Offline SQ
   - **Done when**: Authenticated user can create, read, and delete prefixes over HTTPS; unauthorized access returns 401.
   - **Implementation**: `BlockedPrefixController` in `apps/api/src/modules/filtering/blocked-prefix.controller.ts` with `AddPrefixDto`. Every route reads the user from the verified token and accepts **no** user parameter, so no request-controlled input can reach another account's rules — the same discipline as the call-history endpoint. A delete that misses returns **404 without distinguishing** "does not exist" from "belongs to someone else", since distinguishing them would confirm another user's id exists. The DTO validates **shape only** and deliberately does not enforce digits: the shared `validatePrefixInput` strips separators such as `1-4` before checking, so a digits rule enforced in the DTO would reject input the mobile form accepts and the two platforms would disagree (Constitution §7). This boundary is asserted by a test rather than left implicit. 11 unit tests plus e2e coverage.
 
-- [x] **Task 9: Implement Mobile Offline Prefix Matching Service (<5ms SQLite Evaluation)**
+- [x] **Task 9: Implement Mobile Offline Prefix Matching Service (<5ms SQLite Evaluation)** — **REMOVED 2026-11-01; filtering is backend-only**
   - **Covers**: RF-5, RF-18
   - **Scope**: In `apps/mobile/src/services/filtering/local-prefix-filter.ts`, execute indexed query against `LOCAL_BLOCKED_PREFIX` using `SELECT 1 FROM LOCAL_BLOCKED_PREFIX WHERE :callerNumber LIKE prefix || '%' AND is_active = 1 LIMIT 1`. Ensure query completes in < 5ms.
   - **Estimated Time**: 25 min

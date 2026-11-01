@@ -8,14 +8,15 @@ chooses how unknown calls are treated: ring directly, or run basic screening tha
 
 The window is owned by the device for the timer and UI, and mirrored to the backend so cloud
 routing relaxes too. Without that mirror, a call to the Telnyx virtual number would still be
-screened in the cloud before it could reach the phone.
+screened in the cloud before it could reach the phone. The device does not evaluate the window for
+routing: the backend copy is the authority, and the local row is the UI and retry state.
 
 ## Users / Actors
 
 - **Registered user**: activates, monitors and cancels the window.
 - **External caller**: an unknown number calling during the window.
-- **System**: applies the relaxed mode locally and at cloud signalling, then restores the normal
-  configuration at expiry.
+- **System**: the backend applies the relaxed mode at signalling; the device shows the window,
+  stores the mirror and retries it, then restores the normal configuration at expiry.
 
 ## User Stories
 
@@ -44,10 +45,9 @@ screened in the cloud before it could reach the phone.
   unchanged.
 - RF-8: THE SYSTEM shall record the active window and its mode on the device and mirror them to the
   backend so cloud routing applies the same relaxation.
-- RF-9: WHILE the device has no connectivity, THE SYSTEM shall keep enforcing the locally mirrored
-  window.
-  **Current MVP:** the local window is stored and read by the presentation path, but the native interception
-  service that would enforce it on a SIM call is pending; the cloud mirror is what relaxes carrier routing.
+- RF-9: WHILE the device has no connectivity, THE SYSTEM shall keep the window stored locally,
+  show it with the device clock, and retry the mirror; routing at the carrier relaxes once that
+  mirror succeeds.
 - RF-10: WHEN the window expires, THE SYSTEM shall restore the configuration in force before
   activation.
 - RF-11: WHEN the user cancels the window, THE SYSTEM shall restore the configuration in force
@@ -78,8 +78,9 @@ screened in the cloud before it could reach the phone.
 
 - **Device offline at activation**: the local window starts and the backend mirror is retried;
   cloud calls remain normally filtered until the mirror succeeds.
-- **Device offline at expiry**: the local engine stops relaxing at expiry using its own clock; the
-  backend mirror also expires on its recorded timestamp.
+- **Device offline at expiry**: the screen stops showing the window at expiry using its own clock; the
+  backend mirror expires on its recorded timestamp and the read paths treat the window as expired even
+  before the restore job runs.
 - **User changes the mode while the window is active**: the new mode applies to subsequent calls;
   calls in progress are unaffected.
 - **User activates again while a window is already active**: the new duration and mode replace the
@@ -87,8 +88,8 @@ screened in the cloud before it could reach the phone.
 - **Call arrives exactly at expiry**: the restored configuration applies.
 - **Blacklisted number calls during the window**: it is still rejected.
 - **Whitelisted number calls during the window**: it still rings directly, as before.
-- **Backend mirror fails permanently**: the local window still works, and the status screen reports
-  that cloud relaxation is not active.
+- **Backend mirror fails permanently**: the local window is still shown and retried, and the status
+  screen reports that cloud relaxation is not active.
 
 ## Out of Scope
 

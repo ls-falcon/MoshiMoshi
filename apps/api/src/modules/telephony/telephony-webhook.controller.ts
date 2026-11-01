@@ -123,6 +123,9 @@ export class TelephonyWebhookController {
           //
           // Testing bypass: set DISABLE_PERSONAL_LISTS=true to skip both lists so
           // every call follows the normal screening path.
+          // Local development aid, documented in .env.example: true skips both
+          // lists so another feature can be tested in isolation. It disables a
+          // security control, so a deployed environment must leave it false.
           const listsDisabled =
             (this.config.get<string>('DISABLE_PERSONAL_LISTS') ?? '').toLowerCase() === 'true';
 

@@ -131,5 +131,6 @@ Every RF is claimed.
 - Task 5: shared, controller, service and e2e coverage (profile CRUD, isolation, validation, STRICT
   handoff).
 
-Remaining: the device-side engine does not consume the profile yet, and BUSY cannot be decided offline
-because the name comparison happens in the cloud.
+Remaining: the profile is read by the backend at signalling, including the BUSY/STRICT decisions. The device
+stores and mirrors it but does not evaluate it; a BUSY decision can only be made in the cloud because the
+name comparison happens there.

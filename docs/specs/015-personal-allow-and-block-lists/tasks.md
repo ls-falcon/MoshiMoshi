@@ -4,6 +4,10 @@ Execution plan for delivering the two personal lists: device-side CRUD and conta
 import, the keyed non-reversible membership sync that lets the cloud decide at
 signaling, and the routing of whitelisted and blacklisted calls.
 
+> **Decision update (2026-11-01).** The backend is the only evaluator. The device-side filter described in
+> Task 4 was removed; the device stores and edits the raw lists and derives the keyed delta, but it does
+> not evaluate calls. There is no 5 ms device path and no `CallScreeningService`.
+
 RF numbers refer to `docs/specs/015-personal-allow-and-block-lists/spec.md`. The
 whitelisted call path itself is delivered by Spec 017; this plan only routes to it.
 
@@ -161,12 +165,11 @@ outcome.
 - **Estimated Time**: 4 h
 - **Done when**: A blocked caller is rejected in under 300 ms with no push, ring or
   assistant; an allowed caller reaches the Spec 017 path without screening even when
-  a blocked prefix matches it; an adaptive rule cannot override either verdict; the
-  device evaluates its local tables in under 5 ms.
+  a blocked prefix matches it; an adaptive rule cannot override either verdict.
 - **Implementation note - evaluation order is the contract**: the allow verdict is
   returned first, not merely "more important"; evaluating the prefix first and
   letting it win would violate RF-14 regardless of what the final verdict says.
-- **Implementation**: Added `PersonalListSignalingFilterService` (filtering/services) with allow-first membership checks (via `PersonalListService.membership`), fail-open behavior, and best-effort `BLOCKED_BLACKLIST` recording. Registered in `FilteringModule` and wired into `TelephonyWebhookController.call.initiated` before `SignalingPrefixFilterService` (ALLOW → answer + ringback, skip screening; BLOCK → `rejectCall` + record). Added device `local-list-filter.ts` with indexed equality lookups on `LOCAL_WHITELIST`/`LOCAL_BLACKLIST` and whitelist precedence. Unit tests added for backend service and mobile local list filter; API/mobile suites green, typechecks and lints clean.
+- **Implementation**: Added `PersonalListSignalingFilterService` (filtering/services) with allow-first membership checks (via `PersonalListService.membership`), fail-open behavior, and best-effort `BLOCKED_BLACKLIST` recording. Registered in `FilteringModule` and wired into `TelephonyWebhookController.call.initiated` before `SignalingPrefixFilterService` (ALLOW → answer + ringback, skip screening; BLOCK → `rejectCall` + record). The device-side `local-list-filter.ts` was removed on 2026-11-01 when filtering became backend-only. Unit tests remain for the backend service; API/mobile suites green, typechecks and lints clean.
 
 ### Task 5: Contact import
 - **Status**: ✅ Complete
@@ -197,10 +200,11 @@ outcome.
 - **Done when**: `pnpm -r test` is green, RF-1 through RF-25 each have a failing
   test without their implementation, and the API e2e proves a blocked call never
   reaches notification, assistant or voicemail.
-- **Implementation note - the 300 ms and 5 ms budgets are asserted, not clocked**:
+- **Implementation note - the 300 ms signalling budget is asserted, not clocked**:
   follow Spec 007's approach (policy assertions plus the ingestion benchmark), so
-  timing jitter cannot make the correctness suite flaky.
-- **Implementation**: Shared hash/HMAC/HKF vectors and validation covered (94 shared tests). Mobile store/mutual exclusivity/cap/screen tests and local-list-filter tests added (421 mobile tests). API unit tests for `PersonalListService` and `PersonalListSignalingFilterService` (allow-first, allow beats block/prefix, block → `BLOCKED_BLACKLIST`, fail-open, no plaintext) plus existing suites; `pnpm -r test` green. E2E coverage exists for auth/telephony/filtering infrastructure (in-memory Prisma). Budget assertions follow policy.
+  timing jitter cannot make the correctness suite flaky. There is no device-side
+  5 ms path.
+- **Implementation**: Shared hash/HMAC/HKF vectors and validation covered (94 shared tests). Mobile store/mutual exclusivity/cap/screen tests added. API unit tests for `PersonalListService` and `PersonalListSignalingFilterService` (allow-first, allow beats block/prefix, block → `BLOCKED_BLACKLIST`, fail-open, no plaintext) plus existing suites; `pnpm -r test` green. E2E coverage exists for auth/telephony/filtering infrastructure (in-memory Prisma). Budget assertions follow policy.
 
 ### Task 7: Documentation and gates
 - **Status**: ✅ Complete

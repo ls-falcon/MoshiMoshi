@@ -2,7 +2,7 @@
 
 ## Context and Objective
 
-Commercial call campaigns and organized telemarketing operations often generate calls across entire number series and exchange blocks. Blocking individual telephone numbers after receiving calls fails to prevent incoming harassment from cycling numbers. This specification defines user-configurable telephone prefix blocking scoped by country, including the mobile management interface. Prefix evaluation is executed at signaling time on the backend (<300ms) to drop calls on the Telnyx virtual number before connection, and locally on the mobile client (<5ms) for offline protection, without ringing the user's handset.
+Commercial call campaigns and organized telemarketing operations often generate calls across entire number series and exchange blocks. Blocking individual telephone numbers after receiving calls fails to prevent incoming harassment from cycling numbers. This specification defines user-configurable telephone prefix blocking scoped by country, including the mobile management interface. Prefix evaluation is executed at signalling time on the backend (<300 ms) to drop calls on the Telnyx virtual number before connection; the mobile client only manages and syncs the rules.
 
 ## Users / Actors
 
@@ -31,7 +31,7 @@ Commercial call campaigns and organized telemarketing operations often generate 
 - RF-10: IF the origin number begins with a registered blocked prefix for that country, THEN THE SYSTEM shall reject the call immediately at the signaling stage with a Telnyx reject/hangup command.
 - RF-11: WHEN a call is rejected by prefix matching, THE SYSTEM shall record the call with `final_status` set to `'BLOCKED_PREFIX'` and mark this status as immutable against subsequent provider hangup webhooks.
 - RF-12: IF a call is rejected by prefix matching, THEN THE SYSTEM shall suppress all audible, vibration, and push notifications to the user.
-- RF-13: THE SYSTEM shall persist blocked prefixes in backend PostgreSQL (`BlockedPrefix`) for cloud signaling evaluation and sync active prefixes to the local mobile SQLite database (`LOCAL_BLOCKED_PREFIX`) for sub-5ms local evaluation.
+- RF-13: THE SYSTEM shall persist blocked prefixes in backend PostgreSQL (`BlockedPrefix`) for cloud signalling evaluation and sync active prefixes to the local mobile SQLite database (`LOCAL_BLOCKED_PREFIX`) for management and display.
 - RF-14: WHEN a user modifies or deletes a blocked prefix, THE SYSTEM shall update both PostgreSQL and the mobile SQLite database.
 - RF-15: THE SYSTEM shall provide a mobile management screen (`BlockedPrefixesScreen`) displaying registered prefixes grouped by country.
 - RF-16: THE SYSTEM shall provide an input form modal on the mobile screen to select a country and enter prefix digits with validation feedback in Spanish.
@@ -39,7 +39,9 @@ Commercial call campaigns and organized telemarketing operations often generate 
 
 ## Non-Functional Requirements
 
-- RF-18: THE SYSTEM shall complete prefix matching during inbound signaling within 300 milliseconds on the backend and within 5 milliseconds in the local mobile SQLite engine.
+- RF-18: THE SYSTEM shall complete prefix matching during inbound signalling within 300 milliseconds.
+  **Revised (2026-11-01):** matching runs in the backend only. The device stores the prefix rules for
+  editing and sync; there is no local 5 ms evaluation path.
 - RF-19: THE SYSTEM shall index prefix lookups to ensure \(O(1)\) or logarithmic evaluation regardless of the count of registered prefixes.
 - RF-20: THE SYSTEM shall present all client-facing UI messages, input validation errors, and screen layouts in Spanish, while preserving English for internal database states and error codes.
 - RF-21: WHEN a call is rejected because of a blocked prefix, THE SYSTEM shall record which range matched.

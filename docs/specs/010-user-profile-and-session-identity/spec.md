@@ -38,7 +38,7 @@ Account registration (Spec 001) assigns a Telnyx virtual number and authenticati
 
 - RF-15: THE SYSTEM shall transmit profile payloads only over TLS 1.3 or higher and only to the holder of a valid access token.
 - RF-16: THE SYSTEM shall store the cached profile only within the platform's secure hardware-backed storage.
-- RF-17: THE SYSTEM shall keep profile retrieval off the incoming-call evaluation path, so it never consumes the 300 ms normative-filter or the 5 ms contact-lookup budgets.
+- RF-17: THE SYSTEM shall keep profile retrieval off the incoming-call evaluation path, so it never consumes the 300 ms normative-filter budget.
 - RF-18: THE SYSTEM shall present all client-facing profile labels and error messages in Spanish, while preserving English for internal codes and telemetry.
 
 ## Edge Cases

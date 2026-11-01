@@ -1,13 +1,14 @@
 /**
- * Spec 007 RF-13: the device-side schema for the prefix blocklist.
+ * The device-side SQLite schema: the raw personal lists, the prefix rules, the
+ * unacknowledged list changes, the temporary exception and the availability
+ * profile.
  *
- * The device keeps its own copy so it can evaluate an incoming number with no
- * network at all (RF-18), which is the offline half of the two-layer design in
- * AGENTS.md §11.12. Constitution §1 forbids uploading *contact lists and personal
- * blacklists* to the cloud, and a prefix blocklist is neither: it is a
- * country plus a run of leading digits, not a list of people. The backend copy
- * exists because the carrier leg is decided server-side, and both sides must
- * agree, so the evaluation logic lives in `@moshimoshi/shared` and both call it.
+ * The device **stores and edits** the lists here; it does not evaluate them at
+ * call time. The backend holds a keyed HMAC membership for each number and is the
+ * only filter at signalling (AGENTS.md §2.2, §11.12). The local tables exist so
+ * the user can manage the lists, so an edit survives an offline period, and so
+ * the keyed delta can be derived on the device without ever uploading a raw
+ * number.
  *
  * Every statement is idempotent so opening an already-migrated database is a
  * no-op rather than an error, which is what lets the app open the database on
@@ -30,13 +31,13 @@ export const LOCAL_BLACKLIST_TABLE = 'LOCAL_BLACKLIST';
  */
 export const PENDING_LIST_SYNC_TABLE = 'PENDING_LIST_SYNC';
 
-/** Compound index serving the filter's country-scoped lookup (RF-19). */
+/** Compound index serving the prefix screen's country-scoped listing. */
 export const LOCAL_PREFIX_INDEX = 'idx_local_prefix';
 
-/** Serves the `is_active` predicate the filter applies alongside country. */
+/** Serves the `is_active` predicate the prefix screen lists by. */
 export const LOCAL_ACTIVE_INDEX = 'idx_local_prefix_active';
 
-/** Equality lookups by number, the path the local filter takes (Spec 015 RF-23). */
+/** Equality lookups by number for list management and keyed-delta derivation. */
 export const LOCAL_WHITELIST_NUMBER_INDEX = 'idx_local_whitelist_number';
 export const LOCAL_BLACKLIST_NUMBER_INDEX = 'idx_local_blacklist_number';
 
@@ -46,22 +47,23 @@ export const PENDING_LIST_SYNC_INDEX = 'idx_pending_list_sync_user';
 /**
  * Spec 020 RF-8, RF-9: the locally mirrored exception window.
  *
- * One row at most: the device owns the timer, writes the row the moment the user
- * activates, and deletes it at expiry or cancel. It carries both the relaxed
- * values and the snapshot of the normal configuration, so the device can evaluate
- * and later restore with no network at all.
+ * One row at most: the device owns the timer and the screen, writes the row the
+ * moment the user activates, and deletes it at expiry or cancel. The carrier
+ * relaxes routing only after the mirror to the API succeeds; while the row is
+ * unsynced, the screen shows the pending state. The row also carries the snapshot
+ * so the device can restore what it displays without a network round trip.
  */
 export const LOCAL_FILTER_EXCEPTION_TABLE = 'LOCAL_FILTER_EXCEPTION';
 
-/** Serves the expiry check the engine runs on every call. */
+/** Serves the expiry check the exception screen runs while it is open. */
 export const LOCAL_EXCEPTION_EXPIRY_INDEX = 'idx_local_exception_expiry';
 
 /**
- * Spec 022 RF-13: the profile the device is enforcing, so a selection made offline
+ * Spec 022 RF-13: the profile the device is showing, so a selection made offline
  * survives a restart and can be mirrored when connectivity returns.
  *
  * One row at most. `synced_at` is the mirror bookkeeping: null means the cloud is
- * not applying this profile yet.
+ * not applying this profile yet. Routing follows the backend copy, not this row.
  */
 export const LOCAL_AVAILABILITY_PROFILE_TABLE = 'LOCAL_AVAILABILITY_PROFILE';
 

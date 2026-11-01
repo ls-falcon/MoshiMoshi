@@ -9,10 +9,10 @@ This document sets forth the architecture, security, database design, technology
 The system is a cloud-supported mobile solution designed for real-time **SPAM, scam, and telemarketing call interception, detection, and filtering**, integrated with a real-time **Virtual Assistant for Pre-screening (Screening)** using Speech-to-Text (STT) and Text-to-Speech (TTS).
 
 * **Telnyx Virtual Phone Numbers:** Users **do not** use their personal mobile numbers directly to receive calls. Instead, each user is assigned a virtual phone number provisioned through **Telnyx** to receive incoming calls, enabling cloud-based pre-screening, live AI interaction, and intelligent forwarding.
-* **Mobile App:** Android call screening service built with **Expo (prebuild + development client)**, using local database lookup for sub-5ms evaluation. Android is the only target: distribution is limited to the Play Store and direct APKs. iOS is explicitly out of scope (see §10).
+* **Mobile App:** Android app built with **Expo (prebuild + development client)**, presenting calls through a self-managed Android `ConnectionService` and driving the screening surface. The whitelist/blacklist decision is made at the carrier leg by the backend over keyed membership hashes; the device does not evaluate calls. Android is the only target: distribution is limited to the Play Store and direct APKs. iOS is explicitly out of scope (see §10).
 * **Backend:** REST API & WebSockets server built with **NestJS** and PostgreSQL (AWS RDS) behind an **AWS Application Load Balancer (ALB)**.
 * **Telephony & Voice:** Telnyx Call Control API (no media streaming: audio stays at the carrier), STT and TTS services.
-* **Local Storage:** SQLite (`expo-sqlite`) on the mobile device for offline execution and zero-trust privacy.
+* **Local Storage:** SQLite (`expo-sqlite`) on the mobile device for the raw personal lists, the keyed-sync outbox, and the local exception/profile mirror. Raw lists never leave the device; the backend holds only keyed hashes.
 
 ---
 
@@ -28,7 +28,7 @@ Any proposed or generated code must strictly respect these architectural boundar
    * **NEVER** upload the user's phone contact list, contact names, or raw Whitelist entries to the Backend / RDS.
    * The raw Whitelist and the contact agenda reside **exclusively** in the local `SQLite` database of the mobile device.
    * The device may sync a **keyed, non-reversible hash of each whitelisted number** so the backend can answer whether an incoming number is whitelisted without holding the list. Raw numbers, names, and any form from which the entries could be reconstructed are never stored server-side.
-   * The device still evaluates the Whitelist locally and may report only the per-call verdict (allowed or not) for a number it received; the hashed membership form is the only permitted server-side artifact, never the list itself.
+   * The device stores the raw Whitelist only for editing and for deriving the keyed delta; it does **not** evaluate the list at call time. The backend evaluates the keyed membership at signalling and is the only filter. The hashed membership form is the only permitted server-side artifact, never the list itself.
 
 3. **Blacklist Storage:**
    * Raw custom Blacklist entries are never uploaded. The Blacklist is saved on the mobile device (`SQLite`), and the backend may hold only the same **keyed, non-reversible hash** of each blocked number, so blacklisted calls can be rejected at signalling even when the device is unreachable.
@@ -62,9 +62,9 @@ Any proposed or generated code must strictly respect these architectural boundar
 | Tool | Purpose |
 |---|---|
 | Expo (prebuild + development client) | Android app shell, managed native build pipeline, custom native modules via Expo Modules API |
-| Kotlin (Expo Module) | System Call Interception (`CallScreeningService`) |
+| Kotlin (Expo Module) | Self-managed `ConnectionService` and Telecom call presentation for app calls |
 | React Native / Native UI | Mobile user interface, call logs, virtual number settings, and screening transcript viewer |
-| `expo-sqlite` | Local database for zero-latency (<5ms) offline filtering and privacy |
+| `expo-sqlite` | Local database for the raw lists, the keyed-sync outbox, and the exception/profile mirror |
 | `expo-secure-store` | Secure local token storage (`EncryptedSharedPreferences` equivalent) |
 | `@react-native-firebase/messaging` (FCM) | Push notifications: incoming-call alerts for whitelisted numbers (RF-23) and voicemail summaries (RF-34, RF-35). `google-services.json` is required in `apps/mobile` |
 | Telnyx Mobile SDK / WebRTC | WebRTC audio streaming for live AI screening interactions |
@@ -151,28 +151,29 @@ Backend tables and fields must strictly adhere to the names and types defined be
 
 ## 6. Local Database Schema (SQLite / Mobile App)
 
-The local engine on the phone must be structured with the following entities. All tables are created and queried through `expo-sqlite`:
+The device database stores the following entities. All tables are created and queried through `expo-sqlite`. None of them decides a call: the lists are the editing and keyed-sync source, and the exception/profile rows are the local mirror used by the screens and the retry.
 
-* **`CONTACT_AGENDA`**: `contact_id` (PK), `phone_number` (UK, Indexed), `contact_name`, `is_favorite`, `synced_at`.
-* **`LOCAL_BLACKLIST`**: `block_id` (PK), `phone_number` (UK, Indexed), `block_reason`, `blocked_at`.
 * **`LOCAL_WHITELIST`**: `whitelist_id` (PK), `phone_number` (UK, Indexed), `created_at`.
+* **`LOCAL_BLACKLIST`**: `block_id` (PK), `phone_number` (UK, Indexed), `block_reason`, `blocked_at`.
 
-  The user's "Contactos Permitidos". `CONTACT_AGENDA` is only the import source: an imported entry is a copy, so removing a contact from the agenda does not remove it from the whitelist. A number appears in at most one of `LOCAL_WHITELIST` and `LOCAL_BLACKLIST`.
+  The user's "Contactos Permitidos". An imported contact is copied here, so removing the contact from the agenda does not remove the entry. A number appears in at most one of the two lists. The raw number never leaves the device: the app derives its HMAC-SHA256 under a per-user key (HKDF from the backend secret) and syncs only that hash. The backend evaluates the keyed membership at signalling; the device does not.
+  **Development aid:** `DISABLE_PERSONAL_LISTS=true` in the API bypasses both lists so another feature can be tested in isolation. It disables a security control and must not be set in a deployed environment.
+* **`PENDING_LIST_SYNC`**: `pending_id` (PK), `user_id`, `phone_number`, `list_type`, `action` (`ADD`/`REMOVE`), `created_at`.
+
+  The durable outbox for list changes made while offline; it is drained when connectivity returns, and its rows contain raw numbers because they never leave the device database.
 * **`LOCAL_BLOCKED_PREFIX`**: `prefix_id` (PK), `country_code` (string, ISO 3166-1 alpha-2), `prefix` (UK, Indexed), `is_default`, `is_active`.
 
-  A prefix is always scoped to a country, matching the Postgres schema in §5. Match on the E.164 string after the country code, never with a regular expression.
-* **`CUSTOM_PROFILE`** — **not implemented.** Spec 022 RF-16 describes a custom assistant response, but the
-  spec does not say which prompt it replaces. Building it would require inventing that decision, so the
-  table is deferred rather than partially created. The assistant uses its standard script for every
-  profile today.
-* **`REPUTATION_CACHE`**: `cache_id` (PK), `phone_number` (UK, Indexed), `category`, `risk_score`, `expires_at`.
-* **`LOCAL_CALL_LOG`**: `log_id` (PK), `origin_number`, `created_at`, `action_taken` (ENUM: `'ALLOWED_CONTACT'`, `'BLOCKED_BLACKLIST'`, `'BLOCKED_PREFIX'`, `'SILENCED_PROFILE'`, `'FORWARDED_SCREENING'`, `'FORWARDED_VOICEMAIL'`), `cache_id` (FK).
+  A prefix is always scoped to a country, matching Postgres in §5. The device stores the rules for editing and sync; matching runs in the backend at signalling with the shared helper (plain `startsWith` after the country code, never a regular expression).
 * **`LOCAL_FILTER_EXCEPTION`**: `exception_id` (PK), `profile_status_effective` (ENUM), `exception_mode` (ENUM: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM), `exception_started_at` (datetime), `exception_expires_at` (datetime, Indexed), `synced_at`.
 
-  The table retains two legacy `silence_filter_*` columns for installs created before Spec 022; nothing
-  reads or writes them for a decision, and new code must not start.
+  The table retains two legacy `silence_filter_*` columns for installs created before Spec 022; nothing reads or writes them for a decision, and new code must not start.
 
-  Carries both the relaxed value (`profile_status_effective`, always `'AVAILABLE'`) and the snapshot of the normal profile, so the device can evaluate the exception with no network coverage (§3 of `constitution.md`). The row is deleted when the exception is restored.
+  Carries the relaxed value and the snapshot so the screen can show and later restore the window without a network round trip. The device does **not** evaluate it for routing: the backend copy is what relaxes the carrier leg, and while `synced_at` is null the screen reports that the cloud mirror is pending. The row is deleted at expiry or cancel.
+* **`LOCAL_AVAILABILITY_PROFILE`**: `profile_id` (PK, fixed to 1), `profile` (ENUM: `'AVAILABLE'`, `'BUSY'`, `'STRICT'`), `synced_at`.
+
+  The profile the device shows and mirrors. Routing follows the backend copy; the local row survives a restart and is retried when connectivity returns.
+
+**Not part of the schema, deliberately:** `LOCAL_CALL_LOG` (history is cloud-only), `CONTACT_AGENDA` (the contact import writes straight to the whitelist), `REPUTATION_CACHE` (reputation is evaluated in the backend) and `CUSTOM_PROFILE` (Spec 022 RF-16 is deferred).
 
 ---
 
@@ -191,7 +192,7 @@ A temporary exception allows calls to bypass filtering for a limited time (for e
 4. Set `temp_exception_active = true` and `exception_expires_at` to the requested instant.
 5. Push `LOCAL_FILTER_EXCEPTION` to the device with the same values and a fresh `synced_at`, so the two copies agree.
 
-The device writes `LOCAL_FILTER_EXCEPTION` immediately, even if the backend call fails, so the local window works offline; the backend mirror is retried and the status screen reports when cloud relaxation is not active yet.
+The device writes `LOCAL_FILTER_EXCEPTION` immediately, even if the backend call fails, so the screen shows the window at once and the mirror can be retried. The carrier relaxes only after the mirror succeeds; the status screen reports when cloud relaxation is still pending.
 
 **Renewal:** activating an exception while one is already active re-snapshots the `*_before` columns from the current relaxed values, which would destroy the original snapshot. Re-activation while an exception is live must therefore only replace `exception_mode` and `exception_expires_at` and must leave both `*_before` columns untouched.
 
@@ -199,7 +200,7 @@ The device writes `LOCAL_FILTER_EXCEPTION` immediately, even if the backend call
 
 **Read paths must not trust the boolean alone.** `temp_exception_active = true` is only meaningful while `exception_expires_at > NOW()`. Any read that returns the effective configuration treats the exception as expired when the timestamp has passed, even if the cron has not yet run. This keeps behaviour correct for up to 60 seconds past expiry, and correct indefinitely if the cron is down.
 
-**Offline behaviour:** the device evaluates the exception from `LOCAL_FILTER_EXCEPTION`, using its own clock against `exception_expires_at`. It never contacts the API to check it. While the mirror has not succeeded, local relaxation applies but cloud-routed calls remain normally filtered; the status screen states that.
+**Offline behaviour:** the device keeps the window in `LOCAL_FILTER_EXCEPTION`, shows it with its own clock, and retries the mirror. It does **not** evaluate the exception for call routing; until the mirror succeeds, cloud-routed calls remain normally filtered, and the status screen states that.
 
 **Calls in progress are unaffected** when the window starts, expires or is cancelled.
 
@@ -209,13 +210,13 @@ The device writes `LOCAL_FILTER_EXCEPTION` immediately, even if the backend call
 
 Two budgets govern the call pipeline, and they are measured over different spans. Conflating them produces impossible criteria.
 
-**Normative filter — 300 ms.** From inbound signalling to a decided routing action: prefix match, whitelist verdict, blacklist match, cached reputation. In the MVP this is evaluated at the carrier leg (§11.12); the device-side decision library exists but its native interception service is pending. It must complete in under 300 ms.
+**Normative filter — 300 ms.** From inbound signalling to a decided routing action: prefix match, whitelist verdict, blacklist match, cached reputation. It is evaluated at the carrier leg by the backend (§11.12); there is no device-side evaluation. It must complete in under 300 ms.
 
 **Silence windows — 5 s answer, 10 s phantom, after answer.** There is no VAD stage and no captured media stream: silence is inferred from the assistant's transcription and, as a cloud safety net, from Telnyx `silence_timeout` (15 s, Spec 005). None of it is counted against the 300 ms budget, because all of it happens after the call is answered and the assistant has spoken.
 
 **Live screening transcription — 1.5 s end-to-end.** From the caller beginning to speak to the text rendered on the user's screen. This is the single number for the STT → transport → render pipeline; the "2 seconds" figure appearing elsewhere in the formal requirements is superseded by this one.
 
-**Contact lookups — 5 ms.** Local SQLite evaluation of a single incoming number against the indexed local tables.
+**List lookups — inside the 300 ms budget.** The backend answers whitelist/blacklist membership with one indexed equality lookup on `(user_id, number_hash)`. There is no 5 ms device path, because the device does not evaluate calls.
 
 ---
 
@@ -224,11 +225,11 @@ Two budgets govern the call pipeline, and they are measured over different spans
 1. **NestJS Backend Setup:** Prisma migrations, PostgreSQL schema, DTOs with `class-validator`, global `ValidationPipe`, and Passport JWT authentication.
 2. **Telnyx Number Provisioning & Webhook Module:** NestJS controller/service to assign Telnyx virtual numbers, handle Call Control API webhooks, and issue ephemeral tokens.
 3. **Local Mobile Database Setup:** `expo-sqlite` schema creation with explicit indexes on `phone_number`.
-4. **Call Interception Engine:** Implement the native `CallScreeningService` (Android) as an Expo Module with sub-5ms local lookup.
+4. **Native Call Presentation:** the self-managed Android `ConnectionService` and Telecom presenter for app calls (Spec 014). There is no `CallScreeningService` and no device-side filtering by decision.
 5. **Community Reputation API:** Implement `PhoneNumber` lookups and `Report` submission endpoints with risk score algorithms.
 6. **Live AI Screening Engine:** Implement `@nestjs/websockets` Gateway (configured for ALB WebSocket timeouts), Telnyx STT transcription stream handler, and Telnyx TTS response dispatch.
-7. **Local Cache & Sync Engine:** Reputation score caching with TTL, call history logging, and voicemail transcript fetching.
-8. **Mobile UI Implementation:** Call log history, screening transcript viewer, virtual number management, custom profiles, blacklist manager, and report dialogs.
+7. **Local Sync Engine:** keyed personal-list delta and outbox, prefix/exception/profile mirrors, and voicemail audio downloads.
+8. **Mobile UI Implementation:** Call log history, screening transcript viewer, virtual number management, personal allow/block and prefix managers, voicemail inbox/player, and report dialogs.
 9. **Resilience & Offline Fallback:** Ensure zero crash/hang behavior when network is lost during incoming call evaluation.
 10. **Infrastructure & Cloud Deployment:** Configure AWS ALB target groups, ACM SSL certificates, Docker Compose local setup, and Swagger API docs via `@nestjs/swagger`.
 
@@ -252,9 +253,9 @@ Two budgets govern the call pipeline, and they are measured over different spans
 
 1. **Telnyx Virtual Number Routing:** Incoming calls are routed through the user's assigned Telnyx virtual number (`telnyx_number`), not directly through their personal mobile number.
 2. **Strict Contact Privacy:** Never upload raw user contacts (Whitelist), contact names, or raw blacklist entries to the cloud. Only keyed, non-reversible hashes of the listed numbers may be synced for signalling-time membership evaluation; the raw lists remain local.
-3. **Sub-5ms Latency:** Ensure that any query by `phone_number` in the mobile app uses explicit indexes (`UK`/`INDEX`) to guarantee latencies below 5ms.
+3. **Indexed List Queries:** Any query by `phone_number` in the mobile app must use the explicit index, so list management and keyed-delta derivation stay fast. This is a management path, not a call-evaluation path.
 4. **Never Expose Master Telnyx Keys:** Keep keys in backend `.env` / AWS Secrets Manager; issue short-lived ephemeral tokens to client apps.
-5. **Error Handling and Resilience:** If the central API does not respond or there is no network coverage, the mobile engine **must fall back to safe local execution** using data in `SQLite` (`CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, `REPUTATION_CACHE`, and `LOCAL_FILTER_EXCEPTION`). The local decision library is implemented and tested; the native interception service that would call it on a real SIM call is still pending, so the MVP evaluates at the carrier leg.
+5. **Error Handling and Resilience:** The device keeps the raw lists, the sync outbox and the exception/profile mirror in SQLite so editing and retry work without a network. It does not evaluate calls. If the API is unreachable, the carrier leg cannot be told to allow or block, so routing falls back to the backend's last known state; the screens show any pending list/exception/profile mirror explicitly.
 6. **Form and Input Validation:** Always validate NestJS DTOs using `class-validator` and `class-transformer` with a global `ValidationPipe`. Always normalize phone numbers to E.164 format (e.g., `+51999999999`).
 7. **Naming and Style Conventions:**
    * Backend Entity / Module names: PascalCase (e.g., `FilteringConfig`, `BlockedPrefix`).
@@ -264,8 +265,8 @@ Two budgets govern the call pipeline, and they are measured over different spans
 8. **DTOs in Backend:** Always use strict DTOs in NestJS controllers, validate incoming requests, and return standard API response payloads (`{ statusCode, data, message }`).
 9. **MVP Infrastructure Only:** No Redis, BullMQ, Kafka, or K8s until explicitly requested.
 10. **Monorepo Discipline:** No additional build orchestrator (Nx, Turborepo) unless explicitly requested. The workspace root hosts only shared scripts, never application dependencies. Every package must expose the same script names (`dev`, `build`, `test`, `typecheck`, `lint`) so `pnpm -r` works as the only orchestration needed.
-11. **Android-Only Native Work:** The `CallScreeningService` is an Expo Module (Kotlin) under `apps/mobile`, autolinked. Do not hand-maintain a committed `android/` directory; regenerate it with `npx expo prebuild` from `app.json` and config plugins. FCM follows the same rule: `google-services.json` is wired through a config plugin, never hand-edited into the generated Gradle project.
-12. **Filter Precedence (current MVP):** the backend evaluates the personal lists (keyed hashes), the blocked prefixes, the cached reputation and the availability profile against the Telnyx virtual number and is the authority on the carrier leg; it blocks at signalling. The mobile decision library (`local-call-decision.ts`) implements the same precedence over `CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, `REPUTATION_CACHE` and `LOCAL_FILTER_EXCEPTION`, and is fully tested, but no native `CallScreeningService` calls it yet. Until that service ships, the device is not authoritative and the carrier verdict is the only one in force. Both layers will be required once the native path lands.
+11. **Android-Only Native Work:** Native call work is an Expo Module (Kotlin) under `apps/mobile`, autolinked; today it is the self-managed `ConnectionService` and Telecom presenter. There is no `CallScreeningService` and no device-side call filtering by decision. Do not hand-maintain a committed `android/` directory; regenerate it with `npx expo prebuild` from `app.json` and config plugins. FCM follows the same rule: `google-services.json` is wired through a config plugin, never hand-edited into the generated Gradle project.
+12. **Filter Precedence:** the backend evaluates the personal lists (keyed HMAC membership), the blocked prefixes, the reputation and the availability profile against the Telnyx virtual number and is the only filter; it blocks, allows or screens at signalling before anything reaches the device. The device stores the raw lists for editing and sync and evaluates nothing at call time. There is no native `CallScreeningService` and none will be added: a blacklisted or whitelisted number is decided entirely on the carrier leg.
 13. **Normative Filter Only:** the normative filter (prefix, whitelist, blacklist, cached reputation) must decide in under 300 ms. There is no Voice Activity Detection stage: the media stream that fed it was removed with Specs 005/006, and silence is now inferred from the assistant's transcription after answer (Spec 005) plus the carrier's `silence_timeout`. Treating silence handling as part of the 300 ms gate is a contradiction.
 
 ---
@@ -337,7 +338,7 @@ Skills are specialized instruction files located in `.agents/skills/`. Load the 
 |-------|------|---------------|
 | **nestjs-best-practices** | `.agents/skills/nestjs-best-practices/SKILL.md` | Any backend work: modules, controllers, services, DTOs, dependency injection, architecture and performance review |
 | **jwt-security** | `.agents/skills/jwt-security/SKILL.md` | Any auth work: Passport JWT strategies, guards, token issuance and validation, secure storage, security review |
-| **expo-module** | `.agents/skills/expo-module/SKILL.md` | Writing the native `CallScreeningService` in Kotlin, Expo Modules API, autolinking, config plugins, native views |
+| **expo-module** | `.agents/skills/expo-module/SKILL.md` | Writing Expo native modules and views in Kotlin (the self-managed call presenter), Expo Modules API, autolinking, config plugins |
 | **expo-dev-client** | `.agents/skills/expo-dev-client/SKILL.md` | Building and distributing the development client, native build pipeline, EAS Android builds |
 | **vercel-react-native-skills** | `.agents/skills/vercel-react-native-skills/SKILL.md` | React Native / Expo UI: components, list performance (call log history), animations, native module consumption |
 | **spec-generator** | `.agents/skills/spec-generator/SKILL.md` | Creating, reviewing, or revising a sprint spec in `docs/specs/`: requirements interview, EARS notation, out-of-scope section |
