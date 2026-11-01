@@ -125,7 +125,7 @@ Backend tables and fields must strictly adhere to the names and types defined be
   Only the hash of the refresh token is stored. Rotation: issuing a new access token also issues a new refresh token and revokes the presented one, so a replayed refresh token is detectable and logout is revocable server-side.
 * **`FilteringConfig`**: `config_id` (PK, int), `user_id` (FK, int, 1:1), `profile_status` (ENUM: `'AVAILABLE'`, `'BUSY'`, `'STRICT'`), `temp_exception_active` (boolean), `exception_expires_at` (datetime, nullable), `exception_started_at` (datetime, nullable), `exception_mode` (ENUM, nullable: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM, nullable), `updated_at` (datetime).
 
-  The three profiles are the user's availability (Spec 022): `AVAILABLE` screens and offers, `BUSY` offers only a name match, `STRICT` hands unknown calls to the mailbox without the assistant. The exception columns hold the temporary window (Spec 020); `profile_status_before` is the snapshot a restore returns to, and is cleared back to `NULL` when it is restored. The old `silence_filter_*` columns were removed with the VAD pipeline (Spec 005).
+  The three profiles are the user's availability (Spec 022): `AVAILABLE` screens and offers, `BUSY` offers only a name match, `STRICT` hands unknown calls to the mailbox without the assistant. The exception columns hold the temporary window (Spec 020); `profile_status_before` is the snapshot a restore returns to, and is cleared back to `NULL` when it is restored. The `silence_filter_*` columns were dropped from Postgres with the VAD pipeline (Spec 005 / migration `20261030000000_availability_profiles`).
 * **`BlockedPrefix`**: `prefix_id` (PK, int), `user_id` (FK, int, 1:N), `country_code` (string, ISO 3166-1 alpha-2, e.g. `PE`), `prefix` (string), `is_default` (boolean), `is_active` (boolean).
 
   A prefix is always scoped to a country, so the UI must ask for the country and the prefix together, and the two together form the match key. Matching is a plain `startsWith` on the E.164 string after the country code, never a regular expression: `BlockedPrefix` declares `prefix` as a UK string, and a regex adds a ReDoS surface for no functional gain.
@@ -161,14 +161,16 @@ The local engine on the phone must be structured with the following entities. Al
 * **`LOCAL_BLOCKED_PREFIX`**: `prefix_id` (PK), `country_code` (string, ISO 3166-1 alpha-2), `prefix` (UK, Indexed), `is_default`, `is_active`.
 
   A prefix is always scoped to a country, matching the Postgres schema in §5. Match on the E.164 string after the country code, never with a regular expression.
-* **`CUSTOM_PROFILE`**: `profile_id` (PK), `profile_name`, `custom_tts_response`, `is_active`.
-
-  At most one profile has `is_active = true`. The active custom response is used by the assistant only while
-  the availability profile is `AVAILABLE` (Spec 022 RF-16); `BUSY` and `STRICT` use the standard script. The
-  former `silence_filter` column was removed with the VAD pipeline.
+* **`CUSTOM_PROFILE`** — **not implemented.** Spec 022 RF-16 describes a custom assistant response, but the
+  spec does not say which prompt it replaces. Building it would require inventing that decision, so the
+  table is deferred rather than partially created. The assistant uses its standard script for every
+  profile today.
 * **`REPUTATION_CACHE`**: `cache_id` (PK), `phone_number` (UK, Indexed), `category`, `risk_score`, `expires_at`.
 * **`LOCAL_CALL_LOG`**: `log_id` (PK), `origin_number`, `created_at`, `action_taken` (ENUM: `'ALLOWED_CONTACT'`, `'BLOCKED_BLACKLIST'`, `'BLOCKED_PREFIX'`, `'SILENCED_PROFILE'`, `'FORWARDED_SCREENING'`, `'FORWARDED_VOICEMAIL'`), `cache_id` (FK).
 * **`LOCAL_FILTER_EXCEPTION`**: `exception_id` (PK), `profile_status_effective` (ENUM), `exception_mode` (ENUM: `'DIRECT_RING'`, `'BASIC_SCREENING'`), `profile_status_before` (ENUM), `exception_started_at` (datetime), `exception_expires_at` (datetime, Indexed), `synced_at`.
+
+  The table retains two legacy `silence_filter_*` columns for installs created before Spec 022; nothing
+  reads or writes them for a decision, and new code must not start.
 
   Carries both the relaxed value (`profile_status_effective`, always `'AVAILABLE'`) and the snapshot of the normal profile, so the device can evaluate the exception with no network coverage (§3 of `constitution.md`). The row is deleted when the exception is restored.
 
@@ -193,7 +195,7 @@ The device writes `LOCAL_FILTER_EXCEPTION` immediately, even if the backend call
 
 **Renewal:** activating an exception while one is already active re-snapshots the `*_before` columns from the current relaxed values, which would destroy the original snapshot. Re-activation while an exception is live must therefore only replace `exception_mode` and `exception_expires_at` and must leave both `*_before` columns untouched.
 
-**Restore** (cron, `@nestjs/schedule`, every 60 seconds for the cloud copy, and the device clock for the local copy): selects rows where `temp_exception_active = true AND exception_expires_at <= NOW()`, copies `profile_status_before` into `profile_status` and `silence_filter_before` into `silence_filter_active`, then sets `temp_exception_active = false`, clears `exception_expires_at`, clears `exception_mode`, and NULLs both `*_before` columns. It must run in a transaction and be idempotent, so a second run over the same row is a no-op. The device deletes its `LOCAL_FILTER_EXCEPTION` row at expiry or on cancel and notifies the user that normal filtering is back.
+**Restore** (cron, `@nestjs/schedule`, every 60 seconds for the cloud copy, and the device clock for the local copy): selects rows where `temp_exception_active = true AND exception_expires_at <= NOW()`, copies `profile_status_before` into `profile_status`, then sets `temp_exception_active = false`, clears `exception_expires_at`, clears `exception_mode`, and NULLs `profile_status_before`. It must run in a transaction and be idempotent, so a second run over the same row is a no-op. The device deletes its `LOCAL_FILTER_EXCEPTION` row at expiry or on cancel and notifies the user that normal filtering is back.
 
 **Read paths must not trust the boolean alone.** `temp_exception_active = true` is only meaningful while `exception_expires_at > NOW()`. Any read that returns the effective configuration treats the exception as expired when the timestamp has passed, even if the cron has not yet run. This keeps behaviour correct for up to 60 seconds past expiry, and correct indefinitely if the cron is down.
 
@@ -207,7 +209,7 @@ The device writes `LOCAL_FILTER_EXCEPTION` immediately, even if the backend call
 
 Two budgets govern the call pipeline, and they are measured over different spans. Conflating them produces impossible criteria.
 
-**Normative filter — 300 ms.** From inbound signalling to a decided routing action: prefix match, whitelist verdict, blacklist match, cached reputation. This stage is local-first (§11.12). It must complete in under 300 ms.
+**Normative filter — 300 ms.** From inbound signalling to a decided routing action: prefix match, whitelist verdict, blacklist match, cached reputation. In the MVP this is evaluated at the carrier leg (§11.12); the device-side decision library exists but its native interception service is pending. It must complete in under 300 ms.
 
 **Silence windows — 5 s answer, 10 s phantom, after answer.** There is no VAD stage and no captured media stream: silence is inferred from the assistant's transcription and, as a cloud safety net, from Telnyx `silence_timeout` (15 s, Spec 005). None of it is counted against the 300 ms budget, because all of it happens after the call is answered and the assistant has spoken.
 
@@ -252,7 +254,7 @@ Two budgets govern the call pipeline, and they are measured over different spans
 2. **Strict Contact Privacy:** Never upload raw user contacts (Whitelist), contact names, or raw blacklist entries to the cloud. Only keyed, non-reversible hashes of the listed numbers may be synced for signalling-time membership evaluation; the raw lists remain local.
 3. **Sub-5ms Latency:** Ensure that any query by `phone_number` in the mobile app uses explicit indexes (`UK`/`INDEX`) to guarantee latencies below 5ms.
 4. **Never Expose Master Telnyx Keys:** Keep keys in backend `.env` / AWS Secrets Manager; issue short-lived ephemeral tokens to client apps.
-5. **Error Handling and Resilience:** If the central API does not respond or there is no network coverage, the mobile engine **must fall back to safe local execution** using data in `SQLite` (`CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, `CUSTOM_PROFILE`, `REPUTATION_CACHE`, and `LOCAL_FILTER_EXCEPTION`).
+5. **Error Handling and Resilience:** If the central API does not respond or there is no network coverage, the mobile engine **must fall back to safe local execution** using data in `SQLite` (`CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, `REPUTATION_CACHE`, and `LOCAL_FILTER_EXCEPTION`). The local decision library is implemented and tested; the native interception service that would call it on a real SIM call is still pending, so the MVP evaluates at the carrier leg.
 6. **Form and Input Validation:** Always validate NestJS DTOs using `class-validator` and `class-transformer` with a global `ValidationPipe`. Always normalize phone numbers to E.164 format (e.g., `+51999999999`).
 7. **Naming and Style Conventions:**
    * Backend Entity / Module names: PascalCase (e.g., `FilteringConfig`, `BlockedPrefix`).
@@ -263,7 +265,7 @@ Two budgets govern the call pipeline, and they are measured over different spans
 9. **MVP Infrastructure Only:** No Redis, BullMQ, Kafka, or K8s until explicitly requested.
 10. **Monorepo Discipline:** No additional build orchestrator (Nx, Turborepo) unless explicitly requested. The workspace root hosts only shared scripts, never application dependencies. Every package must expose the same script names (`dev`, `build`, `test`, `typecheck`, `lint`) so `pnpm -r` works as the only orchestration needed.
 11. **Android-Only Native Work:** The `CallScreeningService` is an Expo Module (Kotlin) under `apps/mobile`, autolinked. Do not hand-maintain a committed `android/` directory; regenerate it with `npx expo prebuild` from `app.json` and config plugins. FCM follows the same rule: `google-services.json` is wired through a config plugin, never hand-edited into the generated Gradle project.
-12. **Local-First Filter Precedence:** The mobile engine evaluates `CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, and `CUSTOM_PROFILE` locally and is authoritative on latency and offline behaviour (sub-5ms, constitution §2–§3). The backend re-evaluates the same rules against the Telnyx virtual number using the synced keyed hashes of the personal lists as the network-level authority, blocking at signalling. Neither overrides the other: the mobile verdict wins on the device, the backend verdict wins on the carrier leg, and both are required for a block to hold in every condition.
+12. **Filter Precedence (current MVP):** the backend evaluates the personal lists (keyed hashes), the blocked prefixes, the cached reputation and the availability profile against the Telnyx virtual number and is the authority on the carrier leg; it blocks at signalling. The mobile decision library (`local-call-decision.ts`) implements the same precedence over `CONTACT_AGENDA`, `LOCAL_BLACKLIST`, `LOCAL_BLOCKED_PREFIX`, `REPUTATION_CACHE` and `LOCAL_FILTER_EXCEPTION`, and is fully tested, but no native `CallScreeningService` calls it yet. Until that service ships, the device is not authoritative and the carrier verdict is the only one in force. Both layers will be required once the native path lands.
 13. **Normative Filter Only:** the normative filter (prefix, whitelist, blacklist, cached reputation) must decide in under 300 ms. There is no Voice Activity Detection stage: the media stream that fed it was removed with Specs 005/006, and silence is now inferred from the assistant's transcription after answer (Spec 005) plus the carrier's `silence_timeout`. Treating silence handling as part of the 300 ms gate is a contradiction.
 
 ---

@@ -50,6 +50,8 @@ call, so the user's current activity is a single, predictable switch.
 - RF-15: WHEN a temporary exception is restored, THE SYSTEM shall return to the profile in force before
   activation.
 - RF-16: THE SYSTEM shall apply the user's custom assistant response only while the profile is AVAILABLE.
+  **Deferred (2026-11-01):** the spec does not define which prompt the custom text replaces, so no default is
+  invented; see Out of Scope.
 - RF-17: THE SYSTEM shall present the three profile names and their consequences in Spanish.
 - RF-18: THE SYSTEM shall authorise profile reads and writes so that only the account owner can change them.
 - RF-19: IF a stored profile is not one of the three values, THEN THE SYSTEM shall treat the account as
@@ -75,6 +77,8 @@ call, so the user's current activity is a single, predictable switch.
 - Per-contact profiles, schedules or automatic switching.
 - The removed `WORK`, `MEETING`, `REST` and `CUSTOM` profile values.
 - The silence filter, removed with the VAD pipeline in Spec 005.
+- The custom assistant response (RF-16). The spec does not say which prompt it replaces, so the standard
+  script is used for every profile until that is decided; the `CUSTOM_PROFILE` table does not exist yet.
 
 ## Completion Criteria
 

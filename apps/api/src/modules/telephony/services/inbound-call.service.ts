@@ -13,7 +13,7 @@ export const INITIAL_CALL_STATUS = 'RINGING';
 export const COMPLETED_CALL_STATUS = 'COMPLETED';
 
 /**
- * Spec 004 RF-10, extended by Spec 005 RF-4, RF-8: a status the rest of the
+ * Spec 004 RF-10, extended by Spec 005 RF-3, RF-6: a status the rest of the
  * system may have set as a deliberate verdict. A later, generic hangup must
  * never clobber one of these, or the call history would forget why a call ended.
  *

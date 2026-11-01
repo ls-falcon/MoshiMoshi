@@ -128,10 +128,10 @@ export const HEARTBEAT_INTERVAL_MS = 30_000;
  * ## Why a route on the existing port, not a second server
  *
  * It shares the API's HTTP port at {@link REALTIME_PATH}, so the AWS ALB routes
- * it to the same target group as the rest of the API and `/media`. It is
- * deliberately **not** a Nest `@WebSocketGateway` for the same reason as
- * `MediaStreamServer`: the gateway path forces the default Socket.IO adapter to
- * resolve at boot, and every e2e suite boots `AppModule` without one.
+ * it to the same target group as the rest of the API. It is deliberately **not**
+ * a Nest `@WebSocketGateway` because the gateway path forces the default
+ * Socket.IO adapter to resolve at boot, and every e2e suite boots `AppModule`
+ * without one.
  *
  * ## Delivery, not broadcast
  *

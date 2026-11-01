@@ -58,8 +58,8 @@ export class ActiveCallService {
   /**
    * RF-12: the user accepted the takeover.
    *
-   * Refuses to overwrite a terminal verdict: a call the acoustic stage already
-   * blocked must not be reopened by a late client action.
+   * Refuses to overwrite a terminal verdict: a call blocked by the carrier's
+   * deepfake verdict or by a prefix must not be reopened by a late client action.
    */
   async markAnswered(callControlId: string): Promise<void> {
     const call = await this.findCall(callControlId);

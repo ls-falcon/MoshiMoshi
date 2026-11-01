@@ -148,6 +148,8 @@ export function AppNavigator({
     manager: WebRtcCallManager;
   } | null>(null);
   const [voicemailPlayer, setVoicemailPlayer] = useState<VoicemailSummary | null>(null);
+  /** Spec 019 RF-13: a notification tap plays; opening from the inbox does not. */
+  const [voicemailAutoPlay, setVoicemailAutoPlay] = useState(false);
   /** Spec 004 RF-23: the call whose detail is open, or null on the shell. */
   const [callDetailId, setCallDetailId] = useState<number | null>(null);
   const [deviceDb, setDeviceDb] = useState<SqliteExecutor | null>(null);
@@ -437,6 +439,7 @@ export function AppNavigator({
           }
           const item = items.find((entry) => entry.voicemailId === voicemailId);
           if (item) {
+            setVoicemailAutoPlay(true);
             setVoicemailPlayer(item);
           }
         })
@@ -678,11 +681,16 @@ export function AppNavigator({
         voicemailId={item.voicemailId}
         callerNumber={item.callerNumber}
         transcript={item.transcript}
-        onBack={() => setVoicemailPlayer(null)}
+        autoPlay={voicemailAutoPlay}
+        onBack={() => {
+          setVoicemailAutoPlay(false);
+          setVoicemailPlayer(null);
+        }}
         onDelete={() => {
           void (async () => {
             await deleteLocalVoicemail(item.voicemailId).catch(() => undefined);
             await deleteVoicemail(session.accessToken, item.voicemailId).catch(() => undefined);
+            setVoicemailAutoPlay(false);
             setVoicemailPlayer(null);
             setConfigRoute('voicemails');
           })();
@@ -798,7 +806,10 @@ export function AppNavigator({
         setConfigRoute('configuration');
       }}
       onChangeConfigRoute={setConfigRoute}
-      onOpenVoicemail={(item) => setVoicemailPlayer(item)}
+      onOpenVoicemail={(item) => {
+        setVoicemailAutoPlay(false);
+        setVoicemailPlayer(item);
+      }}
       onOpenCall={(callId) => setCallDetailId(callId)}
       deviceDb={deviceDb}
       exceptionPort={exceptionPort}

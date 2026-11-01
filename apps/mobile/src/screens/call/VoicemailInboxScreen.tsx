@@ -13,6 +13,7 @@ import {
   localVoicemailExists,
   markVoicemailRead,
 } from '../../api/voicemails';
+import { formatRelativeCallTime } from './formatCallTime';
 
 export interface VoicemailInboxScreenProps {
   accessToken: string;
@@ -118,6 +119,20 @@ export function VoicemailInboxScreen({
       <Text className="mt-1 text-sm text-[#777382]" numberOfLines={2}>
         {item.excerpt || VOICEMAIL_LABELS.unknownCaller}
       </Text>
+      <View className="mt-1 flex-row items-center justify-between">
+        {/* Spec 019 RF-14: when the message was received. */}
+        <Text testID={`voicemail-row-${item.voicemailId}-time`} className="text-xs text-[#8a8695]">
+          {formatRelativeCallTime(item.recordedAt)}
+        </Text>
+        {item.status === 'PENDING_DOWNLOAD' ? (
+          <Text
+            testID={`voicemail-row-${item.voicemailId}-retry`}
+            className="text-xs font-semibold text-[#b54708]"
+          >
+            {VOICEMAIL_LABELS.retry}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 

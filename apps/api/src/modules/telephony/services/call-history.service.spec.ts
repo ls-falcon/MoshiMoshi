@@ -190,6 +190,19 @@ describe('CallHistoryService filters, search and detail (Spec 004 RF-19 to RF-23
     expect(await service.listForUser(42, { q: 'colegio' })).toHaveLength(1);
   });
 
+  it('combines the active filter and the query with AND (RF-22)', async () => {
+    const { service } = harness([
+      row(3, 'ANSWERED', { transcript: 'Llamo por el banco' }),
+      row(2, 'BLOCKED_PREFIX', { prefixId: 5, transcript: 'Es del banco' }),
+      row(1, 'BLOCKED_PREFIX', { prefixId: 5, transcript: 'Es del colegio' }),
+    ]);
+
+    const result = await service.listForUser(42, { category: 'blocked', q: 'banco' });
+
+    // Blocked AND matching the transcript, still newest first.
+    expect(result.map((item) => item.callId)).toEqual([2]);
+  });
+
   it('composes the blocked range for a rejected call (Spec 007 RF-22)', async () => {
     const { service } = harness([row(1, 'BLOCKED_PREFIX', { prefixId: 5 })]);
 

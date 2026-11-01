@@ -46,6 +46,8 @@ screened in the cloud before it could reach the phone.
   backend so cloud routing applies the same relaxation.
 - RF-9: WHILE the device has no connectivity, THE SYSTEM shall keep enforcing the locally mirrored
   window.
+  **Current MVP:** the local window is stored and read by the presentation path, but the native interception
+  service that would enforce it on a SIM call is pending; the cloud mirror is what relaxes carrier routing.
 - RF-10: WHEN the window expires, THE SYSTEM shall restore the configuration in force before
   activation.
 - RF-11: WHEN the user cancels the window, THE SYSTEM shall restore the configuration in force

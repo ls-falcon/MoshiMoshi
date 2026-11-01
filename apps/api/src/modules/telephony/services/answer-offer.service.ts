@@ -43,9 +43,10 @@ export interface ScreeningHandoffPort {
  * This service is the join between three things that already existed and one
  * that is new:
  *
- *   - Spec 006 classifies the caller as human and hands the call here through
- *     `ScreeningHandoffPort`. Only that verdict reaches this method, so a
- *     robocall or a silent dial never produces an offer (RF-3, RF-4).
+ *   - The assistant completes its screening and hands the call here through
+ *     `ScreeningHandoffPort`. A robocall blocked by the carrier's deepfake
+ *     verdict or a caller dropped for silence never reaches this method (RF-3,
+ *     RF-4).
  *   - `TakeoverNotificationService` delivers the offer over the realtime socket
  *     and the FCM push, and reports whether either reached the user (RF-2).
  *   - `DeviceSipBridgeService` connects the caller to the user's device by
@@ -54,8 +55,8 @@ export interface ScreeningHandoffPort {
  *
  * The new part is the lifecycle in `AnswerOfferRegistry`: offered for 15 seconds,
  * then answered, declined, expired or withdrawn exactly once. Every exit path
- * stops the hold tone and records an outcome, and no path may overwrite a
- * verdict the acoustic stage already wrote (RF-7, RF-14).
+ * stops the hold tone and records an outcome, and no path may overwrite an
+ * earlier terminal verdict (RF-7, RF-14).
  *
  * ## Why the exit actions live here and not in the registry
  *

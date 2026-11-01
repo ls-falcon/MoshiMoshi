@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ComponentProps } from 'react';
 
 import { loginAccount, signOut } from '../api/auth';
-import { declineCall, fetchCallHistory } from '../api/calls';
+import { declineCall, fetchCallDetail, fetchCallHistory } from '../api/calls';
 import { fetchUserProfile } from '../api/user';
 import { AppNavigator } from './AppNavigator';
 
@@ -19,6 +19,7 @@ jest.mock('../api/auth', () => ({
 
 jest.mock('../api/calls', () => ({
   fetchCallHistory: jest.fn(),
+  fetchCallDetail: jest.fn(),
   declineCall: jest.fn(),
   sendToVoicemail: jest.fn(),
 }));
@@ -95,6 +96,7 @@ jest.mock('../services/storage/token-storage', () => ({
 const loginAccountMock = loginAccount as jest.MockedFunction<typeof loginAccount>;
 const signOutMock = signOut as jest.MockedFunction<typeof signOut>;
 const fetchCallHistoryMock = fetchCallHistory as jest.MockedFunction<typeof fetchCallHistory>;
+const fetchCallDetailMock = fetchCallDetail as jest.MockedFunction<typeof fetchCallDetail>;
 const declineCallMock = declineCall as jest.MockedFunction<typeof declineCall>;
 const fetchUserProfileMock = fetchUserProfile as jest.MockedFunction<typeof fetchUserProfile>;
 
@@ -250,6 +252,35 @@ describe('AppNavigator signed-in shell', () => {
     expect(screen.getByTestId('tab-history')).toBeTruthy();
     expect(screen.getByTestId('tab-configuration')).toBeTruthy();
     expect(screen.getByTestId('tab-profile')).toBeTruthy();
+  });
+
+  it('opens the call detail when a history row is pressed (Spec 004 RF-23)', async () => {
+    const item = {
+      callId: 7,
+      originNumber: '+51911111111',
+      startedAt: '2026-10-02T12:00:00.000Z',
+      endedAt: '2026-10-02T12:01:05.000Z',
+      durationSeconds: 65,
+      status: 'COMPLETED',
+      statusLabel: 'Llamada completada',
+      hasTranscript: false,
+      blockedRange: null,
+    };
+    fetchCallHistoryMock.mockResolvedValue([item]);
+    fetchCallDetailMock.mockResolvedValue({
+      ...item,
+      screeningTranscript: null,
+      voicemailTranscript: null,
+      riskLevel: null,
+    });
+
+    await signIn();
+    await pressAndFlush('call-row-7');
+
+    await waitFor(() =>
+      expect(fetchCallDetailMock).toHaveBeenCalledWith('access-token', 7),
+    );
+    expect(screen.getByTestId('call-detail-number')).toBeTruthy();
   });
 
   it('switches to the configuration hub and back to the history', async () => {

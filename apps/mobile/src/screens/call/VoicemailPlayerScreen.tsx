@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
@@ -12,6 +13,8 @@ export interface VoicemailPlayerScreenProps {
   transcript: string;
   onBack: () => void;
   onDelete: () => void;
+  /** Spec 019 RF-13: start playing when opened from the notification. */
+  autoPlay?: boolean;
 }
 
 export function VoicemailPlayerScreen({
@@ -20,10 +23,20 @@ export function VoicemailPlayerScreen({
   transcript,
   onBack,
   onDelete,
+  autoPlay = false,
 }: VoicemailPlayerScreenProps) {
   const insets = useSafeAreaInsets();
   const player = useAudioPlayer({ uri: localVoicemailPath(voicemailId) });
   const status = useAudioPlayerStatus(player);
+  const started = useRef(false);
+
+  useEffect(() => {
+    // One attempt per mount: a re-render must not restart the audio.
+    if (autoPlay && !started.current) {
+      started.current = true;
+      player.play();
+    }
+  }, [autoPlay, player]);
 
   const toggle = () => {
     if (status.playing) {

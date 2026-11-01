@@ -8,6 +8,6 @@
  * existing imports keep working.
  *
  * It shares the API's HTTP port, so behind the AWS ALB this path routes to the
- * same target group as `/media`.
+ * same target group as the rest of the API.
  */
 export const REALTIME_PATH = '/realtime';

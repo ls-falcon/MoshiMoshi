@@ -59,7 +59,7 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
     await waitFor(() => expect(fetchVoicemailsMock).toHaveBeenCalledWith(ACCESS_TOKEN));
   });
 
-  it('shows the caller, the excerpt and the pending download state (RF-12, RF-15)', async () => {
+  it('shows the caller, the excerpt, the received time and the pending state (RF-12, RF-14, RF-15)', async () => {
     fetchVoicemailsMock.mockResolvedValue([message()]);
 
     render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
@@ -67,6 +67,10 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
     await waitFor(() => expect(screen.getByText('+51999999999')).toBeTruthy());
     expect(screen.getByText('Hola, llamo por el pedido.')).toBeTruthy();
     expect(screen.getByText('Descarga pendiente')).toBeTruthy();
+    // Spec 019 RF-14: the time the message was received is part of the row.
+    expect(screen.getByTestId('voicemail-row-1-time').props.children).toMatch(/12:00/);
+    // Spec 019 RF-11: the retry affordance is explicit, not implicit in the row.
+    expect(screen.getByText('Reintentar descarga')).toBeTruthy();
   });
 
   it('shows the empty state rather than a blank list', async () => {
@@ -117,9 +121,11 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
     await waitFor(() => expect(screen.queryByTestId('voicemail-row-1-unread')).toBeNull());
   });
 
-  it('keeps the message pending and offers a retry when the download fails (RF-15)', async () => {
+  it('keeps the message pending and retries on a second tap (RF-15, RF-27)', async () => {
     fetchVoicemailsMock.mockResolvedValue([message()]);
-    downloadVoicemailAudioMock.mockRejectedValue(new Error('offline'));
+    downloadVoicemailAudioMock
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce('file:///documents/voicemails/voicemail-1.mp3');
     const onOpen = jest.fn();
 
     render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} onOpen={onOpen} />);
@@ -129,5 +135,11 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
 
     await waitFor(() => expect(screen.getByTestId('voicemail-inbox-error')).toBeTruthy());
     expect(onOpen).not.toHaveBeenCalled();
+
+    // The pending state and the row survive the failure; the retry is the same tap.
+    fireEvent.press(screen.getByTestId('voicemail-row-1'));
+
+    await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
+    expect(downloadVoicemailAudioMock).toHaveBeenCalledTimes(2);
   });
 });

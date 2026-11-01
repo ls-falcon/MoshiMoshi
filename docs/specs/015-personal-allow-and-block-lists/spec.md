@@ -102,6 +102,9 @@ precedence over every adaptive, reputational or AI-based rule.
   300 milliseconds.
 - RF-23: THE SYSTEM shall complete local list lookup on the device within 5
   milliseconds per incoming number.
+  **Current MVP:** the indexed lookup is implemented and tested, but no native `CallScreeningService` calls it
+  yet, so the carrier-leg verdict is the only one in force. The device path is the pending work, not a
+  behavioural claim.
 - RF-24: THE SYSTEM shall keep the cloud-side membership representation
   non-reversible: neither the stored values nor any single API response shall allow
   reconstructing the list contents.

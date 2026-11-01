@@ -50,9 +50,9 @@ export class TelnyxCallControlService {
   /**
    * Spec 005 RF-1: `POST /v2/calls/{call_control_id}/actions/answer`.
    *
-   * Answering is what opens the audio path the silence gate needs. It is
-   * best-effort like reject, for the same reason: the caller must still
-   * acknowledge the webhook with HTTP 200.
+   * Answering starts the assistant's side of the call: the prompt is spoken and
+   * transcription opens on the inbound leg. It is best-effort like reject, for
+   * the same reason: the caller must still acknowledge the webhook with HTTP 200.
    *
    * @returns true when Telnyx accepted the command, false on any failure.
    */

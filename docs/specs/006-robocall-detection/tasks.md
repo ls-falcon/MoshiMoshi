@@ -2,6 +2,12 @@
 
 Execution plan for detecting DTMF tones, analyzing acoustic spectral patterns for pre-recorded speech with an 0.80 confidence threshold, enforcing the 3.0-second speech analysis cap, and terminating robocalls silently.
 
+> **Superseded 2026-10-29 — this plan is historical.** The acoustic/DTMF pipeline below was deleted when
+> Spec 006 was rewritten in place. Robocall detection is now Telnyx Deepfake Detection:
+> `deepfake-screening.service.ts` consumes the carrier verdict, stores it on `Screening` and hangs up a
+> confident fake. There is no `apps/api/src/modules/audio`, no tone detector and no audio capture. The
+> task bodies and implementation notes refer to files that no longer exist; `spec.md` is the authority.
+
 ---
 
 ### Task Dependency Graph

@@ -22,10 +22,10 @@ export const CALL_STATUS_LABELS: Readonly<Record<string, string>> = Object.freez
   FORWARDED_SCREENING: 'Derivada a detección',
   REJECTED: 'Rechazada',
   MISSED: 'Perdida',
-  // Spec 005 RF-4: the silence gate terminated the call before anyone spoke.
+  // Spec 005 RF-3: the assistant's silence window ended the call before anyone spoke.
   PHANTOM_SILENCE: 'Llamada silenciosa / fantasma',
-  // Spec 005 RF-8: the far end hung up before speaking, which is a different
-  // event from a silent dial and must read differently to the user.
+  // Spec 005 RF-6: the caller hung up before the screening finished, which is a
+  // different event from a silent dial and must read differently to the user.
   CALLER_ABANDONED: 'Llamada abandonada',
   // Spec 008 RF-12: the user took the call over and spoke, then it concluded.
   USER_ANSWERED: 'Llamada atendida',

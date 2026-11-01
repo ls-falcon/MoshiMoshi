@@ -46,6 +46,18 @@ describe('VoicemailPlayerScreen (Spec 019)', () => {
     expect(mockPause).not.toHaveBeenCalled();
   });
 
+  it('autoplays when opened from a notification (RF-13)', () => {
+    renderScreen({ autoPlay: true });
+
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not autoplay when opened from the inbox (RF-13)', () => {
+    renderScreen();
+
+    expect(mockPlay).not.toHaveBeenCalled();
+  });
+
   it('labels the control with the opposite action while audio plays', () => {
     mockPlaying = true;
 

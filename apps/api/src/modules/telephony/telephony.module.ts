@@ -97,9 +97,8 @@ import { ScreeningSpeechController } from './screening-speech.controller';
       inject: [ConfigService, PrismaService],
     },
     TakeoverNotificationService,
-    // Spec 009: the offer lifecycle. `AnswerOfferService` satisfies
-    // `ScreeningHandoffPort`, so AudioModule binds it to that token; it is
-    // exported below for that reason.
+    // Spec 009: the offer lifecycle. `AnswerOfferService` satisfies the
+    // screening hand-off port declared in this module and is exported for it.
     AnswerOfferRegistry,
     AnswerOfferService,
     // Spec 008 RF-1: the per-user realtime channel. It satisfies

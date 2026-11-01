@@ -203,6 +203,25 @@ describe('VoicemailService (Spec 019)', () => {
     expect(rows[0].read_at).toBeInstanceOf(Date);
   });
 
+  it('deletes the provider copy and the row for the owner (RF-16, RF-17)', async () => {
+    const { service, prisma, callControl, rows } = harness();
+    rows.push({ voicemail_id: 11, recording_id: 'rec-1', call: { origin_number: '+51999999999' } });
+
+    await expect(service.deleteForUser(11, USER_ID)).resolves.toBe(true);
+
+    expect(callControl.deleteRecording).toHaveBeenCalledWith('rec-1');
+    expect(prisma.voicemail.delete).toHaveBeenCalledWith({ where: { voicemail_id: 11 } });
+  });
+
+  it('refuses to delete a message the caller does not own (RF-18)', async () => {
+    const { service, prisma, callControl } = harness();
+
+    await expect(service.deleteForUser(99, USER_ID)).resolves.toBe(false);
+
+    expect(callControl.deleteRecording).not.toHaveBeenCalled();
+    expect(prisma.voicemail.delete).not.toHaveBeenCalled();
+  });
+
   it('refuses to mark a message that is not the owner\u2019s (RF-7)', async () => {
     const { service, prisma } = harness();
     (prisma.voicemail.findFirst as jest.Mock).mockResolvedValue(null);

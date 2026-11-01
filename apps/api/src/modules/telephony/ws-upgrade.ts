@@ -32,11 +32,11 @@ export interface WebSocketUpgradeOptions {
 /**
  * Routes upgrades for one path on `httpServer` to `server`.
  *
- * Both WebSocket servers in this module (the Telnyx media stream and the
- * per-user realtime channel) share the API's HTTP port, so several listeners sit
- * on the same `'upgrade'` event. Each claims a single path and returns early for
- * everything else, which keeps the routing in one tested place instead of
- * duplicated per server.
+ * Every WebSocket server in this module shares the API's HTTP port, so several
+ * listeners can sit on the same `'upgrade'` event. Each claims a single path and
+ * returns early for everything else, which keeps the routing in one tested place
+ * instead of duplicated per server. Today the per-user realtime channel is the
+ * only such server: the Telnyx media stream was removed with Specs 005/006.
  *
  * @returns the registered listener, so the caller can detach it on shutdown.
  */

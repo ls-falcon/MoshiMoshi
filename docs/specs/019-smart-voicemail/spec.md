@@ -47,8 +47,10 @@ device has it.
   that audio.
 - RF-11: IF the device cannot download the audio, THEN THE SYSTEM shall retain the cloud copy and
   notify the user with a pending-download state and a retry action.
-- RF-12: WHEN the transcript exists and the local audio download is confirmed, THE SYSTEM shall send
-  one push notification with the caller number, the transcript excerpt and a play action.
+- RF-12: WHEN the transcript has been stored, THE SYSTEM shall send one push notification with
+  the caller number, the transcript excerpt and a play action. The push is not held until the
+  audio download, because the download is lazy on the device: the message is announced while the
+  transcript exists, and the player downloads on demand.
 - RF-13: WHEN the user activates the notification, THE SYSTEM shall open the player screen for that
   voicemail and play the local audio file.
 - RF-14: THE SYSTEM shall present a voicemail inbox listing caller, received time, transcript excerpt
@@ -67,13 +69,13 @@ device has it.
 
 ## Non-Functional Requirements
 
-- RF-20: THE SYSTEM shall delete the cloud audio within 60 seconds of the device confirming the
+- RF-24: THE SYSTEM shall delete the cloud audio within 60 seconds of the device confirming the
   download.
-- RF-21: THE SYSTEM shall keep the mailbox flow independent of the assistant: a mailbox call shall
+- RF-25: THE SYSTEM shall keep the mailbox flow independent of the assistant: a mailbox call shall
   not start STT/TTS screening prompts.
-- RF-22: THE SYSTEM shall not use the voicemail transcript or the fact that a message exists to alter
+- RF-26: THE SYSTEM shall not use the voicemail transcript or the fact that a message exists to alter
   call routing.
-- RF-23: THE SYSTEM shall keep working when the device is offline at download time: the pending
+- RF-27: THE SYSTEM shall keep working when the device is offline at download time: the pending
   state persists and the retry can happen later.
 
 ## Edge Cases

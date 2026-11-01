@@ -70,7 +70,7 @@ model FilteringConfig {
   user                  User                    @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
 }
 
-/// The user's availability, as the client shows it (Spec 007).
+/// The user's availability, as the client shows it (Spec 022).
 enum FilteringProfileStatus {
   AVAILABLE
   BUSY

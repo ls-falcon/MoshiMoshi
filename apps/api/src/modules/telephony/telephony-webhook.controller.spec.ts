@@ -226,6 +226,18 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     expect(comfortAudio.playRingbackTone).not.toHaveBeenCalled();
   });
 
+  it('starts no assistant, offer or ringback for a prefix-blocked call (Spec 007 RF-12, RF-23)', async () => {
+    parser.parse.mockReturnValue(parsed());
+    prefixFilter.evaluate.mockResolvedValue({ blocked: true, prefixId: 1 });
+
+    await controller.handleCallControl({});
+
+    expect(callControl.rejectCall).toHaveBeenCalled();
+    expect(assistantScreening.start).not.toHaveBeenCalled();
+    expect(answerOffer.beginScreening).not.toHaveBeenCalled();
+    expect(comfortAudio.playRingbackTone).not.toHaveBeenCalled();
+  });
+
   it('stops the hold tone and withdraws the offer on hangup (Spec 009 RF-7, RF-12, RF-28)', async () => {
     parser.parse.mockReturnValue(parsed({ eventType: 'call.hangup' }));
 

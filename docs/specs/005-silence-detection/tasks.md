@@ -2,6 +2,13 @@
 
 Execution plan for capturing call audio streams, applying real-time Voice Activity Detection (VAD), enforcing the 2.5-second silence threshold, suppressing user notifications, and handing off detected speech.
 
+> **Superseded 2026-10-29 ‚Äî this plan is historical.** The VAD/audio pipeline below was deleted when
+> Spec 005 was rewritten in place. There is no media stream, no `apps/api/src/modules/audio`, no
+> `streaming_start` and no `call-streaming.service.ts`. Silence is now inferred from the assistant's
+> transcription (5 s answer window, 10 s phantom) and, as a cloud safety net, from Telnyx
+> `silence_timeout`. The task bodies and their implementation notes refer to files that no longer
+> exist; `spec.md` is the authority.
+
 ---
 
 ### Task Dependency Graph
@@ -68,7 +75,7 @@ Task 1 (Telnyx Audio Forking Service) ‚îÄ‚îÄ‚ñ∫ Task 2 (VAD Stream Processor) ‚î
 
 ## Implementation Status (2026-10-29)
 
-- The VAD pipeline described above is **removed**. pps/api/src/modules/audio/, the media WebSocket server, CallStreamingService and the 2.5 s budget in AGENTS.md Åò8 are gone.
+- The VAD pipeline described above is **removed**. pps/api/src/modules/audio/, the media WebSocket server, CallStreamingService and the 2.5 s budget in AGENTS.md ÔøΩÔøΩ8 are gone.
 - Silence is now observed by the assistant (5 s answer window, 10 s phantom window) and, as a cloud safety net, by the carrier's silence_timeout at 15 s, both recorded as PHANTOM_SILENCE (RF-1 through RF-6).
 - No module captures or stores call audio (RF-8).
 - Tests: AssistantScreeningService covers the two windows; the silence e2e suite was deleted with the pipeline it exercised.

@@ -126,6 +126,10 @@ Tasks 1 and 2 can start together; Task 4 needs both.
 | RF-21 | 2 |
 | RF-22 | 3 |
 | RF-23 | 4 |
+| RF-24 | 4 |
+| RF-25 | 3 |
+| RF-26 | 3 |
+| RF-27 | 4 |
 
 Every RF is claimed.
 
