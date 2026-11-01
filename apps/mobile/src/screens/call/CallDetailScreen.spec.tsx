@@ -27,6 +27,10 @@ function detail(overrides: Partial<CallDetail> = {}): CallDetail {
     blockedRange: null,
     screeningTranscript: null,
     voicemailTranscript: null,
+    carrier: 'Claro',
+    lineType: 'MOBILE',
+    riskScore: 55,
+    riskLevel: 'MEDIUM',
     ...overrides,
   };
 }
@@ -104,6 +108,24 @@ describe('CallDetailScreen', () => {
     );
   });
 
+  it('shows the identity recorded at screening time (Spec 016 RF-13)', async () => {
+    renderScreen();
+
+    await waitFor(() => expect(screen.getByTestId('call-detail-identity')).toBeTruthy());
+    expect(screen.getByTestId('call-detail-carrier').props.children).toBe('Operador: Claro');
+    expect(screen.getByTestId('call-detail-line-type').props.children).toBe('Línea: Móvil');
+    expect(screen.getByTestId('call-detail-risk').props.children).toBe('Riesgo: Medio (55)');
+  });
+
+  it('hides the identity block when the call has none (Spec 016 RF-9)', async () => {
+    fetchCallDetailMock.mockResolvedValue(detail({ riskLevel: null, carrier: null }));
+
+    renderScreen();
+
+    await waitFor(() => expect(screen.getByTestId('call-detail-content')).toBeTruthy());
+    expect(screen.queryByTestId('call-detail-identity')).toBeNull();
+  });
+
   it('never offers a rating for a concealed caller (RF-1, RF-13)', async () => {
     fetchCallDetailMock.mockResolvedValue(detail({ originNumber: 'ANONYMOUS' }));
 
@@ -153,7 +175,7 @@ describe('CallDetailScreen', () => {
 
     await waitFor(() =>
       expect(submitReportMock).toHaveBeenCalledWith(ACCESS_TOKEN, {
-        phoneNumber: '+51999999999',
+        callId: CALL_ID,
         category: 'PHISHING_SCAM',
         comment: 'robó',
       }),

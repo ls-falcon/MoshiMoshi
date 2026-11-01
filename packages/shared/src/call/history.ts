@@ -61,6 +61,15 @@ export interface CallHistoryItem {
 export interface CallDetail extends CallHistoryItem {
   screeningTranscript: string | null;
   voicemailTranscript: string | null;
+  /**
+   * Spec 016 RF-13: the carrier/line-type/risk computed when the call was
+   * screened. Null when identity was disabled or the lookup failed; `riskLevel`
+   * is the presence flag, because `riskScore` defaults to 0.
+   */
+  carrier?: string | null;
+  lineType?: string | null;
+  riskScore?: number | null;
+  riskLevel?: string | null;
 }
 
 /** Spec 004 RF-19: the five history chips, `all` being the default. */

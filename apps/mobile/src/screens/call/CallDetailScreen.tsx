@@ -9,13 +9,20 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  CARRIER_LABELS,
   CONCEALED_CALLER_ID,
   REPORT_CATEGORIES,
   REPORT_COMMENT_MAX,
   REPORT_LABELS,
+  RISK_LEVEL_LABELS,
   sanitizeReportComment,
 } from '@moshimoshi/shared';
-import type { CallDetail, ReportCategory } from '@moshimoshi/shared';
+import type {
+  CallDetail,
+  CallerLineType,
+  ReportCategory,
+  RiskLevel,
+} from '@moshimoshi/shared';
 
 import { extractApiErrorMessage } from '../../api/auth';
 import { fetchCallDetail } from '../../api/calls';
@@ -54,6 +61,12 @@ const REPORT_HINT = 'Ayuda a otros a saber qué era esta llamada.';
 const COMMENT_PLACEHOLDER = 'Comentario (opcional)';
 const SUBMIT_LABEL = 'Enviar reporte';
 const SUBMITTING_LABEL = 'Enviando…';
+
+const RISK_COLORS: Readonly<Record<RiskLevel, string>> = Object.freeze({
+  LOW: '#1a7f37',
+  MEDIUM: '#b54708',
+  HIGH: '#b42318',
+});
 
 /** RF-17: the two accepted outcomes read differently on purpose. */
 export const REPORT_FEEDBACK = Object.freeze({
@@ -138,7 +151,7 @@ export function CallDetailScreen({
     setFeedback(null);
     try {
       const result = await submitReport(accessToken, {
-        phoneNumber: detail.originNumber,
+        callId,
         category,
         comment: sanitizeReportComment(comment),
       });
@@ -294,6 +307,35 @@ export function CallDetailScreen({
             </Text>
           ) : null}
         </View>
+
+        {/* Spec 016 RF-13: the identity recorded at screening time. */}
+        {detail.riskLevel ? (
+          <View
+            testID="call-detail-identity"
+            className="mt-4 rounded-2xl border border-[#e9e6ee] bg-white p-4"
+          >
+            <Text className="text-xs font-semibold uppercase tracking-wide text-[#777382]">
+              Identidad del número
+            </Text>
+            <Text testID="call-detail-carrier" className="mt-2 text-sm text-[#11181c]">
+              {`Operador: ${detail.carrier ?? 'Desconocido'}`}
+            </Text>
+            <Text testID="call-detail-line-type" className="mt-1 text-sm text-[#11181c]">
+              {`Línea: ${
+                CARRIER_LABELS[detail.lineType as CallerLineType] ?? CARRIER_LABELS.UNKNOWN
+              }`}
+            </Text>
+            <Text
+              testID="call-detail-risk"
+              className="mt-1 text-sm font-semibold"
+              style={{ color: RISK_COLORS[detail.riskLevel as RiskLevel] ?? '#475467' }}
+            >
+              {`Riesgo: ${
+                RISK_LEVEL_LABELS[detail.riskLevel as RiskLevel] ?? detail.riskLevel
+              } (${detail.riskScore ?? 0})`}
+            </Text>
+          </View>
+        ) : null}
 
         {detail.screeningTranscript ? (
           <View className="mt-4 rounded-2xl border border-[#e9e6ee] bg-white p-4">

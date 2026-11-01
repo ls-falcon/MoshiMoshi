@@ -6,9 +6,10 @@ import { apiClient } from './client';
 export const REPORTS_PATH = '/reports';
 
 export interface ReportRequest {
-  phoneNumber: string;
+  /** Spec 023 RF-18: the ended call this rating belongs to. */
+  callId: number;
   category: ReportCategory;
-  /** RF-3: optional and already trimmed by the screen. */
+  /** RF-3: optional and already sanitized by the screen. */
   comment?: string;
 }
 
@@ -32,7 +33,7 @@ export async function submitReport(
   const response = await apiClient.post<ApiResponse<ReportAcknowledgement>>(
     REPORTS_PATH,
     {
-      phoneNumber: request.phoneNumber,
+      callId: request.callId,
       category: request.category,
       ...(request.comment ? { comment: request.comment } : {}),
     },

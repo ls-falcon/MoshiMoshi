@@ -156,6 +156,24 @@ describe('TakeoverNotificationService (Spec 008 RF-1)', () => {
       });
     });
 
+    it('carries the caller identity as JSON because FCM data is string-only (Spec 016 RF-7)', () => {
+      const identity = {
+        carrier: 'Claro',
+        lineType: 'MOBILE' as const,
+        riskScore: 55,
+        riskLevel: 'MEDIUM' as const,
+      };
+
+      const payload = BuildTakeoverPushPayload({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1234,
+        callerIdentity: identity,
+      });
+
+      expect(payload.data.callerIdentity).toBe(JSON.stringify(identity));
+    });
+
     it('never carries the master API key (RF-4)', () => {
       const serialized = JSON.stringify(BuildTakeoverPushPayload());
 

@@ -25,6 +25,7 @@ import type {
   TakeoverSignalPort,
 } from './services/takeover-notification.service';
 import type { ScreeningUpdatePayload } from '@moshimoshi/shared';
+import type { CallerIdentity } from '@moshimoshi/shared';
 
 /**
  * The frame the client receives when a screened call becomes available to take
@@ -42,6 +43,10 @@ export interface TakeoverAvailableFrame {
   startedAtMs: number;
   /** Spec 018: advisory name comparison result. */
   nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
+  /** Spec 016: carrier, line type and preventive risk. */
+  callerIdentity?: CallerIdentity;
+  /** Spec 009 RF-8: epoch milliseconds at which the offer expires. */
+  deadlineAtMs?: number;
 }
 
 /** Mapped from a {@link TakeoverSignal}; `userId` is routing, not client data. */
@@ -52,6 +57,8 @@ export function toTakeoverFrame(signal: TakeoverSignal): TakeoverAvailableFrame 
     callerNumber: signal.callerNumber,
     startedAtMs: signal.startedAtMs,
     ...(signal.nameMatch ? { nameMatch: signal.nameMatch } : {}),
+    ...(signal.callerIdentity ? { callerIdentity: signal.callerIdentity } : {}),
+    ...(signal.deadlineAtMs ? { deadlineAtMs: signal.deadlineAtMs } : {}),
   };
 }
 

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ANSWER_OFFER_DEADLINE_MS } from '@moshimoshi/shared';
-import type { NameMatchResult } from '@moshimoshi/shared';
+import type { CallerIdentity, NameMatchResult } from '@moshimoshi/shared';
 
 /**
  * Spec 008 RF-1: offering the user a takeover of a screened call.
@@ -42,6 +42,8 @@ export interface TakeoverSignal {
   deadlineAtMs?: number;
   /** Spec 018: the advisory result of the assistant's name comparison. */
   nameMatch?: NameMatchResult;
+  /** Spec 016: carrier, line type and preventive risk shown on the offer. */
+  callerIdentity?: CallerIdentity;
 }
 
 /** Foreground fast path. Resolves true when at least one client received it. */
@@ -68,6 +70,11 @@ export interface TakeoverPushPayload {
     actions: TakeoverPushActions;
     /** Spec 018: advisory name comparison result. */
     nameMatch?: NameMatchResult;
+    /**
+     * Spec 016: the identity record, JSON-encoded because FCM data values must
+     * be strings. The device parses it back into the same object shape.
+     */
+    callerIdentity?: string;
   };
   android: {
     priority: 'high';
@@ -108,7 +115,7 @@ export function BuildTakeoverPushPayload(
   signal?: Partial<
     Pick<
       TakeoverSignal,
-      'callControlId' | 'callerNumber' | 'startedAtMs' | 'deadlineAtMs' | 'nameMatch'
+      'callControlId' | 'callerNumber' | 'startedAtMs' | 'deadlineAtMs' | 'nameMatch' | 'callerIdentity'
     >
   >,
 ): TakeoverPushPayload {
@@ -122,6 +129,9 @@ export function BuildTakeoverPushPayload(
       deadlineAt: signal?.deadlineAtMs ?? startedAtMs + ANSWER_OFFER_DEADLINE_MS,
       actions: { answer: 'answer', decline: 'decline' },
       ...(signal?.nameMatch ? { nameMatch: signal.nameMatch } : {}),
+      ...(signal?.callerIdentity
+        ? { callerIdentity: JSON.stringify(signal.callerIdentity) }
+        : {}),
     },
     android: {
       priority: 'high',

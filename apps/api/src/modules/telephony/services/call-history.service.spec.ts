@@ -102,7 +102,16 @@ describe('CallHistoryService filters, search and detail (Spec 004 RF-19 to RF-23
   function row(
     callId: number,
     status: string,
-    options: { transcript?: string | null; prefixId?: number | null } = {},
+    options: {
+      transcript?: string | null;
+      prefixId?: number | null;
+      identity?: {
+        carrier: string | null;
+        lineType: string | null;
+        score: number;
+        level: string | null;
+      };
+    } = {},
   ) {
     return {
       call_id: callId,
@@ -113,6 +122,10 @@ describe('CallHistoryService filters, search and detail (Spec 004 RF-19 to RF-23
       duration_seconds: 10,
       final_status: status,
       blocked_prefix_id: options.prefixId ?? null,
+      carrier_name: options.identity?.carrier ?? null,
+      line_type: options.identity?.lineType ?? null,
+      risk_score: options.identity?.score ?? 0,
+      risk_level: options.identity?.level ?? null,
       screening: options.transcript ? { full_transcript: options.transcript } : null,
       voicemail: options.transcript ? { transcript_text: options.transcript } : null,
     };
@@ -196,5 +209,22 @@ describe('CallHistoryService filters, search and detail (Spec 004 RF-19 to RF-23
     });
 
     await expect(service.detailForUser(99, 1)).resolves.toBeNull();
+  });
+
+  it('includes the identity persisted at screening time (Spec 016 RF-13)', async () => {
+    const { service } = harness([
+      row(1, 'ANSWERED', {
+        identity: { carrier: 'Claro', lineType: 'MOBILE', score: 55, level: 'MEDIUM' },
+      }),
+    ]);
+
+    const detail = await service.detailForUser(42, 1);
+
+    expect(detail).toMatchObject({
+      carrier: 'Claro',
+      lineType: 'MOBILE',
+      riskScore: 55,
+      riskLevel: 'MEDIUM',
+    });
   });
 });

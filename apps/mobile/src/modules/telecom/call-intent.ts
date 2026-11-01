@@ -43,11 +43,23 @@ export function toDirectRingOffer(
 export const ACTIVE_CALL_TAKEOVER_TYPE = 'active_call_takeover';
 
 function readCallerIdentity(data: Record<string, unknown>): CallerIdentity | undefined {
+  // The realtime frame carries an object; FCM only accepts string values, so the
+  // same field arrives there as JSON text.
   const raw = data.callerIdentity;
-  if (typeof raw !== 'object' || raw === null) {
+  let record: unknown = raw;
+
+  if (typeof raw === 'string') {
+    try {
+      record = JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  }
+
+  if (typeof record !== 'object' || record === null) {
     return undefined;
   }
-  const r = raw as Record<string, unknown>;
+  const r = record as Record<string, unknown>;
   const carrier = typeof r.carrier === 'string' ? r.carrier : null;
   const lineType = r.lineType;
   const riskScore = r.riskScore;

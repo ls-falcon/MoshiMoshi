@@ -154,6 +154,28 @@ describe('RealtimeServer (Spec 008 RF-1)', () => {
       expect(toTakeoverFrame(signal()).type).toBe('active_call_takeover');
       expect('userId' in toTakeoverFrame(signal())).toBe(false);
     });
+
+    it('carries identity and the deadline when the signal has them (Spec 016, Spec 009 RF-8)', () => {
+      const frame = toTakeoverFrame(
+        signal({
+          callerIdentity: {
+            carrier: 'Claro',
+            lineType: 'MOBILE',
+            riskScore: 55,
+            riskLevel: 'MEDIUM',
+          },
+          deadlineAtMs: 5_000,
+        }),
+      );
+
+      expect(frame.callerIdentity).toEqual({
+        carrier: 'Claro',
+        lineType: 'MOBILE',
+        riskScore: 55,
+        riskLevel: 'MEDIUM',
+      });
+      expect(frame.deadlineAtMs).toBe(5_000);
+    });
   });
 
   describe('bearerToken', () => {

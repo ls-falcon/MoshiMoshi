@@ -13,7 +13,13 @@ import { PersonalListService } from '../filtering/services/personal-list.service
 import { computeRiskScore } from './identity.service';
 
 /** Why a report was refused, mapped to HTTP by the controller. */
-export type ReportFailure = 'anonymous' | 'whitelisted' | 'own_number' | 'unknown_number';
+export type ReportFailure =
+  | 'anonymous'
+  | 'whitelisted'
+  | 'own_number'
+  | 'unknown_call'
+  | 'call_not_ended'
+  | 'unknown_number';
 
 export type ReportOutcome =
   | { ok: true; replaced: boolean }
@@ -52,10 +58,28 @@ export class ReportsService {
 
   async submit(
     userId: number,
-    phoneNumber: string,
+    callId: number,
     category: ReportCategory,
     comment: string = '',
   ): Promise<ReportOutcome> {
+    // RF-18: the rating belongs to a call that has ended. The call is the
+    // authority for the number, so a client cannot report one number while
+    // pointing at another call.
+    const call = await this.prisma.call.findFirst({
+      where: { call_id: callId, user_id: userId },
+      select: { origin_number: true, ended_at: true },
+    });
+
+    if (call === null) {
+      return { ok: false, reason: 'unknown_call' };
+    }
+
+    if (call.ended_at === null) {
+      return { ok: false, reason: 'call_not_ended' };
+    }
+
+    const phoneNumber = call.origin_number;
+
     if (phoneNumber === CONCEALED_CALLER_ID) {
       return { ok: false, reason: 'anonymous' };
     }
@@ -136,7 +160,12 @@ export class ReportsService {
         : null;
     const category = majority ?? number?.category ?? 'UNIDENTIFIED';
     const lineType = number?.line_type ?? 'UNKNOWN';
-    const isVerified = category === 'OFFICIAL_ENTITY' || category === 'VERIFIED_SAFE';
+    // Delivery is a positive classification: a courier is not an "unverified
+    // VoIP number", so it must not inherit the VoIP risk floor (RF-10).
+    const isVerified =
+      category === 'OFFICIAL_ENTITY' ||
+      category === 'VERIFIED_SAFE' ||
+      category === 'DELIVERY';
 
     await this.prisma.phoneNumber.update({
       where: { phone_number: phoneNumber },

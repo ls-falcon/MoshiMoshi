@@ -116,31 +116,26 @@ export class AnswerOfferService implements ScreeningHandoffPort {
 
     const originNumber = await this.originNumberFor(handoff.callControlId);
 
-    // Spec 016: compute identity in parallel with the existing flow, bounded to
-    // the 1-second display budget. Persisted when obtained; never blocks screening.
-    // Testing bypass: set DISABLE_CALLER_IDENTITY=true to skip the lookup/score.
-    const identityDisabled =
-      (process.env.DISABLE_CALLER_IDENTITY ?? '').toLowerCase() === 'true';
-
-    const identityPromise =
-      identityDisabled || !this.identity
-        ? Promise.resolve(null)
-        : this.identity.resolve(originNumber).catch(() => null);
+    // Spec 016: the identity travels with the offer so the first frame the
+    // device receives already carries it (RF-7). The lookup has its own timeout
+    // (800 ms, below the one-second budget); a failure or timeout resolves null
+    // and the offer is sent without identity rather than delayed further (RF-9).
+    const identity = this.identity
+      ? await this.identity.resolve(originNumber).catch(() => null)
+      : null;
 
     const offer = this.registry.create({
       callControlId: handoff.callControlId,
       userId: handoff.userId,
       originNumber,
       nameMatch: handoff.nameMatch,
+      ...(identity ? { callerIdentity: identity } : {}),
     });
 
-    // Attach identity to the offer when it resolves within the budget.
-    void identityPromise.then(async (identity) => {
-      if (!identity) return;
-      offer.callerIdentity = identity;
+    if (identity) {
       const call = await this.findCall(handoff.callControlId);
       if (call) await this.identity?.persist(call.call_id, identity);
-    });
+    }
 
     const { signalled, pushed } = await this.notification.notifyTakeoverAvailable({
       callControlId: handoff.callControlId,
@@ -149,6 +144,7 @@ export class AnswerOfferService implements ScreeningHandoffPort {
       startedAtMs: new Date(offer.offeredAt).getTime(),
       deadlineAtMs: new Date(offer.deadlineAt).getTime(),
       nameMatch: handoff.nameMatch,
+      ...(identity ? { callerIdentity: identity } : {}),
     });
 
     // RF-9, RF-16: neither channel reached the user, so the call cannot be

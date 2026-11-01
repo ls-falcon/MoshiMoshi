@@ -29,7 +29,9 @@ function callRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function harness() {
+function harness(
+  identity: { resolve: jest.Mock; persist: jest.Mock } | null = null,
+) {
   const registry = new AnswerOfferRegistry();
   const notification = {
     notifyTakeoverAvailable: jest.fn().mockResolvedValue({ signalled: true, pushed: true }),
@@ -61,7 +63,7 @@ function harness() {
     activeCall as never,
     callControl as never,
     prisma as never,
-    null,
+    identity as never,
     voicemail as never,
   );
 
@@ -75,6 +77,7 @@ function harness() {
     callControl,
     prisma,
     voicemail,
+    identity,
   };
 }
 
@@ -95,6 +98,33 @@ describe('AnswerOfferService (Spec 009)', () => {
           callerNumber: ORIGIN,
           deadlineAtMs: new Date(offer!.deadlineAt).getTime(),
         }),
+      );
+    });
+
+    it('delivers the caller identity with the offer and persists it (Spec 016 RF-7, RF-13)', async () => {
+      const identity = {
+        resolve: jest.fn().mockResolvedValue({
+          carrier: 'Claro',
+          lineType: 'MOBILE',
+          riskScore: 55,
+          riskLevel: 'MEDIUM',
+        }),
+        persist: jest.fn().mockResolvedValue(undefined),
+      };
+      const h = harness(identity);
+
+      await h.service.beginScreening(handoff());
+
+      const expected = {
+        carrier: 'Claro',
+        lineType: 'MOBILE',
+        riskScore: 55,
+        riskLevel: 'MEDIUM',
+      };
+      expect(h.registry.get(CALL_ID)?.callerIdentity).toEqual(expected);
+      expect(identity.persist).toHaveBeenCalledWith(1, expected);
+      expect(h.notification.notifyTakeoverAvailable).toHaveBeenCalledWith(
+        expect.objectContaining({ callerIdentity: expected }),
       );
     });
 

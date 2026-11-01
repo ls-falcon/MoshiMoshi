@@ -119,6 +119,12 @@ export class CallHistoryService {
       }),
       screeningTranscript: call.screening?.full_transcript ?? null,
       voicemailTranscript: call.voicemail?.transcript_text ?? null,
+      // Spec 016 RF-13: the identity persists with the call, so the detail shows
+      // the same carrier and risk the screening surface showed.
+      carrier: call.carrier_name ?? null,
+      lineType: call.line_type ?? null,
+      riskScore: call.risk_score,
+      riskLevel: call.risk_level ?? null,
     };
   }
 

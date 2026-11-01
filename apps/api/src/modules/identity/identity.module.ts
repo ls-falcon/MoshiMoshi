@@ -1,9 +1,14 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { FilteringModule } from '../filtering/filtering.module';
-import { CallerIdentityService, RiskScoringService } from './identity.service';
+import {
+  CallerIdentityService,
+  NUMBER_LOOKUP_PORT,
+  RiskScoringService,
+} from './identity.service';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
+import { TelnyxNumberLookupService } from './telnyx-number-lookup.service';
 
 /**
  * Spec 016 owns the reputation read side; Spec 023 adds the write side.
@@ -15,7 +20,15 @@ import { ReportsService } from './reports.service';
 @Module({
   imports: [PrismaModule, FilteringModule],
   controllers: [ReportsController],
-  providers: [RiskScoringService, CallerIdentityService, ReportsService],
+  providers: [
+    RiskScoringService,
+    CallerIdentityService,
+    ReportsService,
+    // Spec 016 RF-1: the real carrier lookup, bound behind the port so the
+    // identity service never depends on the vendor client.
+    { provide: NUMBER_LOOKUP_PORT, useClass: TelnyxNumberLookupService },
+    TelnyxNumberLookupService,
+  ],
   exports: [CallerIdentityService, RiskScoringService, ReportsService],
 })
 export class IdentityModule {}

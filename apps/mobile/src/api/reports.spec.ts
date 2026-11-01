@@ -21,7 +21,7 @@ describe('report API client (Spec 023)', () => {
     mockPost.mockResolvedValue({ data: envelope });
 
     const result = await submitReport('access-token', {
-      phoneNumber: '+51999999999',
+      callId: 7,
       category: 'PHISHING_SCAM',
       comment: 'robó',
     });
@@ -30,7 +30,7 @@ describe('report API client (Spec 023)', () => {
     expect(mockPost).toHaveBeenCalledWith(
       '/reports',
       {
-        phoneNumber: '+51999999999',
+        callId: 7,
         category: 'PHISHING_SCAM',
         comment: 'robó',
       },
@@ -44,13 +44,13 @@ describe('report API client (Spec 023)', () => {
     });
 
     await submitReport('access-token', {
-      phoneNumber: '+51999999999',
+      callId: 7,
       category: 'DELIVERY',
     });
 
     expect(mockPost).toHaveBeenCalledWith(
       '/reports',
-      { phoneNumber: '+51999999999', category: 'DELIVERY' },
+      { callId: 7, category: 'DELIVERY' },
       { headers: { Authorization: 'Bearer access-token' } },
     );
   });
@@ -61,7 +61,7 @@ describe('report API client (Spec 023)', () => {
     });
 
     await expect(
-      submitReport('access-token', { phoneNumber: '+51999999999', category: 'TELEMARKETING' }),
+      submitReport('access-token', { callId: 7, category: 'TELEMARKETING' }),
     ).rejects.toBeTruthy();
   });
 });
