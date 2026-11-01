@@ -1,47 +1,52 @@
-# Tasks: Spec 001 — User Registration and Phone Verification
+# Tasks: Spec 001 — User Registration and Session Issuance
 
-Execution plan for implementing user registration, phone normalization, Telnyx Verify API integration, verification dispatch logging, mobile UI screens, and account activation.
-
----
-
-## ⚠️ SMS verification removed 2026-10-05 — this spec is superseded in part
-
-Telnyx Verify charged **$0.24 per message** and every registration cost one. Registration is
-now a single request that provisions the virtual number, marks the account verified, and
-returns the session, so the user lands signed in with no code entry step.
-
-**Removed:** the `verify-phone` and `resend-code` endpoints, `TelnyxVerifyService` and its
-tests, the `VerifyCodeDto`/`ResendCodeDto`, `UnverifiedAccountCleanupService` and its cron,
-the mobile `VerifyCodeScreen`, and the code-validity half of `countdown.ts`.
-
-**What replaced them:** `RegistrationRateLimiterService` (5 per IP per hour). Verification
-used to make registration expensive enough to throttle abuse for free; removing it removed
-that brake *and* made every successful registration permanently claim a Telnyx number.
-The throttle restores it, and `VirtualNumberService.releaseNumberForUser` exists so the
-next feature that deletes an account cannot strand pool numbers.
-
-**RF-5 is now split by field, by decision.** A duplicate **email** still returns the generic
-acknowledgement with `data: null`, because telling the caller that an address is registered
-turns the endpoint into an enumeration oracle. A duplicate **phone** returns an explicit
-Spanish 400, because the user needs to know their number was taken to proceed. This is a
-deliberate relaxation of RF-5 for phone numbers only.
-
-**`is_verified` is kept and always `true`.** Login, the ephemeral-token gate, and telephony
-eligibility all read it; dropping the column would have been a much wider diff for no
-behavioural gain.
-
-**Left in place deliberately:** the `VerificationDeliveryLog` table and `User.delivery_logs`
-relation are now vestigial — nothing writes to them. The table is harmless and dropping it is
-a separate migration concern; the PR to delete it alongside any other unused columns.
-
-Note: while verifying this change, two **wrong Telnyx endpoints** were found in the old
-Verify service (`/v2/verifications/by_phone_number/sms` and
-`/v2/verifications/by_phone_number/actions/verify` both 404). They had been asserted by
-their own passing unit tests, so registration had never actually sent a code.
+Execution plan for user registration, phone normalization, atomic number assignment, session issuance and the mobile registration screen. The task bodies below are historical: the plan was written for the SMS flow and is kept for traceability.
 
 ---
 
-### Task Dependency Graph
+## ⚠️ SMS verification removed and the spec amended (2026-11-01)
+
+Telnyx Verify charged **$0.24 per message** and every registration cost one. Registration is a single
+request: it creates the account, provisions the virtual number, and returns a persisted session, so the
+user lands signed in with no code entry step. `spec.md` now describes this flow; the earlier revision
+still required Verify and is no longer the authority.
+
+**Removed:** the `verify-phone` and `resend-code` endpoints, `TelnyxVerifyService` and its tests, the
+`VerifyCodeDto`/`ResendCodeDto`, `UnverifiedAccountCleanupService` and its cron, the mobile
+`VerifyCodeScreen`, and the code-validity half of `countdown.ts`.
+
+**Also removed with this amendment:** the now-unused `VerificationDeliveryLog` table and
+`User.delivery_logs` relation (migration `20261101000000_drop_verification_delivery_log`), and the
+`'verification'` session-issuance type.
+
+**What replaced them:** `RegistrationRateLimiterService` (5 per IP per hour). Verification made
+registration expensive enough to throttle abuse for free; removing it removed that brake *and* made
+every successful registration permanently claim a Telnyx number. The throttle restores it, and
+`VirtualNumberService.releaseNumberForUser` exists so the next feature that deletes an account cannot
+strand pool numbers.
+
+**RF-5 is generic for both credentials.** A duplicate email **and** a duplicate phone return the same
+acknowledgement with `data: null`; the earlier split, which reported the phone explicitly, was an
+enumeration oracle and has been removed.
+
+**Sessions are persisted.** The earlier implementation signed a refresh token at registration without
+writing a row, so the first renewal after the 15-minute access token expired was refused. Registration
+now uses the same `TokenService.createRefreshToken` path as sign-in, and an e2e test redeems the token.
+
+**`is_verified` is kept and always `true`.** Login, the ephemeral-token gate, and telephony eligibility
+all read it; dropping the column would have been a much wider diff for no behavioural gain.
+
+Note: while verifying the earlier change, two **wrong Telnyx endpoints** were found in the old Verify
+service (`/v2/verifications/by_phone_number/sms` and
+`/v2/verifications/by_phone_number/actions/verify` both 404). They had been asserted by their own
+passing unit tests, so registration had never actually sent a code.
+
+**The dependency graph below is historical.** Tasks 5, 8, 11, 12 and 14 are removed; the current flow is
+Task 1 → 2 → 3 → 4 → 6 → 7 → 9 → 10 → 13 → 15.
+
+---
+
+## Task Dependency Graph (historical)
 
 ```
 Task 1 (E.164 Shared Utility) ──► Task 2 (Registration DTOs) ──┐
@@ -67,7 +72,7 @@ Task 3 (Prisma Schema) ──┬──► Task 4 (Argon2id Hashing) ────
   - **Estimated Time**: 20 min
   - **Done when**: Validation pipe rejects malformed emails, short passwords, or invalid phone numbers with Spanish error messages and returns 400 Bad Request.
 
-- [x] **Task 3: Create Prisma Database Migration for User States & Verification Dispatch Log**
+- [x] **Task 3: Create Prisma Database Migration for User States & Verification Dispatch Log** — **Verification dispatch log dropped 2026-11-01**
   - **Covers**: RF-1, RF-2, RF-8, RF-15, RF-25
   - **Scope**: Update `apps/api/prisma/schema.prisma` with `is_verified` (boolean, default false), `destination_personal_number` (string, E.164), `password_hash` (string), and create `VerificationDeliveryLog` model (`log_id`, `user_id`, `telnyx_verification_id`, `channel`, `status`, `sent_at`). Run Prisma migration. **No local verification-code table**: per RF-25, code generation, storage, expiration, and attempt counting belong to the Telnyx Verify API profile (Task 5), so the server persists only Telnyx verification session IDs and delivery status. Do not add a `PhoneVerificationCode` model or any `code_hash` / `failed_attempts` / `expires_at` / `is_invalidated` column.
   - **Estimated Time**: 25 min
@@ -80,7 +85,7 @@ Task 3 (Prisma Schema) ──┬──► Task 4 (Argon2id Hashing) ────
   - **Estimated Time**: 20 min
   - **Done when**: Unit tests verify password hashing produces verifiable Argon2id hashes, detects mismatched passwords, and masks credentials from loggers.
 
-- [x] **Task 5: Implement Telnyx Verify API Integration Service (Dispatch & Verify)**
+- [x] **Task 5: Implement Telnyx Verify API Integration Service (Dispatch & Verify)** — **REMOVED 2026-11-01**
   - **Covers**: RF-7, RF-9, RF-10, RF-11, RF-12, RF-24, RF-25
   - **Scope**: Implement `TelnyxVerifyService` in `apps/api/src/modules/telephony/services/telnyx-verify.service.ts` connecting to Telnyx Verify API REST endpoints (`/v2/verifications/by_phone_number/sms` and `/v2/verifications/by_phone_number/actions/verify`). Delegate 6-digit SMS code dispatch, 10-minute expiration, and verification matching to Telnyx Verify API.
   - **Estimated Time**: 25 min
@@ -101,7 +106,7 @@ Task 3 (Prisma Schema) ──┬──► Task 4 (Argon2id Hashing) ────
   - **Done when**: 3 consecutive resend requests succeed within an hour; the 4th request throws HTTP 429 Too Many Requests with message in Spanish indicating rate limit.
   - **Implementation note**: NestJS 10 ships no 429 exception, so `TooManyRequestsException` was added at `apps/api/src/common/exceptions/too-many-requests.exception.ts`. The window is computed from `sent_at` on every request, so no timer state survives a restart. The budget counts **all** dispatches for the account, including the registration SMS, not resends alone: otherwise a caller could alternate register and resend to obtain unlimited codes.
 
-- [x] **Task 8: Implement Code Verification Service over Telnyx Verify API**
+- [x] **Task 8: Implement Code Verification Service over Telnyx Verify API** — **REMOVED 2026-11-01**
   - **Covers**: RF-9, RF-10, RF-11, RF-12, RF-13, RF-18
   - **Scope**: Implement `verifyCode` method in `RegistrationService`, delegating the match to `TelnyxVerifyService.verifyCode` (Task 5) and branching only on the Telnyx response. `accepted` sets `is_verified = true` (virtual-number assignment and token issuance are Task 9). A rejection for an invalid or expired code returns a localized Spanish validation error. A maximum-attempt-limit response marks the verification session invalidated in `VerificationDeliveryLog` and requires a new dispatch. On success, mark all pending Telnyx verification sessions for that user completed. **No local code storage and no local attempt counter**: under RF-9 the 10-minute validity and the attempt limit are properties of the Telnyx Verify profile, and under RF-25 the server never stores a code, a code hash, a `failed_attempts` counter, or an `is_invalidated` flag on a local code. The only verification persistence is the `VerificationDeliveryLog` rows written by Tasks 6 and 7.
   - **Estimated Time**: 30 min
@@ -126,7 +131,7 @@ Task 3 (Prisma Schema) ──┬──► Task 4 (Argon2id Hashing) ────
   - **Done when**: Endpoints accept DTOs over HTTPS/TLS, route to services, handle validation exceptions, and return standard JSON payloads.
   - **Implementation note**: `VerifyCodeDto` and `ResendCodeDto` added. The controller spec drives payloads through the real `VALIDATION_PIPE_OPTIONS` so the Task 2 DTO rules cannot drift from what the routes accept; it reads the Spanish text off `BadRequestException.getResponse().message`, because NestJS leaves `error.message` as the generic "Bad Request Exception". `register` and `resend-code` return 201, `verify-phone` returns 200. Verified against live PostgreSQL: 400 with the Spanish message for a malformed email and for a non-6-digit code, 400 rejecting an undeclared property, 201 with the anti-enumeration message, and 429 once the RF-14 budget is spent.
 
-- [x] **Task 11: Implement Request-Time and Cron 24-Hour Unverified Account Cleaner**
+- [x] **Task 11: Implement Request-Time and Cron 24-Hour Unverified Account Cleaner** — **REMOVED 2026-11-01**
   - **Covers**: RF-15
   - **Scope**: Implement a `@Cron('0 * * * *')` job in `UnverifiedAccountCleanupService` that purges or marks inactive unverified accounts created > 24 hours ago. Add a request-time guard in `RegistrationService.verifyCode` that checks `created_at <= NOW() - 24 hours` and rejects expired verifications.
   - **Estimated Time**: 25 min
@@ -141,7 +146,7 @@ Task 3 (Prisma Schema) ──┬──► Task 4 (Argon2id Hashing) ────
   - **Amendment — suspended accounts cannot verify**: `verifyCode` ignored `is_active`, so a suspended account could complete verification, claim a pool number, and mint tokens it could never use, permanently consuming a pool entry. It is now refused like an unknown email, before the Telnyx call and before any claim.
   - **Re-verified against live PostgreSQL**: expired and unknown emails now return byte-identical 400 responses on `verify-phone` and byte-identical 201 responses on `resend-code`, with zero delivery-log rows created for the expired account. The hourly cron independently purged a 25h-old seeded account during the same session.
 
-- [x] **Task 12: Implement Unverified Account Check in Sign-In Guard**
+- [x] **Task 12: Implement Unverified Account Check in Sign-In Guard** — **REMOVED 2026-11-01** (the guard remains as a defensive branch; no account can be unverified)
   - **Covers**: RF-16
   - **Scope**: In `AuthService.validateCredentials` (used by sign-in), verify email and password first. If valid, check `is_verified`. If false, throw HTTP 403 Forbidden with Spanish message `'La verificación de número telefónico está incompleta'`. If credentials invalid, throw 401 without disclosing existence.
   - **Estimated Time**: 20 min
@@ -162,7 +167,7 @@ Task 3 (Prisma Schema) ──┬──► Task 4 (Argon2id Hashing) ────
   - **Implementation note — RF-5 is tolerated in the UI**: `onRegistered` advances regardless of the acknowledgement body, because an unknown email, an already-registered email, and a fresh registration all return the same generic 201. The screen never branches on existence.
   - **Implementation note — validation is extracted for testing**: the pure `validateRegistrationInput` (messages identical to the API's Spanish DTO messages) is unit-tested; the JSX is not rendered here because no component-test renderer is installed in `apps/mobile` (see Task 14 note).
 
-- [x] **Task 14: Implement Mobile Phone Verification UI Screen (VerifyCodeScreen.tsx)**
+- [x] **Task 14: Implement Mobile Phone Verification UI Screen (VerifyCodeScreen.tsx)** — **REMOVED 2026-11-01**
   - **Covers**: RF-21, RF-22, RF-26
   - **Scope**: In `apps/mobile/src/screens/auth/VerifyCodeScreen.tsx`, build a 6-digit PIN input with auto-focus and paste support. Display an active 10-minute countdown timer (`mm:ss`), a "Reenviar código" button with rolling rate limit handling, and a "Cambiar número" button that triggers registration reset. Persist session tokens to `expo-secure-store` and navigate to dashboard upon completion.
   - **Estimated Time**: 30 min

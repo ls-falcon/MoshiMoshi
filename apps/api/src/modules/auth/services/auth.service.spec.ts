@@ -1,6 +1,4 @@
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 
 import { AuthService } from './auth.service';
 import { AccountLockoutService } from './account-lockout.service';
@@ -54,7 +52,6 @@ function refreshRow(overrides: Partial<RefreshRow> = {}): RefreshRow {
 }
 
 describe('AuthService', () => {
-  let jwt: { sign: jest.Mock };
   let prisma: {
     user: { findFirst: jest.Mock; update: jest.Mock };
     refreshToken: {
@@ -81,8 +78,6 @@ describe('AuthService', () => {
   let service: AuthService;
 
   beforeEach(() => {
-    jwt = { sign: jest.fn().mockReturnValue('signed.jwt') };
-
     prisma = {
       user: {
         findFirst: jest.fn().mockResolvedValue(null),
@@ -125,87 +120,12 @@ describe('AuthService', () => {
       remainingLockMs: jest.fn().mockReturnValue(0),
     };
 
-    const config = {
-      get: jest.fn((key: string) => {
-        if (key === 'JWT_SECRET') return 'test-secret-value';
-        if (key === 'JWT_ACCESS_TTL') return '900s';
-        if (key === 'JWT_REFRESH_TTL') return '604800s';
-        return undefined;
-      }),
-    } as unknown as ConfigService;
-
     service = new AuthService(
-      jwt as unknown as JwtService,
-      config,
       prisma as unknown as PrismaService,
       hasher as unknown as PasswordHasherService,
       tokenService as unknown as TokenService,
       lockout as unknown as AccountLockoutService,
     );
-  });
-
-  describe('issueSessionTokens (RF-11, Spec 002 RF-1)', () => {
-    it('issues an access token and a refresh token', async () => {
-      const tokens = await service.issueSessionTokens(account());
-
-      expect(tokens.accessToken).toBe('signed.jwt');
-      expect(tokens.refreshToken).toBe('signed.jwt');
-    });
-
-    it('signs the access token with a 15 minute lifetime (Spec 002 RF-1)', async () => {
-      await service.issueSessionTokens(account());
-
-      const accessCall = jwt.sign.mock.calls[0];
-      expect(accessCall[1]).toEqual(expect.objectContaining({ expiresIn: '900s' }));
-    });
-
-    it('signs the refresh token with a 7 day lifetime (Spec 002 RF-1)', async () => {
-      await service.issueSessionTokens(account());
-
-      const refreshCall = jwt.sign.mock.calls[1];
-      expect(refreshCall[1]).toEqual(expect.objectContaining({ expiresIn: '604800s' }));
-    });
-
-    it('carries the user id and email in the access token payload', async () => {
-      await service.issueSessionTokens(account());
-
-      expect(jwt.sign.mock.calls[0][0]).toEqual(
-        expect.objectContaining({ sub: 7, email: 'user@example.com' }),
-      );
-    });
-
-    it('distinguishes the refresh token from the access token by token type', async () => {
-      await service.issueSessionTokens(account());
-
-      const accessPayload = jwt.sign.mock.calls[0][0];
-      const refreshPayload = jwt.sign.mock.calls[1][0];
-      expect(accessPayload.tokenType).toBe('access');
-      expect(refreshPayload.tokenType).toBe('refresh');
-    });
-
-    it('never embeds the password hash in either token (RF-2, RF-24)', async () => {
-      await service.issueSessionTokens(account());
-
-      const serialised = JSON.stringify(jwt.sign.mock.calls.map((c) => c[0]));
-      expect(serialised).not.toContain('argon2');
-    });
-
-    it('refuses to sign when JWT_SECRET is not configured', async () => {
-      const emptyConfig = {
-        get: jest.fn().mockReturnValue(undefined),
-      } as unknown as ConfigService;
-      const unguarded = new AuthService(
-        jwt as unknown as JwtService,
-        emptyConfig,
-        prisma as unknown as PrismaService,
-        hasher as unknown as PasswordHasherService,
-        tokenService as unknown as TokenService,
-        lockout as unknown as AccountLockoutService,
-      );
-
-      await expect(unguarded.issueSessionTokens(account())).rejects.toThrow();
-      expect(jwt.sign).not.toHaveBeenCalled();
-    });
   });
 
   /**
@@ -238,7 +158,8 @@ describe('AuthService', () => {
 
       await service.validateCredentials('user@example.com', 'correct horse');
 
-      expect(jwt.sign).not.toHaveBeenCalled();
+      expect(tokenService.issueAccessToken).not.toHaveBeenCalled();
+      expect(tokenService.createRefreshToken).not.toHaveBeenCalled();
     });
 
     it('returns 401 Unauthorized for a wrong password', async () => {

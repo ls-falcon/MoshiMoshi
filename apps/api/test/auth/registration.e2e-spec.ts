@@ -151,12 +151,13 @@ describe('Registration (e2e, no SMS verification)', () => {
       expect(JSON.stringify(prisma.users[0])).not.toContain(PASSWORD);
     });
 
-    it('sends no SMS, because the flow no longer exists', async () => {
-      // No Verify provider is even registered now, so a send would throw at
-      // construction rather than reach the network.
-      await register(valid);
+    it('removes the last trace of the deleted SMS flow', async () => {
+      // Registration no longer has a verification step, so the request must not
+      // dispatch anything: the response is the account and the session only.
+      const response = await register(valid);
 
-      expect(prisma.logs).toHaveLength(0);
+      expect(response.status).toBe(201);
+      expect(response.body.data.user.isVerified).toBe(true);
     });
   });
 
@@ -219,14 +220,33 @@ describe('Registration (e2e, no SMS verification)', () => {
       expect(prisma.users).toHaveLength(1);
     });
 
-    it('reports explicitly when the PHONE is already registered', async () => {
+    it('answers generically when the PHONE is already registered', async () => {
       await register(valid);
 
       const second = await register({ ...valid, email: 'other@example.com' });
 
-      expect(second.status).toBe(400);
-      expect(second.body.message).toMatch(/ya está registrado/i);
+      // Same acknowledgement as a taken email, so the endpoint cannot be used
+      // to enumerate registered numbers.
+      expect(second.status).toBe(201);
+      expect(second.body.data).toBeNull();
+      expect(second.body.message).toBe(
+        'Si la información es válida, tu cuenta fue creada correctamente.',
+      );
       expect(prisma.users).toHaveLength(1);
+    });
+
+    it('redeems the refresh token issued at registration (Spec 002 RF-5)', async () => {
+      const created = await register(valid);
+
+      const renewed = await request(app.getHttpServer())
+        .post('/auth/refresh')
+        .send({ refreshToken: created.body.data.refreshToken });
+
+      // Before this was persisted the account was signed out for good after the
+      // 15-minute access token expired.
+      expect(renewed.status).toBe(200);
+      expect(renewed.body.data.userId).toBe(created.body.data.user.userId);
+      expect(renewed.body.data.refreshToken).not.toBe(created.body.data.refreshToken);
     });
 
     it('never overwrites the existing account', async () => {

@@ -31,7 +31,6 @@ model User {
   failed_sign_in_attempts     Int                       @default(0)
   /// Spec 002 RF-12: instant until which sign-in is refused; null when not locked.
   locked_until                DateTime?
-  delivery_logs               VerificationDeliveryLog[]
   refresh_tokens              RefreshToken[]
   telephony_token_logs        TelephonyTokenLog[]
   /// Spec 004 RF-1, RF-2: the single inventory row this user owns, if any.
@@ -198,18 +197,6 @@ model VirtualNumberPool {
   assigned_user User?   @relation(fields: [assigned_to_user_id], references: [user_id], onDelete: SetNull)
 
   @@index([is_assigned])
-}
-
-model VerificationDeliveryLog {
-  log_id                 Int      @id @default(autoincrement())
-  user_id                Int
-  telnyx_verification_id String?
-  channel                String   @default("SMS")
-  status                 String
-  sent_at                DateTime @default(now())
-  user                   User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
-
-  @@index([user_id])
 }
 
 /// Spec 003 RF-8: audit of every ephemeral telephony credential issued.

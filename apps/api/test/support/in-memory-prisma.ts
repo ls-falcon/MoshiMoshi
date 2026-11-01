@@ -3,7 +3,7 @@
  *
  * The suite drives the real HTTP stack (`AppModule`, the global `ValidationPipe`,
  * the controller, and every service) and mocks only the two external boundaries:
- * PostgreSQL and the Telnyx Verify API. Keeping persistence in memory makes the
+ * PostgreSQL. Keeping persistence in memory makes the
  * suite hermetic and deterministic — it needs no database, so
  * `pnpm --filter @moshimoshi/api test:e2e` is green on a clean checkout and in
  * CI. The trade-off is that it cannot prove the schema's unique indexes; that is
@@ -39,15 +39,6 @@ export interface RefreshTokenRow {
   expires_at: Date;
   revoked_at: Date | null;
   created_at: Date;
-}
-
-export interface DeliveryLogRow {
-  log_id: number;
-  user_id: number;
-  telnyx_verification_id: string | null;
-  channel: string;
-  status: string;
-  sent_at: Date;
 }
 
 export interface VirtualNumberRow {
@@ -189,7 +180,6 @@ function matchesWhere(row: object, where: Record<string, unknown>): boolean {
 
 export class InMemoryPrisma {
   users: UserRow[] = [];
-  logs: DeliveryLogRow[] = [];
   pool: VirtualNumberRow[] = [];
   calls: CallRow[] = [];
   refreshTokens: RefreshTokenRow[] = [];
@@ -201,7 +191,6 @@ export class InMemoryPrisma {
   filteringConfigs: FilteringConfigRow[] = [];
 
   private nextUserId = 1;
-  private nextLogId = 1;
   private nextPoolId = 1;
   private nextCallId = 1;
   private nextRefreshTokenId = 1;
@@ -263,19 +252,6 @@ export class InMemoryPrisma {
       ...overrides,
     };
     this.refreshTokens.push(row);
-    return row;
-  }
-
-  seedLog(userId: number, status = 'pending', minutesAgo = 0): DeliveryLogRow {
-    const row: DeliveryLogRow = {
-      log_id: this.nextLogId++,
-      user_id: userId,
-      telnyx_verification_id: 'vrf_seed',
-      channel: 'SMS',
-      status,
-      sent_at: new Date(Date.now() - minutesAgo * 60_000),
-    };
-    this.logs.push(row);
     return row;
   }
 
@@ -362,7 +338,6 @@ export class InMemoryPrisma {
       const index = this.users.findIndex((user) => user.user_id === args.where.user_id);
       if (index === -1) throw new Error('user not found');
       const [removed] = this.users.splice(index, 1);
-      this.logs = this.logs.filter((log) => log.user_id !== removed.user_id);
       this.telephonyTokenLogs = this.telephonyTokenLogs.filter(
         (log) => log.user_id !== removed.user_id,
       );
@@ -427,35 +402,6 @@ export class InMemoryPrisma {
       const matched = this.refreshTokens.filter((row) => matchesWhere(row, args.where));
       this.refreshTokens = this.refreshTokens.map((row) =>
         matchesWhere(row, args.where) ? { ...row, ...args.data } : row,
-      );
-      return { count: matched.length };
-    },
-  };
-
-  verificationDeliveryLog = {
-    create: async (args: { data: Record<string, unknown> }): Promise<DeliveryLogRow> => {
-      const row: DeliveryLogRow = {
-        log_id: this.nextLogId++,
-        user_id: args.data.user_id as number,
-        telnyx_verification_id: (args.data.telnyx_verification_id as string | null) ?? null,
-        channel: (args.data.channel as string) ?? 'SMS',
-        status: (args.data.status as string) ?? 'pending',
-        sent_at: new Date(),
-      };
-      this.logs.push(row);
-      return row;
-    },
-
-    count: async (args: { where: Record<string, unknown> }): Promise<number> =>
-      this.logs.filter((log) => matchesWhere(log, args.where)).length,
-
-    updateMany: async (args: {
-      where: Record<string, unknown>;
-      data: Record<string, unknown>;
-    }): Promise<{ count: number }> => {
-      const matched = this.logs.filter((log) => matchesWhere(log, args.where));
-      this.logs = this.logs.map((log) =>
-        matchesWhere(log, args.where) ? { ...log, ...args.data } : log,
       );
       return { count: matched.length };
     },

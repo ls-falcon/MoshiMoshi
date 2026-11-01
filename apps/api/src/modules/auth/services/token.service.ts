@@ -16,11 +16,11 @@ export const DEFAULT_ACCESS_TTL = '900s';
 export const DEFAULT_REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Why a session was created or renewed (Spec 002 RF-14). `verification` is the
- * first issuance after phone verification (Spec 001 RF-11), `sign_in` is a
- * password login, and `refresh` is a rotation.
+ * Why a session was created or renewed (Spec 002 RF-14). `registration` is the
+ * first issuance when the account is created, `sign_in` is a password login, and
+ * `refresh` is a rotation.
  */
-export type SessionIssuanceType = 'verification' | 'sign_in' | 'refresh';
+export type SessionIssuanceType = 'registration' | 'sign_in' | 'refresh';
 
 /**
  * The subset of Prisma needed to persist a refresh session. Accepting this

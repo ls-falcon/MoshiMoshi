@@ -143,7 +143,7 @@ describe('RegisterScreen', () => {
     });
   });
 
-  it('explains a duplicate email in Spanish and does not advance', async () => {
+  it('explains a duplicate account in Spanish and does not advance', async () => {
     registerAccountMock.mockResolvedValue({ statusCode: 201, data: null, message: 'ack' });
     const { onRegistered } = renderScreen();
 

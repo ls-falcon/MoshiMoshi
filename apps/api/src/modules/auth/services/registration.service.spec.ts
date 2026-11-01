@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import { TooManyRequestsException } from '../../../common/exceptions/too-many-requests.exception';
 import { RegistrationService } from './registration.service';
 import { PasswordHasherService } from './password-hasher.service';
-import { AuthService } from './auth.service';
+import { TokenService } from './token.service';
 import { VirtualNumberService } from '../../telephony/services/virtual-number.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { RegisterUserDto } from '../dto/register-user.dto';
@@ -122,11 +122,11 @@ function harness() {
   const virtualNumbers = {
     assignVirtualNumberToUser: jest.fn().mockResolvedValue('+18005550100'),
   };
-  const authService = {
-    issueSessionTokens: jest.fn().mockResolvedValue({
-      accessToken: 'access-token',
-      refreshToken: 'refresh-token',
-    }),
+  const tokenService = {
+    issueAccessToken: jest.fn().mockReturnValue('access-token'),
+    createRefreshToken: jest
+      .fn()
+      .mockResolvedValue({ token: 'refresh-token', expiresAt: new Date() }),
   };
 
   const limiter = { consume: jest.fn() };
@@ -134,18 +134,18 @@ function harness() {
   const service = new RegistrationService(
     prisma as unknown as PrismaService,
     passwordHasher as unknown as PasswordHasherService,
-    authService as unknown as AuthService,
+    tokenService as unknown as TokenService,
     virtualNumbers as unknown as VirtualNumberService,
     limiter as never,
   );
 
-  return { service, users, prisma, virtualNumbers, authService, passwordHasher, limiter };
+  return { service, users, prisma, virtualNumbers, tokenService, passwordHasher, limiter };
 }
 
 describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
   describe('single-step registration', () => {
-    it('creates the account, provisions the number, and issues tokens', async () => {
-      const { service, users, virtualNumbers, authService } = harness();
+    it('creates the account, provisions the number, and issues a persisted session', async () => {
+      const { service, users, virtualNumbers, tokenService } = harness();
 
       const result = await service.register(dto(), IP);
 
@@ -167,10 +167,13 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
         1,
         expect.anything(),
       );
-      expect(authService.issueSessionTokens).toHaveBeenCalledWith({
+      expect(tokenService.issueAccessToken).toHaveBeenCalledWith({
         user_id: 1,
         email: 'user@example.com',
       });
+      // The refresh token must exist in the database, or the first renewal after
+      // the access token expires is answered with a 401 (Spec 002 RF-5).
+      expect(tokenService.createRefreshToken).toHaveBeenCalledWith(1, 'registration');
     });
 
     it('marks the account verified immediately (the column is kept, always true)', async () => {
@@ -224,7 +227,7 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
     });
   });
 
-  describe('duplicate handling (RF-5 partially relaxed by decision)', () => {
+  describe('duplicate handling (RF-5: both credentials are generic)', () => {
     it('answers generically when the EMAIL is already registered', async () => {
       const { service, users, virtualNumbers } = harness();
       users.push(makeUser({ user_id: 9, email: 'taken@example.com' }));
@@ -234,8 +237,7 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
         IP,
       );
 
-      // Anti-enumeration is preserved for email: no tokens, no new user, no
-      // confirmation that the address exists.
+      // No tokens, no new user, no confirmation that the address exists.
       expect(result.statusCode).toBe(201);
       expect(result.data).toBeNull();
       expect(result.message).toBe(
@@ -245,19 +247,24 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
       expect(virtualNumbers.assignVirtualNumberToUser).not.toHaveBeenCalled();
     });
 
-    it('reports explicitly when the PHONE is already registered', async () => {
+    it('answers generically when the PHONE is already registered', async () => {
       const { service, users } = harness();
       users.push(makeUser({ user_id: 9, destination_personal_number: PHONE }));
 
-      await expect(
-        service.register(dto({ email: 'fresh@example.com' }), IP),
-      ).rejects.toThrow(/n[úu]mero.*ya est[áa] registrado/i);
+      const result = await service.register(dto({ email: 'fresh@example.com' }), IP);
+
+      // The same acknowledgement as a taken email: the response cannot be used
+      // to learn whether a number is registered.
+      expect(result.data).toBeNull();
+      expect(result.message).toBe(
+        'Si la información es válida, tu cuenta fue creada correctamente.',
+      );
+      expect(users).toHaveLength(1);
     });
 
     it('does not overwrite an existing account on a duplicate', async () => {
       const { service, users } = harness();
-      // A different phone, so only the email collides and this exercises the
-      // generic branch rather than the explicit phone conflict.
+      // A different phone, so only the email collides.
       users.push(makeUser({ user_id: 9, email: 'taken@example.com' }));
 
       await service.register(dto({ email: 'taken@example.com', telephoneNumber: '+51988888888' }), IP);
@@ -266,18 +273,17 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
       expect(users[0].user_id).toBe(9);
     });
 
-    it('reports the phone conflict when both email and phone collide', async () => {
+    it('answers generically when both email and phone collide', async () => {
       const { service, users } = harness();
       users.push(makeUser({ user_id: 9, email: 'taken@example.com' }));
 
-      // Both columns collide: the phone is the more useful answer, so it wins.
-      await expect(
-        service.register(dto({ email: 'taken@example.com' }), IP),
-      ).rejects.toThrow(/ya est[áa] registrado/i);
+      const result = await service.register(dto({ email: 'taken@example.com' }), IP);
+
+      expect(result.data).toBeNull();
       expect(users).toHaveLength(1);
     });
 
-    it('treats a racing insert of the same phone as the same explicit conflict', async () => {
+    it('treats a racing insert as the same generic acknowledgement', async () => {
       const { service, prisma } = harness();
       // Simulates a concurrent request winning the unique index between the
       // lookup above and the insert.
@@ -286,7 +292,12 @@ describe('RegistrationService (SMS verification removed 2026-10-05)', () => {
         Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }),
       );
 
-      await expect(service.register(dto(), IP)).rejects.toThrow(/ya est[áa] registrado/i);
+      const result = await service.register(dto(), IP);
+
+      expect(result.data).toBeNull();
+      expect(result.message).toBe(
+        'Si la información es válida, tu cuenta fue creada correctamente.',
+      );
     });
   });
 

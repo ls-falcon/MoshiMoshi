@@ -21,7 +21,8 @@ import { InMemoryPrisma } from '../support/in-memory-prisma';
  * domain rejections to 200/401/403/429.
  *
  * Only the two external boundaries are replaced: PostgreSQL by `InMemoryPrisma`
- * (now including a `refreshToken` delegate) and the Telnyx Verify API by a stub.
+ * (now including a `refreshToken` delegate). Registration no longer calls an
+ * external verification service, so there is nothing else to stub.
  * The passwords are real Argon2id hashes, computed with cheaper parameters so the
  * lockout progression stays fast; `argon2.verify` reads its parameters from the
  * encoded hash, so the verification path is genuine.

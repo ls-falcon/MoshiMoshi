@@ -20,11 +20,12 @@ export class AuthController {
   ) {}
 
   /**
-   * Registration is one request since 2026-10-05: it provisions the virtual
-   * number and returns the session, so there is no verification step to follow.
+   * Registration is one request: it provisions the virtual number and returns
+   * the session, with no verification step (Spec 001 as amended 2026-11-01).
    *
    * `data` is `null` on the generic acknowledgement, which is what an already
-   * registered *email* returns. A registered *phone* is reported as a 400 instead.
+   * registered email **or** telephone number returns. The two are deliberately
+   * indistinguishable (RF-5).
    *
    * The client IP is threaded through for the per-IP registration throttle.
    */
@@ -32,7 +33,7 @@ export class AuthController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Registra una cuenta y entrega la sesión inicial' })
   @ApiResponse({ status: 201, description: 'Cuenta creada y sesión emitida.' })
-  @ApiResponse({ status: 400, description: 'Ese número de teléfono ya está registrado.' })
+  @ApiResponse({ status: 400, description: 'Datos inválidos o sin números virtuales disponibles.' })
   @ApiResponse({ status: 429, description: 'Demasiados registros desde esta dirección.' })
   async register(
     @Body() dto: RegisterUserDto,

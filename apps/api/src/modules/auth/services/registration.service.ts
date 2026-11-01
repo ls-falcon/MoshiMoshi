@@ -7,8 +7,8 @@ import {
 } from '@nestjs/common';
 import type { ApiResponse } from '@moshimoshi/shared';
 
-import { AuthService } from './auth.service';
 import { PasswordHasherService } from './password-hasher.service';
+import { TokenService } from './token.service';
 import { RegisterUserDto } from '../dto/register-user.dto';
 import {
   VirtualNumberService,
@@ -21,49 +21,43 @@ import {
 } from './registration-rate-limiter.service';
 
 /**
- * Registration without SMS verification (changed 2026-10-05).
+ * Registration without SMS verification (decided 2026-10-05, spec amended
+ * 2026-11-01).
  *
  * Telnyx Verify billed roughly $0.24 per message, and every registration cost
  * one. The account is therefore completed in a single request: provision the
- * virtual number, mark the account verified, and issue the session tokens. The
- * `verify-phone` and `resend-code` endpoints are gone.
+ * virtual number, mark the account verified, and issue a persisted session. The
+ * `verify-phone` and `resend-code` endpoints are gone, and Spec 001 now describes
+ * this flow rather than the deleted one.
  *
  * ## What this costs, stated plainly
  *
  * Registration is now the **only** proof of identity, so an email or phone
  * number is no longer proven to belong to whoever supplied it. Anyone can
- * register somebody else's number and lock them out of claiming it. That is
+ * register somebody else's number and lock them out of claiming it. That is the
  * accepted trade-off for removing a per-message charge, and it is why
- * {@link RegistrationRateLimiterPort} now gates the endpoint: without it,
- * automated registration would drain the Telnyx number pool, since each
- * successful registration permanently claims one.
+ * {@link RegistrationRateLimiterPort} gates the endpoint: without it, automated
+ * registration would drain the Telnyx number pool, since each successful
+ * registration permanently claims one.
  *
- * ## Duplicate disclosure is deliberately split
+ * ## Duplicate disclosure is generic
  *
- * **Email stays generic.** Returning "that address is registered" would turn this
- * endpoint into an account-enumeration oracle, which is what Spec 001 RF-5 was
- * written to prevent. The caller gets an indistinguishable acknowledgement.
- *
- * **Phone numbers are reported explicitly.** The user physically needs the number
- * to receive the verification message this app sends, so silently discarding it is
- * indistinguishable from the account working. Phone-number enumeration is a much
- * smaller exposure than email enumeration, and this is a deliberate relaxation of
- * RF-5 rather than an oversight.
+ * Email and telephone collisions both answer with the same acknowledgement and
+ * no session. Returning "that address is registered" would turn this endpoint
+ * into an account-enumeration oracle, which is what Spec 001 RF-5 prevents; the
+ * same reasoning applies to a number, so the two cases are indistinguishable.
  *
  * `is_verified` is kept and always `true` after registration. Login, the
  * ephemeral-token gate, and telephony eligibility all still read it, so removing
  * the column would have been a much wider change for no behavioural gain.
  */
 
-/** Spoken to nobody in particular: identical for a new account and a taken email. */
+/** Identical for a new account and for any taken credential. */
 const ACKNOWLEDGEMENT =
   'Si la información es válida, tu cuenta fue creada correctamente.';
 
 /** Only ever returned on success, where the caller is already the owner. */
 const SUCCESS_MESSAGE = 'Tu cuenta fue creada correctamente.';
-
-const PHONE_TAKEN_MESSAGE =
-  'Ese número de teléfono ya está registrado. Inicia sesión si ya tienes una cuenta.';
 
 /** Bucket used when the client IP cannot be determined. */
 const UNKNOWN_IP = 'unknown';
@@ -99,7 +93,7 @@ export class RegistrationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwordHasher: PasswordHasherService,
-    private readonly authService: AuthService,
+    private readonly tokenService: TokenService,
     private readonly virtualNumberService: VirtualNumberService,
     @Inject(REGISTRATION_RATE_LIMITER)
     private readonly rateLimiter: RegistrationRateLimiterPort,
@@ -120,10 +114,8 @@ export class RegistrationService {
     });
 
     if (existing) {
-      if (existing.destination_personal_number === dto.telephoneNumber) {
-        throw new BadRequestException(PHONE_TAKEN_MESSAGE);
-      }
-      // Email collision: acknowledge without confirming anything.
+      // Email and telephone collisions answer identically (RF-5): the caller
+      // learns nothing about which credential is already taken.
       return { statusCode: 201, data: null, message: ACKNOWLEDGEMENT };
     }
 
@@ -146,9 +138,9 @@ export class RegistrationService {
     } catch (error) {
       if (this.isUniqueConstraintViolation(error)) {
         // A concurrent request claimed one of the unique columns between the
-        // lookup and this insert. Which one is unknowable here, so the safer of
-        // the two answers is used: the caller retries and learns the truth then.
-        throw new BadRequestException(PHONE_TAKEN_MESSAGE);
+        // lookup and this insert. Which one is unknowable here, so the caller
+        // gets the same acknowledgement as any other collision (RF-5).
+        return { statusCode: 201, data: null, message: ACKNOWLEDGEMENT };
       }
       throw error;
     }
@@ -170,16 +162,23 @@ export class RegistrationService {
       throw new BadRequestException(NO_VIRTUAL_NUMBER_AVAILABLE_MESSAGE);
     }
 
-    const tokens = await this.authService.issueSessionTokens({
+    const accessToken = this.tokenService.issueAccessToken({
       user_id: user.user_id,
       email: user.email,
     });
+    // The refresh token is persisted before it is returned, so the session the
+    // client stores can actually be rotated (Spec 002 RF-5). Signing one without
+    // a row, as the old flow did, made the first 401 after 15 minutes fatal.
+    const { token: refreshToken } = await this.tokenService.createRefreshToken(
+      user.user_id,
+      'registration',
+    );
 
     return {
       statusCode: 201,
       data: {
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
+        accessToken,
+        refreshToken,
         user: {
           userId: user.user_id,
           email: user.email,

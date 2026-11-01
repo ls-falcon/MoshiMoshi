@@ -1,11 +1,8 @@
 import {
   ForbiddenException,
   Injectable,
-  InternalServerErrorException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 import type { ApiResponse } from '@moshimoshi/shared';
 
 import { AccountLockoutService, lockoutMessage } from './account-lockout.service';
@@ -15,10 +12,6 @@ import { RefreshTokenDto } from '../dto/refresh-token.dto';
 import { SignInDto } from '../dto/sign-in.dto';
 import { TooManyRequestsException } from '../../../common/exceptions/too-many-requests.exception';
 import { PrismaService } from '../../../prisma/prisma.service';
-
-/** Default lifetimes from Spec 002 RF-1: 15 minutes and 7 days. */
-const DEFAULT_ACCESS_TTL = '900s';
-const DEFAULT_REFRESH_TTL = '604800s';
 
 /**
  * One message for every credential failure. A distinct "no such account" reply
@@ -77,19 +70,13 @@ export interface TokenSubject {
 }
 
 /**
- * Issues the initial session pair returned when a phone number is first verified.
- *
- * Scope note: Spec 002 RF-2 through RF-7 own refresh-token rotation, hash
- * storage, replay detection, and revocation. Those tables and that rotation loop
- * are deliberately not implemented here, so the refresh token issued below is
- * not yet persisted and cannot be redeemed. Only the first issuance is in scope
- * for Spec 001 RF-11.
+ * Sign-in, rotation and sign-out. Token creation itself belongs to
+ * {@link TokenService}; registration uses the same service directly, so the two
+ * entry points share one persistence path.
  */
 @Injectable()
 export class AuthService {
   constructor(
-    private readonly jwtService: JwtService,
-    private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
     private readonly passwordHasher: PasswordHasherService,
     private readonly tokenService: TokenService,
@@ -138,27 +125,6 @@ export class AuthService {
     }
 
     return { user_id: user.user_id, email: user.email };
-  }
-
-  async issueSessionTokens(user: TokenSubject): Promise<SessionTokens> {
-    const secret = this.configService.get<string>('JWT_SECRET');
-    if (!secret) {
-      // Never sign with an implicit or empty secret: an unset variable would
-      // otherwise produce tokens any party could forge.
-      throw new InternalServerErrorException('JWT_SECRET is not configured');
-    }
-
-    const accessToken = this.jwtService.sign(
-      { sub: user.user_id, email: user.email, tokenType: 'access' },
-      { secret, expiresIn: this.accessTtl },
-    );
-
-    const refreshToken = this.jwtService.sign(
-      { sub: user.user_id, email: user.email, tokenType: 'refresh' },
-      { secret, expiresIn: this.refreshTtl },
-    );
-
-    return { userId: user.user_id, accessToken, refreshToken };
   }
 
   /**
@@ -327,13 +293,5 @@ export class AuthService {
       where: { user_id: userId, revoked_at: null },
       data: { revoked_at: new Date() },
     });
-  }
-
-  private get accessTtl(): string {
-    return this.configService.get<string>('JWT_ACCESS_TTL') || DEFAULT_ACCESS_TTL;
-  }
-
-  private get refreshTtl(): string {
-    return this.configService.get<string>('JWT_REFRESH_TTL') || DEFAULT_REFRESH_TTL;
   }
 }

@@ -42,8 +42,8 @@ export interface RegisterScreenProps {
 type Field = 'email' | 'firstName' | 'lastName' | 'password' | 'telephoneNumber';
 
 const SUBMIT_FALLBACK = 'No pudimos completar el registro. Inténtalo de nuevo.';
-const DUPLICATE_EMAIL_MESSAGE =
-  'Ese correo ya está registrado. Si ya tienes una cuenta, inicia sesión.';
+const DUPLICATE_ACCOUNT_MESSAGE =
+  'Ese correo o número ya está registrado. Si ya tienes una cuenta, inicia sesión.';
 
 export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreenProps) {
   const insets = useSafeAreaInsets();
@@ -100,7 +100,7 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
       const response = await registerAccount(result.payload);
 
       if (response.data === null) {
-        setSubmitError(DUPLICATE_EMAIL_MESSAGE);
+        setSubmitError(DUPLICATE_ACCOUNT_MESSAGE);
         return;
       }
 

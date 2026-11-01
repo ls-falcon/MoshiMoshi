@@ -44,7 +44,6 @@ root `.env` is only read by `docker compose`.
 | `DATABASE_URL` | yes | Your local PostgreSQL. Already working. | e.g. `postgresql://postgres:postgres@localhost:5432/moshimoshi?schema=public` |
 | `TELNYX_API_KEY` | **yes, for telephony** | Mission Control → **API Keys** → Create API Key | Server-side only (AGENTS.md 2.4). Every Call Control command uses it. |
 | `TELNYX_PUBLIC_KEY` | **yes, for any webhook** | Mission Control → shown beside your API keys, as the webhook-signing public key | Base64 of a raw 32-byte **Ed25519** key. `TelnyxWebhookGuard` fails closed without it — every webhook returns 401. **Highest-value var to get right.** |
-| `TELNYX_VERIFY_PROFILE_ID` | yes, for SMS registration | Mission Control → **Messaging → Verify** → your profile | Spec 001 SMS code delivery. |
 | `TELNYX_CONNECTION_ID` | yes, for media streaming | Mission Control → **Voice → Connections** | Your Call Control application's connection. Drives `streaming_start`. |
 | `WEBRTC_CONNECTION_ID` | **does not exist** | — | **Removed. It was invented in Spec 008 on a wrong assumption.** Telnyx bridges two *existing* legs; the user's WebRTC leg id is runtime state reported by the mobile device, never configuration. Nothing to fetch in the portal. |
 | `MEDIA_STREAM_URL` | yes, for media streaming | **You construct it.** Must be a **public** `wss://` URL | The address Telnyx pushes audio to. Set it to your tunnel URL (Part C), not `ws://localhost`. |
@@ -167,9 +166,9 @@ curl -X POST http://localhost:8080/auth/register \
   -d '{"email":"you@example.com","password":"correct horse battery","countryCode":"PE","telephoneNumber":"999999999"}'
 ```
 
-This calls Telnyx Verify, so it needs `TELNYX_API_KEY` and
-`TELNYX_VERIFY_PROFILE_ID`. Without them you will get a graceful Spanish failure
-(the API answers 201 regardless, by design — anti-enumeration).
+Registration creates the account and assigns a number from the local inventory; it
+does not call Telnyx, so no Telnyx credential is needed for this request. The response
+is `201` with the session and the assigned number.
 
 ---
 
@@ -224,7 +223,7 @@ Notes:
 
 | Flow | Needs Telnyx? |
 |---|---|
-| Register + verify (screeners) | **Yes** |
+| Register | No — it claims a number from the local pool |
 | Sign in | No — but the account must exist first |
 | View call history | No |
 | Manage blocked prefixes | No — add, list, delete all work offline |
