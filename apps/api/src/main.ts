@@ -22,7 +22,20 @@ async function bootstrap(): Promise<void> {
   // Bind to 0.0.0.0, not localhost: a physical phone on the same WiFi reaches
   // this machine over the LAN address, and a loopback-only bind is unreachable
   // from the device. Behind the AWS ALB this stays required too.
-  await app.listen(port, '0.0.0.0');
+  const server = await app.listen(port, '0.0.0.0');
+
+  // Outlive the ALB's idle timeout (120 s, see docs/awsdeploy-console.md Part 9).
+  //
+  // The ALB pools connections to the target and reuses them. Node closes an idle
+  // socket after 5 s by default, while the ALB still considers it usable, so a
+  // request the ALB sends on a socket Node has just closed comes back as an
+  // intermittent 502 on a perfectly healthy API. Closing *after* the load
+  // balancer makes the ALB retire the connection first and removes the race,
+  // which is the ordering AWS recommends: the application idle timeout must be
+  // larger than the load balancer's. Raising the ALB value above 130 s means
+  // raising these two as well.
+  server.keepAliveTimeout = 130_000;
+  server.headersTimeout = 131_000;
 
   const logger = new Logger('Bootstrap');
   logger.log(`MoshiMoshi API listening on http://0.0.0.0:${port}`);

@@ -27,6 +27,28 @@ const WORKFLOW_DIR = join(process.cwd(), '.github', 'workflows');
  */
 const ADVISORY_KINDS = new Set(['shellcheck']);
 
+/**
+ * `vars` is a real GitHub Actions context (repository and environment variables),
+ * but the bundled actionlint build is v1.6.22 and predates it, so any use of
+ * `vars.AWS_REGION` is reported as `undefined variable "vars"`.
+ *
+ * The alternative would be to store the region and the instance id as secrets or
+ * to hardcode them in the workflow, and both are worse than a documented
+ * false positive: one misuses a masking feature for non-secret configuration, the
+ * other puts infrastructure identifiers in the repository. Remove this exemption
+ * when the linter is upgraded past the version that knows `vars`.
+ */
+const KNOWN_FALSE_POSITIVES = [
+  { kind: 'expression', messagePrefix: 'undefined variable "vars"' },
+];
+
+function isKnownFalsePositive(finding) {
+  const message = finding.message ?? '';
+  return KNOWN_FALSE_POSITIVES.some(
+    (known) => finding.kind === known.kind && message.startsWith(known.messagePrefix),
+  );
+}
+
 async function main() {
   let files;
   try {
@@ -57,6 +79,12 @@ async function main() {
     for (const finding of findings) {
       if (ADVISORY_KINDS.has(finding.kind)) {
         console.log(`[warn] ${finding.file}:${finding.line}:${finding.column} ${finding.message}`);
+        continue;
+      }
+      if (isKnownFalsePositive(finding)) {
+        console.log(
+          `[warn] ${finding.file}:${finding.line}:${finding.column} ${finding.message.split('.')[0]} (known false positive: bundled actionlint predates the \`vars\` context)`,
+        );
         continue;
       }
       failed = true;
