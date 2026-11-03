@@ -256,8 +256,22 @@ describe('Spec 007 prefix blocking (e2e)', () => {
       expect(list.body.data).toEqual([]);
     });
 
-    it('returns 404 for an unknown rule (RF-14)', async () => {
-      const response = await api().delete(`${PREFIXES}/9999`).set(authed());
+    it('re-registers a deleted rule by reactivating it (RF-14)', async () => {
+      const created = await addPrefix('PE', '14');
+      const prefixId = created.body.data.prefix.prefixId;
+      await api().delete(`${PREFIXES}/${prefixId}`).set(authed());
+
+      const again = await addPrefix('PE', '14');
+
+      // The row was deactivated, not deleted, so it still occupies the unique
+      // (user, country, prefix) slot; re-adding must reactivate it.
+      expect(again.status).toBe(201);
+      expect(again.body.data.prefix.prefixId).toBe(prefixId);
+      const list = await api().get(PREFIXES).set(authed());
+      expect(list.body.data).toHaveLength(1);
+    });
+
+    it('returns 404 for an unknown rule (RF-14)', async () => {      const response = await api().delete(`${PREFIXES}/9999`).set(authed());
 
       expect(response.status).toBe(404);
       expect(response.body.message).toMatch(/no encontrad[oa]/i);

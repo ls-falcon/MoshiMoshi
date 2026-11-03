@@ -92,13 +92,25 @@ export class BlockedPrefixService {
         });
       }
 
-      const created = await tx.blockedPrefix.create({
-        data: {
+      // `upsert` on the natural key, not `create`: deleting a rule only sets
+      // `is_active = false`, so the row still occupies the unique
+      // `(user_id, country_code, prefix)` slot. Re-adding it must reactivate that
+      // row; a plain insert would fail with P2002 (Spec 007 RF-14).
+      const created = await tx.blockedPrefix.upsert({
+        where: {
+          user_id_country_code_prefix: {
+            user_id: userId,
+            country_code: validated.countryCode,
+            prefix: validated.prefix,
+          },
+        },
+        create: {
           user_id: userId,
           country_code: validated.countryCode,
           prefix: validated.prefix,
           is_active: true,
         },
+        update: { is_active: true },
       });
 
       return {

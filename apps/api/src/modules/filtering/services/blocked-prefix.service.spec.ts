@@ -35,6 +35,43 @@ function harness() {
       rows.push(row);
       return row;
     }),
+    upsert: jest.fn(
+      async (args: {
+        where: {
+          user_id_country_code_prefix: {
+            user_id: number;
+            country_code: string;
+            prefix: string;
+          };
+        };
+        create: Record<string, unknown>;
+        update: Record<string, unknown>;
+      }) => {
+        const key = args.where.user_id_country_code_prefix;
+        const existing = rows.find(
+          (row) =>
+            row.user_id === key.user_id &&
+            row.country_code === key.country_code &&
+            row.prefix === key.prefix,
+        );
+        if (existing) {
+          Object.assign(existing, args.update);
+          return existing;
+        }
+
+        const row: PrefixRow = {
+          prefix_id: nextId++,
+          user_id: args.create.user_id as number,
+          country_code: args.create.country_code as string,
+          prefix: args.create.prefix as string,
+          is_default: (args.create.is_default as boolean) ?? false,
+          is_active: (args.create.is_active as boolean) ?? true,
+          created_at: new Date(),
+        };
+        rows.push(row);
+        return row;
+      },
+    ),
     updateMany: jest.fn(async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
       // Supports the two shapes this service uses: plain equality and `in`.
       const matches = (row: PrefixRow, key: string, value: unknown): boolean => {
@@ -57,6 +94,7 @@ function harness() {
     blockedPrefix: {
       findMany: jest.Mock;
       create: jest.Mock;
+      upsert: jest.Mock;
       updateMany: jest.Mock;
     };
     $transaction: jest.Mock;
@@ -108,6 +146,33 @@ describe('BlockedPrefixService (Spec 007 RF-1, RF-6, RF-7, RF-8, RF-14)', () => 
 
       await expect(service.addPrefix(USER, 'PE', '14')).rejects.toThrow(/ya est[aá]/i);
       expect(rows).toHaveLength(1);
+    });
+
+    it('reactivates a previously deleted prefix instead of failing on the unique key (RF-14)', async () => {
+      const { service, rows } = harness();
+      const first = await service.addPrefix(USER, 'PE', '14');
+      await service.deletePrefix(USER, first.prefix.prefixId);
+
+      const again = await service.addPrefix(USER, 'PE', '14');
+
+      // Same row, re-activated: deleting only set is_active = false, so the
+      // unique (user, country, prefix) slot was still occupied.
+      expect(again.prefix.prefixId).toBe(first.prefix.prefixId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].is_active).toBe(true);
+      expect(await service.listPrefixes(USER)).toHaveLength(1);
+    });
+
+    it('reactivates a subsumed prefix once its broader rule is deleted (RF-14)', async () => {
+      const { service, rows } = harness();
+      await service.addPrefix(USER, 'PE', '14');
+      const broad = await service.addPrefix(USER, 'PE', '1');
+      await service.deletePrefix(USER, broad.prefix.prefixId);
+
+      await service.addPrefix(USER, 'PE', '14');
+
+      expect(rows).toHaveLength(2);
+      expect((await service.listPrefixes(USER)).map((entry) => entry.prefix)).toEqual(['14']);
     });
 
     it('rejects a narrower prefix already covered by a shorter one (RF-7)', async () => {

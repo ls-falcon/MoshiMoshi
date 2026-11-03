@@ -456,6 +456,40 @@ export class InMemoryPrisma {
       row.created_at = new Date();
       return row;
     }),
+    upsert: jest.fn(
+      async (args: {
+        where: {
+          user_id_country_code_prefix: {
+            user_id: number;
+            country_code: string;
+            prefix: string;
+          };
+        };
+        create: Record<string, unknown>;
+        update: Record<string, unknown>;
+      }) => {
+        const key = args.where.user_id_country_code_prefix;
+        const existing = this.pool.find(
+          (row) =>
+            row.user_id === key.user_id &&
+            row.country_code === key.country_code &&
+            row.prefix === key.prefix,
+        );
+        if (existing) {
+          existing.is_active = (args.update.is_active as boolean) ?? existing.is_active;
+          return existing;
+        }
+
+        const row = this.addPoolNumber(String(args.create.prefix));
+        row.user_id = Number(args.create.user_id);
+        row.country_code = String(args.create.country_code);
+        row.prefix = String(args.create.prefix);
+        row.is_active = true;
+        row.is_default = (args.create.is_default as boolean) ?? false;
+        row.created_at = new Date();
+        return row;
+      },
+    ),
     updateMany: jest.fn(
       async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
         const matches = (row: VirtualNumberRow): boolean =>
