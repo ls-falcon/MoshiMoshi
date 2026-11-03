@@ -21,8 +21,8 @@ describe('answer-offer contract (Spec 009 RF-10, RF-24, RF-25; Spec 019 RF-2)', 
     expect(Object.isFrozen(ANSWER_ACTION_LABELS)).toBe(true);
   });
 
-  it('fixes the deadline at 15 seconds (RF-8, RF-24)', () => {
-    expect(ANSWER_OFFER_DEADLINE_MS).toBe(15_000);
+  it('fixes the deadline at 20 seconds (RF-8, RF-24)', () => {
+    expect(ANSWER_OFFER_DEADLINE_MS).toBe(20_000);
   });
 
   it('carries the offer window and state the two platforms agree on', () => {
@@ -38,7 +38,7 @@ describe('answer-offer contract (Spec 009 RF-10, RF-24, RF-25; Spec 019 RF-2)', 
       state,
     };
 
-    expect(offer.deadlineAt).toBe('2026-01-01T00:00:15.000Z');
+    expect(offer.deadlineAt).toBe('2026-01-01T00:00:20.000Z');
     expect(offer.state).toBe('offered');
   });
 });

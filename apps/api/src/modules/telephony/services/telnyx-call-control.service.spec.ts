@@ -68,8 +68,8 @@ describe('TelnyxCallControlService answer (Spec 006)', () => {
         rtp_timeout: DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS,
       },
     });
-    expect(DEEPFAKE_DETECTION_TIMEOUT_SECONDS).toBe(15);
-    expect(DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS).toBe(30);
+    expect(DEEPFAKE_DETECTION_TIMEOUT_SECONDS).toBe(45);
+    expect(DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS).toBe(60);
   });
 
   it('retries without the option when the carrier rejects it (RF-8)', async () => {
@@ -84,5 +84,34 @@ describe('TelnyxCallControlService answer (Spec 006)', () => {
     expect(calls).toHaveLength(2);
     expect(calls[0].body).toHaveProperty('deepfake_detection');
     expect(calls[1].body).toEqual({});
+  });
+});
+
+/**
+ * Spec 019 RF-5: the mailbox greeting says "deja tu mensaje después del tono", so
+ * the recording command must ask the carrier for that tone. It was sent as
+ * `play_beep: false`, which left the prompt promising a sound that never played.
+ */
+describe('TelnyxCallControlService startRecording (Spec 019 RF-5)', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('asks the carrier for the beep the greeting promises', async () => {
+    const { service, calls } = harness();
+
+    await expect(service.startRecording(CALL_ID)).resolves.toBe(true);
+
+    expect(calls[0].url).toContain(`/${encodeURIComponent(CALL_ID)}/actions/record_start`);
+    expect(calls[0].body).toEqual({
+      format: 'mp3',
+      channels: 'single',
+      play_beep: true,
+      max_length: 120,
+      recording_track: 'inbound',
+    });
   });
 });

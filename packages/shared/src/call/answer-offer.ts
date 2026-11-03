@@ -46,9 +46,9 @@ export const ANSWER_ACTION_LABELS: Readonly<Record<AnswerAction, string>> = Obje
  * Exported rather than inlined so a test and the mobile copy cannot drift from
  * the backend's timer.
  */
-export const ANSWER_OFFER_DEADLINE_MS = 15_000;
+export const ANSWER_OFFER_DEADLINE_MS = 20_000;
 
-/** One offered call within its 15-second decision window. */
+/** One offered call within its 20-second decision window. */
 export interface AnswerOffer {
   callControlId: string;
   userId: number;
@@ -56,8 +56,7 @@ export interface AnswerOffer {
   originNumber: string;
   /** ISO instant the offer was created (which is when the push is dispatched). */
   offeredAt: string;
-  /** ISO instant the offer expires; `offeredAt + ANSWER_OFFER_DEADLINE_MS`. */
-  deadlineAt: string;
+  /** ISO instant the offer expires; `offeredAt + ANSWER_OFFER_DEADLINE_MS`. */  deadlineAt: string;
   state: AnswerOfferState;
   /** Caller identity/risk shown on the screening surface (Spec 016). */
   callerIdentity?: CallerIdentity;

@@ -37,6 +37,7 @@ function harness(profileName = 'Ana Torres') {
   };
   const answerOffer = {
     beginScreening: jest.fn().mockResolvedValue(undefined),
+    extendOffer: jest.fn().mockReturnValue(new Date('2026-01-01T00:00:20.000Z')),
   };
   const updates = {
     emitScreeningUpdate: jest.fn().mockResolvedValue(true),
@@ -95,7 +96,10 @@ describe('AssistantScreeningService (Spec 018)', () => {
     await service.start(CALL_ID, USER_ID, 3);
 
     expect(callControl.startTranscription).toHaveBeenCalledWith(CALL_ID);
-    expect(callControl.speak).toHaveBeenCalledWith(CALL_ID, expect.stringContaining('nombre y apellido'));
+    expect(callControl.speak).toHaveBeenCalledWith(
+      CALL_ID,
+      expect.stringContaining('a quién quieres contactar'),
+    );
   });
 
   it('compares the name, always notifies, and asks the reason', async () => {
@@ -146,8 +150,25 @@ describe('AssistantScreeningService (Spec 018)', () => {
     );
   });
 
-  it('broadcasts reason fragments to the decision screen', async () => {
+  it('drops a prompt echo while keeping the caller name', async () => {
     const { service, updates } = harness();
+
+    await service.start(CALL_ID, USER_ID, 3);
+    await service.handleSpeakEnded(CALL_ID);
+
+    await service.handleTranscription(CALL_ID, 'Hola', false);
+    await service.handleTranscription(CALL_ID, 'ana torres', false);
+
+    expect(updates.emitScreeningUpdate).toHaveBeenLastCalledWith(
+      USER_ID,
+      expect.objectContaining({
+        fragments: [expect.objectContaining({ text: 'ana torres' })],
+      }),
+    );
+  });
+
+  it('broadcasts reason fragments to the decision screen and restarts the offer window', async () => {
+    const { service, updates, answerOffer } = harness();
 
     await service.start(CALL_ID, USER_ID, 3);
     await service.handleSpeakEnded(CALL_ID);
@@ -156,15 +177,39 @@ describe('AssistantScreeningService (Spec 018)', () => {
     await service.handleSpeakEnded(CALL_ID);
     await service.handleTranscription(CALL_ID, 'llamo por la factura', false);
 
+    expect(answerOffer.extendOffer).toHaveBeenCalledWith(CALL_ID);
     expect(updates.emitScreeningUpdate).toHaveBeenLastCalledWith(
       USER_ID,
       expect.objectContaining({
         type: 'screening_transcript',
         nameMatch: 'MATCH',
+        deadlineAtMs: new Date('2026-01-01T00:00:20.000Z').getTime(),
         fragments: expect.arrayContaining([
           expect.objectContaining({ text: 'llamo por la factura' }),
         ]),
       }),
+    );
+  });
+
+  it('drops the reason-prompt echo but keeps a sentence that contains it', async () => {
+    const { service, updates } = harness();
+
+    await service.start(CALL_ID, USER_ID, 3);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleTranscription(CALL_ID, 'ana torres', false);
+    await jest.advanceTimersByTimeAsync(SILENCE_WINDOW_MS + 10);
+    await service.handleSpeakEnded(CALL_ID);
+
+    await service.handleTranscription(CALL_ID, 'Gracias', false);
+    await service.handleTranscription(CALL_ID, 'Gracias, llamo por la factura', false);
+
+    const calls = (updates.emitScreeningUpdate as jest.Mock).mock.calls;
+    const payload = calls[calls.length - 1][1] as {
+      fragments: { text: string }[];
+    };
+    expect(payload.fragments.map((fragment) => fragment.text)).not.toContain('Gracias');
+    expect(payload.fragments.map((fragment) => fragment.text)).toContain(
+      'Gracias, llamo por la factura',
     );
   });
 

@@ -222,6 +222,13 @@ export class AssistantScreeningService {
 
     if (session.phase === 'awaiting_reason_speech') {
       session.phase = 'reason';
+      // Spec 009 RF-8: the original window was partly spent on the reason prompt.
+      // Restart it so the user still gets the full decision time, and tell the
+      // device about the new instant.
+      const deadline = this.answerOffer.extendOffer(callControlId);
+      if (deadline) {
+        await this.broadcast(callControlId, session, deadline.getTime());
+      }
       // BUSY withholds the offer, so the mailbox needs a window after the reason
       // prompt. Every other profile already has an offer on the screen and the
       // offer deadline owns the wait; arming silence here would hang up a call
@@ -292,10 +299,26 @@ export class AssistantScreeningService {
       return;
     }
 
+    // The carrier transcribes the call, not a chosen leg, and the webhook carries
+    // no speaker label. A final segment buffered while the assistant was speaking
+    // can therefore arrive after `call.speak.ended` and look like the caller. Drop
+    // it when the whole fragment is a piece of the prompt we just spoke; a real
+    // answer that merely contains the word ("Gracias, llamo por...") is kept.
+    const spoken = normalizeSpokenName(text);
+    const prompt = normalizeSpokenName(session.promptText);
+    if (spoken.length > 0 && prompt.includes(spoken)) {
+      this.logger.debug(
+        `Dropped assistant echo for ${callControlId}: "${text.trim()}"`,
+      );
+      return;
+    }
+
     this.logger.log(
       `Transcription for ${callControlId} (phase ${session.phase}): ${text}`,
     );
 
+    const firstReasonFragment =
+      session.phase === 'reason' && session.reasonText.length === 0;
     if (session.phase === 'name') {
       session.nameText = `${session.nameText} ${text}`.trim();
     } else {
@@ -304,7 +327,11 @@ export class AssistantScreeningService {
 
     const fragment: ScreeningTranscriptFragment = { text: text.trim(), sequence: session.sequence++ };
     session.fragments.push(fragment);
-    await this.broadcast(callControlId, session);
+    // Spec 009 RF-8: the caller has started giving the reason, so restart the
+    // decision window from here. Without this the user is deciding against the
+    // seconds already spent listening to the assistant.
+    const deadline = firstReasonFragment ? this.answerOffer.extendOffer(callControlId) : null;
+    await this.broadcast(callControlId, session, deadline?.getTime());
     this.schedulePersist(session);
 
     this.clearAnswerTimer(session);
@@ -460,6 +487,23 @@ export class AssistantScreeningService {
   }
 
   /**
+   * Spec 005 RF-4: whether this call has produced any speech yet. Used by the
+   * deepfake handler so a vendor `silence_timeout` cannot cut off a caller whose
+   * words we already transcribed.
+   */
+  hasSpeech(callControlId: string): boolean {
+    const session = this.sessions.get(callControlId);
+    if (!session) {
+      return false;
+    }
+    return (
+      session.nameText.trim().length > 0 ||
+      session.reasonText.trim().length > 0 ||
+      session.fragments.length > 0
+    );
+  }
+
+  /**
    * Releases the assistant without writing a verdict. Used when another stage
    * takes the call over (the mailbox, or the user answering), so its timers stop
    * without the call being labelled abandoned.
@@ -477,12 +521,14 @@ export class AssistantScreeningService {
   private async broadcast(
     callControlId: string,
     session: ScreeningSession,
+    deadlineAtMs?: number,
   ): Promise<void> {
     const payload: ScreeningUpdatePayload = {
       type: SCREENING_TRANSCRIPT_TYPE,
       callControlId,
       nameMatch: session.nameMatch,
       fragments: [...session.fragments],
+      ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
     };
     try {
       await this.updates.emitScreeningUpdate(session.userId, payload);

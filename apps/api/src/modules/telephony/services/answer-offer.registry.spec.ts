@@ -25,7 +25,7 @@ describe('AnswerOfferRegistry (Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15)', () =
   });
 
   describe('offer creation (RF-10, RF-13)', () => {
-    it('creates an offer in the offered state with a 15-second window', () => {
+    it('creates an offer in the offered state with a 20-second window', () => {
       const offeredAt = new Date('2026-01-01T00:00:00.000Z');
 
       const offer = registry.create(input(CALL_A, { offeredAt }));
@@ -88,7 +88,7 @@ describe('AnswerOfferRegistry (Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15)', () =
     });
   });
 
-  describe('15-second deadline (RF-8, RF-24)', () => {
+  describe('20-second deadline (RF-8, RF-24)', () => {
     beforeEach(() => {
       jest.useFakeTimers();
       jest.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
@@ -98,7 +98,7 @@ describe('AnswerOfferRegistry (Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15)', () =
       jest.useRealTimers();
     });
 
-    it('does not expire before 15 seconds and does expire at exactly 15 seconds', () => {
+    it('does not expire before 20 seconds and does expire at exactly 20 seconds', () => {
       registry.create(input(CALL_A));
 
       jest.advanceTimersByTime(ANSWER_OFFER_DEADLINE_MS - 1);
@@ -108,8 +108,27 @@ describe('AnswerOfferRegistry (Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15)', () =
       expect(registry.get(CALL_A)?.state).toBe('expired');
     });
 
-    it('emits the expiry event so the exit actions can run', () => {
-      const seen: string[] = [];
+    it('restarts an open offer from the moment the reason prompt ends', () => {
+      registry.create(input(CALL_A));
+      jest.advanceTimersByTime(15_000);
+
+      const extended = registry.extend(CALL_A);
+
+      expect(extended?.deadlineAt).toBe('2026-01-01T00:00:35.000Z');
+      jest.advanceTimersByTime(ANSWER_OFFER_DEADLINE_MS - 1);
+      expect(registry.get(CALL_A)?.state).toBe('offered');
+      jest.advanceTimersByTime(1);
+      expect(registry.get(CALL_A)?.state).toBe('expired');
+    });
+
+    it('refuses to extend an offer the user already settled', () => {
+      registry.create(input(CALL_A));
+      registry.settle(CALL_A, 'declined');
+
+      expect(registry.extend(CALL_A)).toBeNull();
+    });
+
+    it('emits the expiry event so the exit actions can run', () => {      const seen: string[] = [];
       registry.on(ANSWER_OFFER_EXPIRED_EVENT, (offer) => seen.push(offer.callControlId));
 
       registry.create(input(CALL_A));

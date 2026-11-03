@@ -53,7 +53,7 @@ export interface ScreeningHandoffPort {
  *     dialling the user's own WebRTC identity and bridging after the device
  *     answers (RF-5, Spec 014 backend-dialled device leg).
  *
- * The new part is the lifecycle in `AnswerOfferRegistry`: offered for 15 seconds,
+ * The new part is the lifecycle in `AnswerOfferRegistry`: offered for 20 seconds,
  * then answered, declined, expired or withdrawn exactly once. Every exit path
  * stops the hold tone and records an outcome, and no path may overwrite an
  * earlier terminal verdict (RF-7, RF-14).
@@ -159,7 +159,7 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     });
 
     // RF-9, RF-16: neither channel reached the user, so the call cannot be
-    // offered. Conclude it now rather than holding the caller for 15 seconds.
+    // offered. Conclude it now rather than holding the caller for 20 seconds.
     if (!signalled && !pushed) {
       await this.withdrawUndelivered(handoff.callControlId);
       return;
@@ -168,6 +168,16 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     this.logger.log(
       `Offered ${handoff.callControlId} to user ${handoff.userId} until ${offer.deadlineAt}.`,
     );
+  }
+
+  /**
+   * Spec 009 RF-8, RF-24 / Spec 018: the assistant spent part of the window on the
+   * reason prompt. Restart it and return the new instant so the device can re-arm
+   * its dismissal timer. Null when the offer is no longer open.
+   */
+  extendOffer(callControlId: string): Date | null {
+    const offer = this.registry.extend(callControlId);
+    return offer ? new Date(offer.deadlineAt) : null;
   }
 
   /**
@@ -323,7 +333,7 @@ export class AnswerOfferService implements ScreeningHandoffPort {
   }
 
   /**
-   * RF-8, RF-24, Spec 019 RF-4: the 15-second window elapsed with no decision.
+   * RF-8, RF-24, Spec 019 RF-4: the 20-second window elapsed with no decision.
    *
    * The caller is not dropped into silence and not hung up: the call is handed to
    * the mailbox, which plays the greeting, records and transcribes. The verdict is
@@ -346,6 +356,10 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     const call = await this.findCall(callControlId);
     if (call) {
       await this.recordOutcome(callControlId, FORWARDED_VOICEMAIL_STATUS, { endCall: false });
+      // The assistant's transcription is still running at this point. Stopping it
+      // before the mailbox starts is what lets the mailbox open its own stream;
+      // Telnyx rejects a second `transcription_start` on the same call (HTTP 422).
+      await this.callControl.stopTranscription(callControlId).catch(() => undefined);
       await this.voicemail?.start(callControlId, offer.userId, call.call_id);
       this.logger.log(`Offer for ${callControlId} expired; caller handed to voicemail.`);
       return;

@@ -115,6 +115,7 @@ interface TelnyxCallControlEnvelope {
       };
       recording_id?: unknown;
       recording_urls?: unknown;
+      public_recording_urls?: unknown;
       duration_millis?: unknown;
       /// Spec 006: `call.deepfake_detection.result` / `.error`.
       result?: unknown;
@@ -168,6 +169,7 @@ export class CallEventParserService {
       recording: this.parseRecording(
         payload.recording_id,
         payload.recording_urls,
+        payload.public_recording_urls,
         payload.duration_millis,
       ),
       deepfake: this.parseDeepfake(
@@ -212,21 +214,16 @@ export class CallEventParserService {
   private parseRecording(
     rawId: unknown,
     rawUrls: unknown,
+    rawPublicUrls: unknown,
     rawDuration: unknown,
   ): ParsedRecording | undefined {
-    if (rawId === undefined && rawUrls === undefined) {
+    if (rawId === undefined && rawUrls === undefined && rawPublicUrls === undefined) {
       return undefined;
     }
-    let recordingUrl: string | null = null;
-    if (typeof rawUrls === 'string') {
-      recordingUrl = rawUrls;
-    } else if (rawUrls && typeof rawUrls === 'object') {
-      const urls = rawUrls as Record<string, unknown>;
-      const first = urls.mp3 ?? urls.wav ?? Object.values(urls)[0];
-      if (typeof first === 'string') {
-        recordingUrl = first;
-      }
-    }
+    // `public_recording_urls` is the HTTP copy; `recording_urls` can point at a
+    // private bucket (`s3://`, `gs://`) that the device cannot fetch.
+    const recordingUrl =
+      this.pickRecordingUrl(rawPublicUrls) ?? this.pickRecordingUrl(rawUrls);
     const durationSeconds =
       typeof rawDuration === 'number' && rawDuration > 0
         ? Math.round(rawDuration / 1000)
@@ -236,6 +233,25 @@ export class CallEventParserService {
       recordingUrl,
       durationSeconds,
     };
+  }
+
+  private pickRecordingUrl(raw: unknown): string | null {
+    if (typeof raw === 'string') {
+      return raw.startsWith('http://') || raw.startsWith('https://') ? raw : null;
+    }
+    if (raw && typeof raw === 'object') {
+      const urls = raw as Record<string, unknown>;
+      const candidates = [urls.mp3, urls.wav, ...Object.values(urls)];
+      for (const candidate of candidates) {
+        if (
+          typeof candidate === 'string' &&
+          (candidate.startsWith('http://') || candidate.startsWith('https://'))
+        ) {
+          return candidate;
+        }
+      }
+    }
+    return null;
   }
 
   private parseTranscription(

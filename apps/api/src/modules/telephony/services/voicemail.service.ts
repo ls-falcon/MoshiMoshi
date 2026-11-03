@@ -81,10 +81,15 @@ export class VoicemailService {
       return;
     }
 
+    // The caller may already have told the assistant why they called. Carry that
+    // transcript into the mailbox message so the user does not receive only the
+    // confused seconds after the greeting.
+    const screeningTranscript = await this.readScreeningTranscript(callId);
+
     const session: MailboxSession = {
       userId,
       callId,
-      transcript: '',
+      transcript: screeningTranscript,
       recordingId: null,
       recordingUrl: null,
       durationSeconds: 0,
@@ -148,10 +153,35 @@ export class VoicemailService {
 
   async handleTranscription(callControlId: string, text: string): Promise<void> {
     const session = this.sessions.get(callControlId);
-    if (!session || text.trim().length === 0) {
+    const fragment = text.trim();
+    if (!session || fragment.length === 0) {
       return;
     }
-    session.transcript = `${session.transcript} ${text}`.trim();
+    // A buffered fragment from the assistant stream can arrive after the mailbox
+    // starts; do not append a sentence the seeded transcript already ends with.
+    if (session.transcript.endsWith(fragment)) {
+      return;
+    }
+    session.transcript = `${session.transcript} ${fragment}`.trim();
+  }
+
+  /**
+   * Spec 018/019: the reason the caller gave the assistant before the handoff.
+   * Best effort: a failed read leaves the mailbox transcript as the recorded part.
+   */
+  private async readScreeningTranscript(callId: number): Promise<string> {
+    try {
+      const screening = await this.prisma.screening.findUnique({
+        where: { call_id: callId },
+        select: { full_transcript: true },
+      });
+      return (screening?.full_transcript ?? '').trim();
+    } catch (error) {
+      this.logger.warn(
+        `Could not read the screening transcript for call ${callId}: ${(error as Error).message}`,
+      );
+      return '';
+    }
   }
 
   /** `call.recording.saved`: the provider has the file and its public URL. */
@@ -162,13 +192,59 @@ export class VoicemailService {
     durationSeconds: number,
   ): Promise<void> {
     const session = this.sessions.get(callControlId);
-    if (!session) {
+    if (session) {
+      session.recordingId = recordingId;
+      session.recordingUrl = recordingUrl;
+      if (durationSeconds > 0) {
+        session.durationSeconds = durationSeconds;
+      }
       return;
     }
-    session.recordingId = recordingId;
-    session.recordingUrl = recordingUrl;
-    if (durationSeconds > 0) {
-      session.durationSeconds = durationSeconds;
+
+    // The provider often emits `call.recording.saved` after `call.hangup`, and
+    // `finish` has already stored the row and removed the session by then. Without
+    // this path the row keeps recording_url = null and the device can never
+    // download the audio.
+    await this.storeLateRecording(
+      callControlId,
+      recordingId,
+      recordingUrl,
+      durationSeconds,
+    );
+  }
+
+  private async storeLateRecording(
+    callControlId: string,
+    recordingId: string | null,
+    recordingUrl: string | null,
+    durationSeconds: number,
+  ): Promise<void> {
+    if (recordingId === null && recordingUrl === null) {
+      return;
+    }
+
+    try {
+      const call = await this.prisma.call.findUnique({
+        where: { telnyx_call_control_id: callControlId },
+        select: { call_id: true },
+      });
+      if (!call) {
+        return;
+      }
+
+      await this.prisma.voicemail.updateMany({
+        where: { call_id: call.call_id },
+        data: {
+          ...(recordingId !== null ? { recording_id: recordingId } : {}),
+          ...(recordingUrl !== null ? { recording_url: recordingUrl } : {}),
+          ...(durationSeconds > 0 ? { duration_seconds: durationSeconds } : {}),
+        },
+      });
+      this.logger.log(`Stored late recording reference for call ${call.call_id}.`);
+    } catch (error) {
+      this.logger.warn(
+        `Could not store the late recording for ${callControlId}: ${(error as Error).message}`,
+      );
     }
   }
 

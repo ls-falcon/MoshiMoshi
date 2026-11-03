@@ -3,7 +3,10 @@ import { isConfidentDeepfake } from '@moshimoshi/shared';
 import type { DeepfakeVerdict, ScreeningUpdatePayload } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
-import { SCREENING_UPDATE_PORT } from './assistant-screening.service';
+import {
+  AssistantScreeningService,
+  SCREENING_UPDATE_PORT,
+} from './assistant-screening.service';
 import type { ScreeningUpdatePort } from './assistant-screening.service';
 import type { ParsedDeepfake } from './call-event-parser.service';
 import { PHANTOM_SILENCE_STATUS } from './assistant-screening.service';
@@ -21,9 +24,9 @@ export const ROBOCALL_BLOCKED_STATUS = 'ROBOCALL_BLOCKED';
  * Telnyx classifies the remote party's audio while the call runs and reports once.
  * `fake` with a high score *and* high consistency ends the call; anything weaker is
  * shown to the user, because hanging up on a real person is the worse error. A
- * `silence_timeout` is not a verdict about a voice at all — it means nothing was
- * analysable — so it falls back to Spec 005's phantom-silence rule. An error is a
- * diagnostic and never affects the call.
+ * `silence_timeout` says nothing about a voice; it only means the vendor could not
+ * score the audio. It becomes Spec 005's phantom silence only when the screening
+ * captured no speech at all. An error is a diagnostic and never affects the call.
  *
  * ## Why it does not own the answer command
  *
@@ -39,6 +42,7 @@ export class DeepfakeScreeningService {
     private readonly prisma: PrismaService,
     private readonly callControl: TelnyxCallControlService,
     @Inject(SCREENING_UPDATE_PORT) private readonly updates: ScreeningUpdatePort,
+    private readonly assistant: AssistantScreeningService,
   ) {}
 
   /** `call.deepfake_detection.result` (RF-3 through RF-6, RF-9, RF-10). */
@@ -58,12 +62,19 @@ export class DeepfakeScreeningService {
       return;
     }
 
+    // Record every verdict, including `silence_timeout`: the row is what tells
+    // "never analysed" apart from "no audio the vendor could score".
+    await this.persist(call.call_id, verdict);
+
     if (parsed.result === 'silence_timeout') {
-      await this.applySilence(callControlId, call.call_id, call.final_status);
+      await this.applySilenceWhenNoSpeech(
+        callControlId,
+        call.call_id,
+        call.final_status,
+      );
       return;
     }
 
-    await this.persist(call.call_id, verdict);
     await this.recordConfidence(call.call_id, verdict);
 
     // A verdict can arrive after the call already ended (the caller hung up, another
@@ -105,6 +116,61 @@ export class DeepfakeScreeningService {
         `Deepfake lookup failed for ${callControlId}: ${(error as Error).message}`,
       );
       return null;
+    }
+  }
+
+  /**
+   * Spec 005 RF-4 and its edge case, Spec 006 RF-6: a vendor timeout is not proof
+   * that nobody spoke. It becomes phantom silence only when the screening has no
+   * speech at all; otherwise the assistant's own windows remain the authority and
+   * the verdict is recorded without ending the call.
+   */
+  private async applySilenceWhenNoSpeech(
+    callControlId: string,
+    callId: number,
+    status: string,
+  ): Promise<void> {
+    if (TERMINAL_CALL_STATUSES.has(status)) {
+      return;
+    }
+
+    if (await this.hasTranscribedSpeech(callControlId, callId)) {
+      this.logger.log(
+        `Deepfake silence timeout on ${callControlId} ignored: the screening already captured speech.`,
+      );
+      return;
+    }
+
+    await this.applySilence(callControlId, callId, status);
+  }
+
+  /**
+   * The live session is the freshest evidence; the persisted transcript covers
+   * the case where the session was already released. When the read fails, answer
+   * "yes": a possibly-speaking caller must not be cut off by a database error,
+   * and the assistant's phantom timer still handles true silence.
+   */
+  private async hasTranscribedSpeech(
+    callControlId: string,
+    callId: number,
+  ): Promise<boolean> {
+    if (this.assistant.hasSpeech(callControlId)) {
+      return true;
+    }
+
+    try {
+      const screening = await this.prisma.screening.findUnique({
+        where: { call_id: callId },
+        select: { full_transcript: true },
+      });
+      return (screening?.full_transcript ?? '').trim().length > 0;
+    } catch (error) {
+      this.logger.warn(
+        `Could not read the transcript for call ${callId} while handling a silence timeout: ${
+          (error as Error).message
+        }`,
+      );
+      return true;
     }
   }
 

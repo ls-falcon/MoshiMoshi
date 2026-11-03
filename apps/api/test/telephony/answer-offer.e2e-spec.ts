@@ -316,7 +316,7 @@ describe('Spec 009 answer offer (e2e)', () => {
       expect(app.get(AnswerOfferService)).toBe(offerService());
     });
 
-    it('creates one offer with a 15-second deadline and signals the device (RF-2, RF-10, RF-24)', async () => {
+    it('creates one offer with a 20-second deadline and signals the device (RF-2, RF-10, RF-24)', async () => {
       const client = connect(userId);
 
       await beginOffer();
@@ -324,7 +324,7 @@ describe('Spec 009 answer offer (e2e)', () => {
       const offer = registry().get(CALL_CONTROL_ID);
       expect(offer?.state).toBe('offered');
       expect(new Date(offer!.deadlineAt).getTime() - new Date(offer!.offeredAt).getTime()).toBe(
-        15_000,
+        20_000,
       );
       expect(JSON.parse(client.frames[0] ?? '{}')).toMatchObject({
         type: 'active_call_takeover',

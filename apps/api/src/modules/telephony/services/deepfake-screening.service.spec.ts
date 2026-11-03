@@ -1,5 +1,8 @@
 import type { PrismaService } from '../../../prisma/prisma.service';
-import type { ScreeningUpdatePort } from './assistant-screening.service';
+import type {
+  AssistantScreeningService,
+  ScreeningUpdatePort,
+} from './assistant-screening.service';
 import { DeepfakeScreeningService, ROBOCALL_BLOCKED_STATUS } from './deepfake-screening.service';
 import type { TelnyxCallControlService } from './telnyx-call-control.service';
 
@@ -25,14 +28,18 @@ function harness() {
   };
   const callControl = { hangupCall: jest.fn().mockResolvedValue(true) };
   const updates: ScreeningUpdatePort = { emitScreeningUpdate: jest.fn().mockResolvedValue(true) };
+  const assistant = {
+    hasSpeech: jest.fn().mockReturnValue(false),
+  };
 
   const service = new DeepfakeScreeningService(
     prisma as unknown as PrismaService,
     callControl as unknown as TelnyxCallControlService,
     updates,
+    assistant as unknown as AssistantScreeningService,
   );
 
-  return { service, prisma, callControl, updates };
+  return { service, prisma, callControl, updates, assistant };
 }
 
 describe('DeepfakeScreeningService (Spec 006)', () => {
@@ -96,7 +103,7 @@ describe('DeepfakeScreeningService (Spec 006)', () => {
     expect(updates.emitScreeningUpdate).toHaveBeenCalled();
   });
 
-  it('treats silence_timeout as phantom silence (RF-6)', async () => {
+  it('treats silence_timeout as phantom silence only when nothing was transcribed (RF-6, Spec 005 edge case)', async () => {
     const { service, prisma, callControl } = harness();
 
     await service.handleResult(CALL_ID, {
@@ -112,8 +119,69 @@ describe('DeepfakeScreeningService (Spec 006)', () => {
       }),
     );
     expect(callControl.hangupCall).toHaveBeenCalledWith(CALL_ID);
-    // No verdict is stored: a timeout is not a score.
-    expect(prisma.screening.upsert).not.toHaveBeenCalled();
+    // The timeout is recorded as the verdict, with no score to attribute to it.
+    expect(prisma.screening.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          deepfake_result: 'silence_timeout',
+          deepfake_score: null,
+        }),
+      }),
+    );
+  });
+
+  it('does not end a call on silence_timeout when the session already has speech (Spec 005 edge case)', async () => {
+    const { service, prisma, callControl, assistant } = harness();
+    assistant.hasSpeech.mockReturnValue(true);
+
+    await service.handleResult(CALL_ID, {
+      result: 'silence_timeout',
+      score: null,
+      consistency: null,
+      errorMessage: null,
+    });
+
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
+    expect(prisma.call.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ final_status: 'PHANTOM_SILENCE' }),
+      }),
+    );
+    expect(prisma.screening.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ deepfake_result: 'silence_timeout' }),
+      }),
+    );
+  });
+
+  it('checks the persisted transcript when the session was already released (Spec 005 edge case)', async () => {
+    const { service, prisma, callControl, assistant } = harness();
+    assistant.hasSpeech.mockReturnValue(false);
+    prisma.screening.findUnique.mockResolvedValue({ full_transcript: 'No es fácil.' });
+
+    await service.handleResult(CALL_ID, {
+      result: 'silence_timeout',
+      score: null,
+      consistency: null,
+      errorMessage: null,
+    });
+
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
+  });
+
+  it('fails safe when the transcript cannot be read: it does not cut the caller off', async () => {
+    const { service, prisma, callControl, assistant } = harness();
+    assistant.hasSpeech.mockReturnValue(false);
+    prisma.screening.findUnique.mockRejectedValue(new Error('database closed'));
+
+    await service.handleResult(CALL_ID, {
+      result: 'silence_timeout',
+      score: null,
+      consistency: null,
+      errorMessage: null,
+    });
+
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
   });
 
   it('never ends a call on a detection error (RF-7)', async () => {

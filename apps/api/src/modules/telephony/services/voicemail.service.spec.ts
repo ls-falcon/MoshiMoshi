@@ -17,6 +17,9 @@ const CALL_ROW_ID = 3;
 function harness(profile: 'AVAILABLE' | 'BUSY' | 'STRICT' = 'AVAILABLE') {
   const rows: Array<Record<string, unknown>> = [];
   const prisma = {
+    screening: {
+      findUnique: jest.fn(async (): Promise<Record<string, unknown> | null> => null),
+    },
     voicemail: {
       upsert: jest.fn(async (args: { create: Record<string, unknown> }) => {
         const row = {
@@ -33,11 +36,14 @@ function harness(profile: 'AVAILABLE' | 'BUSY' | 'STRICT' = 'AVAILABLE') {
         Object.assign(rows[0], args.data);
         return rows[0];
       }),
+      updateMany: jest.fn(async () => ({ count: 1 })),
       delete: jest.fn(async () => rows[0]),
     },
     call: {
       findFirst: jest.fn(async () => ({ origin_number: '+51999999999' })),
-      findUnique: jest.fn(async () => ({ final_status: 'ANSWERED' })),
+      findUnique: jest.fn(async (): Promise<Record<string, unknown>> => ({
+        final_status: 'ANSWERED',
+      })),
       update: jest.fn(async () => ({})),
     },
   };
@@ -124,6 +130,52 @@ describe('VoicemailService (Spec 019)', () => {
       }),
     );
     expect(push.dispatchVoicemail).toHaveBeenCalled();
+  });
+
+  it('seeds the transcript with what the caller told the assistant before the handoff', async () => {
+    const { service, prisma, rows } = harness();
+    prisma.screening.findUnique.mockResolvedValue({
+      full_transcript: 'Quiero un televisor Samsung.',
+    });
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleTranscription(CALL_ID, 'Gracias.');
+    // The buffered final fragment from the assistant stream can repeat the tail.
+    await service.handleTranscription(CALL_ID, 'Gracias.');
+    await service.handleHangup(CALL_ID);
+
+    expect(rows[0].transcript_text).toBe('Quiero un televisor Samsung. Gracias.');
+  });
+
+  it('stores a recording reference that arrives after the hangup persisted the row', async () => {
+    const { service, prisma } = harness();
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleHangup(CALL_ID);
+    // `call.recording.saved` routinely arrives after `call.hangup`, when the
+    // session no longer exists. The row must still learn the provider URL.
+    prisma.call.findUnique.mockResolvedValue({
+      call_id: CALL_ROW_ID,
+      final_status: 'FORWARDED_VOICEMAIL',
+    });
+
+    await service.handleRecordingSaved(
+      CALL_ID,
+      'recording-1',
+      'https://media.telnyx.example/recording-1.mp3',
+      22,
+    );
+
+    expect(prisma.voicemail.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { call_id: CALL_ROW_ID },
+        data: expect.objectContaining({
+          recording_id: 'recording-1',
+          recording_url: 'https://media.telnyx.example/recording-1.mp3',
+          duration_seconds: 22,
+        }),
+      }),
+    );
   });
 
   it('records the mailbox verdict without relabelling a terminal call', async () => {

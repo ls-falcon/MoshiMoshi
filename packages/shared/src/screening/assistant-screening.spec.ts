@@ -8,7 +8,7 @@ import {
 
 describe('assistant screening contract (Spec 018)', () => {
   it('exports the Spanish greetings', () => {
-    expect(ASSISTANT_NAME_GREETING).toContain('nombre y apellido');
+    expect(ASSISTANT_NAME_GREETING).toBe('Hola, ¿a quién quieres contactar? Dime su nombre y apellido, por favor.');
     expect(ASSISTANT_REASON_GREETING).toContain('motivo');
   });
 
@@ -29,5 +29,17 @@ describe('assistant screening contract (Spec 018)', () => {
     ).toBe(true);
     expect(isScreeningUpdatePayload({ type: SCREENING_TRANSCRIPT_TYPE })).toBe(false);
     expect(isScreeningUpdatePayload(null)).toBe(false);
+  });
+
+  it('accepts the refreshed decision deadline and rejects a non-numeric one', () => {
+    const base = {
+      type: SCREENING_TRANSCRIPT_TYPE,
+      callControlId: 'v3:1',
+      nameMatch: 'MATCH' as const,
+      fragments: [],
+    };
+
+    expect(isScreeningUpdatePayload({ ...base, deadlineAtMs: 1_800_000 })).toBe(true);
+    expect(isScreeningUpdatePayload({ ...base, deadlineAtMs: 'soon' })).toBe(false);
   });
 });

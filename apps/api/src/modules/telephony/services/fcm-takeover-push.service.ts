@@ -18,7 +18,7 @@ import type {
  * it addresses the recipient by `userId`, reads the token, and sends. A user with
  * no token is *undeliverable* — not an error — which is precisely the signal
  * `TakeoverNotificationService` uses to conclude the call without holding the
- * caller for the full 15-second window (RF-9, RF-16).
+ * caller for the full 20-second window (RF-9, RF-16).
  *
  * ## The SDK sits behind a port
  *

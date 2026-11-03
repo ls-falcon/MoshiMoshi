@@ -36,7 +36,7 @@ like people, they are screened by the assistant, and the user rejects them at th
 
 - RF-1: WHEN an unknown inbound call is answered for screening, THE SYSTEM shall request synthetic-voice
   detection for that call only, never for whitelisted or `DIRECT_RING` calls.
-- RF-2: THE SYSTEM shall request detection with `timeout = 15` seconds and `rtp_timeout = 30` seconds.
+- RF-2: THE SYSTEM shall request detection with `timeout = 45` seconds and `rtp_timeout = 60` seconds.
 - RF-3: WHEN a `call.deepfake_detection.result` arrives with `result = 'fake'`, `score >= 0.8` **and**
   `consistency >= 90`, THE SYSTEM shall hang up immediately and record
   `final_status = 'ROBOCALL_BLOCKED'`, storing `score` as the call's `robocall_confidence`.

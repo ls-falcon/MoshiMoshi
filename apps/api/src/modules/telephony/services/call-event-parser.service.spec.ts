@@ -289,6 +289,26 @@ describe('CallEventParserService (Spec 004 RF-3, RF-4)', () => {
       });
     });
 
+    it('prefers the public recording URL and ignores a private bucket URI', () => {
+      const parsed = service.parse({
+        data: {
+          event_type: 'call.recording.saved',
+          payload: {
+            call_control_id: 'v3:a',
+            recording_id: 'rec-1',
+            recording_urls: { wav: 's3://private-bucket/rec-1' },
+            public_recording_urls: { wav: 'https://media.telnyx.example/rec-1.wav' },
+          },
+        },
+      });
+
+      expect(parsed.recording).toEqual({
+        recordingId: 'rec-1',
+        recordingUrl: 'https://media.telnyx.example/rec-1.wav',
+        durationSeconds: 0,
+      });
+    });
+
     it('tolerates a payload with no start_time by falling back to occurred_at (RF-3)', () => {
       const parsed = service.parse({
         data: {

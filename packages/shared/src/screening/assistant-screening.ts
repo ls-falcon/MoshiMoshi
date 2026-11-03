@@ -16,8 +16,7 @@ export interface ScreeningTranscriptFragment {
   sequence: number;
 }
 
-export const ASSISTANT_NAME_GREETING =
-  'Hola, por favor indica el nombre y apellido de la persona a la que estás contactando.';
+export const ASSISTANT_NAME_GREETING = 'Hola, ¿a quién quieres contactar? Dime su nombre y apellido, por favor.';
 
 export const ASSISTANT_REASON_GREETING = 'Gracias. ¿Cuál es el motivo de tu llamada?';
 
@@ -37,6 +36,11 @@ export interface ScreeningUpdatePayload {
   fragments: ScreeningTranscriptFragment[];
   /** Spec 006: present once the carrier has classified the caller's voice. */
   deepfake?: DeepfakeVerdict;
+  /**
+   * Spec 009: the decision window, refreshed when the reason prompt or the first
+   * reason fragment arrives. The device re-arms its local dismissal timer.
+   */
+  deadlineAtMs?: number;
 }
 
 export function isScreeningUpdatePayload(value: unknown): value is ScreeningUpdatePayload {
@@ -50,6 +54,7 @@ export function isScreeningUpdatePayload(value: unknown): value is ScreeningUpda
     (record.nameMatch === 'MATCH' ||
       record.nameMatch === 'MISMATCH' ||
       record.nameMatch === 'UNKNOWN') &&
-    Array.isArray(record.fragments)
+    Array.isArray(record.fragments) &&
+    (record.deadlineAtMs === undefined || typeof record.deadlineAtMs === 'number')
   );
 }

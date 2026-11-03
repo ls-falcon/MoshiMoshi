@@ -151,7 +151,7 @@ describe('TakeoverNotificationService (Spec 008 RF-1)', () => {
         callControlId: CALL_ID,
         callerNumber: CALLER,
         startedAtMs: 1234,
-        deadlineAt: 1234 + 15_000,
+        deadlineAt: 1234 + 20_000,
         actions: { answer: 'answer', decline: 'decline' },
       });
     });
@@ -210,7 +210,7 @@ describe('TakeoverNotificationService (Spec 008 RF-1)', () => {
     it('derives the deadline from the offer window when none is supplied (RF-24)', () => {
       const payload = BuildTakeoverPushPayload({ startedAtMs: 5_000 });
 
-      expect(payload.data.deadlineAt).toBe(5_000 + 15_000);
+      expect(payload.data.deadlineAt).toBe(5_000 + 20_000);
     });
 
     it('dispatches within the 2-second budget from the human verdict (RF-23)', async () => {

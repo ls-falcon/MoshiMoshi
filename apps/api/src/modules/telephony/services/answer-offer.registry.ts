@@ -12,7 +12,7 @@ import {
  *
  * ## Why this owns the deadline
  *
- * The 15-second window is a property of the offer, not of any one caller. Keeping
+ * The 20-second window is a property of the offer, not of any one caller. Keeping
  * the timer beside the state it expires means the deadline is cleared by the same
  * call that settles the offer, so "answered" can never race a late expiry and be
  * overwritten. There is no other place a timeout could be leaked.
@@ -152,9 +152,35 @@ export class AnswerOfferRegistry extends EventEmitter implements OnModuleDestroy
     return 'settled';
   }
 
-  /** Forgets a single offer and cancels its deadline. */
-  remove(callControlId: string): void {
+  /**
+   * Spec 009 RF-8, RF-24: restart the decision window without changing the offer
+   * state. The assistant spends the first seconds of the original window asking
+   * for the reason, so extending when that prompt ends (and again when the caller
+   * starts answering) gives the user a real amount of time to decide.
+   *
+   * Only an offer still in `offered` can be extended: once the user is answering,
+   * declining or the deadline fired, the new timer would be meaningless.
+   */
+  extend(callControlId: string, from: Date = new Date()): AnswerOffer | null {
     const entry = this.entries.get(callControlId);
+    if (!entry || entry.offer.state !== 'offered') {
+      return null;
+    }
+
+    this.clearTimer(entry);
+    const deadlineAt = new Date(from.getTime() + ANSWER_OFFER_DEADLINE_MS);
+    entry.offer = { ...entry.offer, deadlineAt: deadlineAt.toISOString() };
+    entry.deadlineAtMs = deadlineAt.getTime();
+    entry.timer = setTimeout(
+      () => this.expire(callControlId),
+      ANSWER_OFFER_DEADLINE_MS,
+    );
+    entry.timer?.unref?.();
+    return entry.offer;
+  }
+
+  /** Forgets a single offer and cancels its deadline. */
+  remove(callControlId: string): void {    const entry = this.entries.get(callControlId);
     if (!entry) {
       return;
     }

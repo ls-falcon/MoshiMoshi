@@ -51,7 +51,7 @@ Tasks 1, 2 and 3 can be built in parallel; Task 4 coordinates them.
 - **Implementation note - no consent POST**: unlike the screened path, consent is
   the native accept. The backend must not wait for `POST /calls/:id/answer`; it
   bridges when the dialled leg answers (RF-5).
-- **Implementation note - do not reuse the offer deadline**: the 15-second offer
+- **Implementation note - do not reuse the offer deadline**: the 20-second offer
   window belongs to Specs 009/014 and is not armed for this path (RF-17).
 - **Status correction (2026-10-28)**: only the ringback half was in the tree until now.
   `dialSipEndpoint` was called only from `bridgeCallerToUserDevice`, which only the answered-offer

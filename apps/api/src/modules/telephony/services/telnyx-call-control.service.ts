@@ -5,15 +5,19 @@ import { ConfigService } from '@nestjs/config';
 export type RejectCause = 'USER_BUSY' | 'CALL_REJECTED';
 
 /**
- * Spec 006 RF-2: how the carrier's deepfake classifier is requested.
+ * Spec 006 RF-2, Spec 005 RF-11: how the carrier's deepfake classifier is
+ * requested.
  *
  * `timeout` bounds how long the classifier waits for a verdict; `rtp_timeout`
  * bounds how long it waits for audio at all. Both are inside the vendor's allowed
- * ranges and chosen so a silent call is declared `silence_timeout` at 15 s, after
- * the assistant's own 10 s phantom window has already had its chance.
+ * ranges and were raised from 15/30 to 45/60 because the assistant speaks first:
+ * a caller who answers only after the prompt, or speaks briefly, was being
+ * declared `silence_timeout` at the same moment the name window closed. The
+ * vendor's window now outlives the 5 s answer and 10 s phantom windows, and a
+ * `silence_timeout` is still ignored when the transcript has speech.
  */
-export const DEEPFAKE_DETECTION_TIMEOUT_SECONDS = 15;
-export const DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS = 30;
+export const DEEPFAKE_DETECTION_TIMEOUT_SECONDS = 45;
+export const DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS = 60;
 
 /**
  * Spec 004 RF-8, RF-11 and Spec 005 RF-1, RF-3: the outbound half of call control.
@@ -67,8 +71,9 @@ export class TelnyxCallControlService {
     const body = {
       deepfake_detection: {
         enabled: true,
-        // Spec 005 RF-11: the vendor's silence verdict must not race the
-        // assistant's own 10 s phantom window by more than necessary.
+        // Spec 005 RF-11: the vendor's window has to outlive the assistant's
+        // prompt and the caller's response, or a normal screened call is
+        // declared silent before it has had a chance to speak.
         timeout: DEEPFAKE_DETECTION_TIMEOUT_SECONDS,
         rtp_timeout: DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS,
       },
@@ -279,7 +284,12 @@ export class TelnyxCallControlService {
     return this.postAction(callControlId, 'record_start', {
       format: 'mp3',
       channels: 'single',
-      play_beep: false,
+      // Spec 019 RF-5: the mailbox greeting tells the caller to speak *after the
+      // tone*, so the tone has to exist. `play_beep` is the carrier's own alert,
+      // not an asset: it needs no public URL, so it cannot fail to download the
+      // way `RINGBACK_TONE_URL` can, and it plays on the carrier leg the caller
+      // is already attached to.
+      play_beep: true,
       max_length: 120,
       recording_track: 'inbound',
     });

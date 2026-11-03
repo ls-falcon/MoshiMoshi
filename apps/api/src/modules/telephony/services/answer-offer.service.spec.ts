@@ -103,6 +103,16 @@ describe('AnswerOfferService (Spec 009)', () => {
       );
     });
 
+    it('restarts the decision window when the assistant extends it', async () => {
+      const h = harness();
+      await h.service.beginScreening(handoff());
+
+      const extended = h.service.extendOffer(CALL_ID);
+
+      expect(extended).not.toBeNull();
+      expect(h.registry.get(CALL_ID)?.deadlineAt).toBe(extended!.toISOString());
+    });
+
     it('delivers the caller identity with the offer and persists it (Spec 016 RF-7, RF-13)', async () => {
       const identity = {
         resolve: jest.fn().mockResolvedValue({

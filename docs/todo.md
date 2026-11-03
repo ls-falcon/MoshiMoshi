@@ -9,6 +9,31 @@ Update this file in the same change that introduces or resolves an item.
 
 ## Verified since this file was created
 
+- **Offer window, mailbox handoff and recording download corrected (2026-11-02).** The decision window is now
+  20 seconds and is restarted when the assistant's reason prompt ends and when the first reason fragment
+  arrives; the new deadline is pushed to the device so its local dismissal timer re-arms (Specs 009 RF-8/RF-24,
+  018). The mailbox now stops the assistant transcription before starting its own (fixing the HTTP 422 seen on
+  a live call), seeds the voicemail transcript with what the caller told the assistant, and dedupes a buffered
+  final fragment. `call.recording.saved` arriving after `call.hangup` now backfills the voicemail row instead of
+  being dropped, which is what left `recording_url` null and made the device show “download pending” then fail;
+  the parser prefers `public_recording_urls` over a private `s3://`/`gs://` value, and the device no longer
+  sends the API bearer token to the provider URL. Assistant prompt echoes are now filtered from the screening
+  transcript: a fragment that is wholly a piece of the prompt just spoken (for example “Gracias” from the
+  reason prompt) is dropped, while “Gracias, llamo por…” is kept. The Telnyx deepfake request, event names
+  and fields were re-checked against the vendor docs and match. Gates green (shared 133, API 679, e2e 143,
+  mobile 506).
+  **Still unverified:** a real `real`/`fake` verdict, the extended window on a physical device, and the
+  voicemail already stored without a URL (it cannot be backfilled and has to be deleted).
+
+- **Deepfake silence handling and window corrected (2026-11-02).** A live screened call was ended with
+  `PHANTOM_SILENCE` while the caller had already been transcribed, because a vendor `silence_timeout` was
+  applied unconditionally. `silence_timeout` is now recorded as the screening verdict and becomes phantom
+  silence only when neither the live assistant session nor the persisted transcript has speech; a failed
+  transcript read deliberately does not hang up. The detection window was raised from 15/30 to **45/60**
+  seconds (Specs 005 RF-11, 006 RF-2) so the verdict outlives the assistant prompt and the caller's
+  response. Gates green (API 671, e2e 143). **Still unverified:** a real `real`/`fake` verdict and the new
+  window against Telnyx; only `silence_timeout` has been observed live.
+
 - **Decision (2026-11-01): filtering is cloud-only.** Whitelist and blacklist are enforced by the backend
   over the keyed HMAC `ListMembership`, at signalling. The device stores the raw lists only for editing and
   for deriving the keyed delta; it does **not** evaluate calls, and the native `CallScreeningService` is
@@ -321,9 +346,16 @@ Each is documented in the relevant `tasks.md` and was reversible at the time.
       superseded: the VAD/robocall pipeline, the `/media` WebSocket server, `CallStreamingService` and
       the `streaming_start` command are gone, so nothing depends on the codec Telnyx would have used.
 - [ ] **Carrier deepfake detection is unverified live.** The answer command carries the
-      `deepfake_detection` object and the two result webhooks are parsed, stored and applied, but no
-      real verdict has been observed. If the parameter is rejected the answer is retried without it,
+      `deepfake_detection` object with a 45 s `timeout` and 60 s `rtp_timeout`, and the two result
+      webhooks are parsed, stored and applied. Only a `silence_timeout` has ever arrived; no `real` or
+      `fake` verdict has been observed. If the parameter is rejected the answer is retried without it,
       which means a silent regression to "no detection" that only a log line records.
+- [ ] **An offer can still be dispatched after the caller hangs up.** `beginScreening` creates the
+      offer, awaits the identity lookup and notification send, and does not re-check the registry
+      state in between. A hangup during that window withdraws the offer but the pending push and the
+      "Offered" log still happen, and `finalizeName` then speaks the reason prompt into a dead call
+      (HTTP 422 logged as an error). Observed on 2026-11-02; the silence fix removes the usual trigger,
+      but the race remains for a genuine caller hangup.
 - [ ] **`InMemoryPrisma` backs every e2e suite.** Hermetic and fast, but it
       cannot prove the schema's unique indexes or the real query plans. Only the
       perf suite touches real Postgres.

@@ -60,8 +60,9 @@ The raw media stream the old design consumed is no longer captured, so no audio 
 
 - RF-10: THE SYSTEM shall keep the answer window at 5 seconds and the phantom-silence window at 10 seconds,
   matching `AssistantScreeningService`.
-- RF-11: THE SYSTEM shall request the vendor classification with a 15-second `timeout` and a 30-second
-  `rtp_timeout`, so `silence_timeout` and the assistant windows do not fight each other.
+- RF-11: THE SYSTEM shall request the vendor classification with a 45-second `timeout` and a 60-second
+  `rtp_timeout`, so the window outlives the assistant prompt and the caller's response before a
+  `silence_timeout` can be reported.
 - RF-12: THE SYSTEM shall keep silence handling outside the 300 ms normative pre-answer budget: it runs
   after answer, in the assistant path.
 - RF-13: THE SYSTEM shall present user-facing labels in Spanish (`Llamada silenciosa / fantasma`), while

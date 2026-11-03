@@ -94,7 +94,7 @@ export class DeviceSipBridgeService {
    * leg once it answers. Resolves only when the bridge was accepted by Telnyx.
    *
    * `answerTimeoutMs` exists because two callers wait for the same dial for
-   * different reasons: an answered offer has already spent its 15-second decision
+   * different reasons: an answered offer has already spent its 20-second decision
    * window, while a direct-ring call is entitled to the 30 seconds Spec 017 RF-8
    * gives the device to ring.
    */

@@ -1,6 +1,6 @@
 # Tasks: Spec 009  EUser Answered Call Takeover
 
-Execution plan for offering a screened call to the user, delivering an Answer/Decline push, bridging the caller to the user on Answer, and concluding every call that is not taken within 15 seconds.
+Execution plan for offering a screened call to the user, delivering an Answer/Decline push, bridging the caller to the user on Answer, and concluding every call that is not taken within 20 seconds.
 
 Each task is scoped to 20 E0 minutes of work. RF numbers refer to `docs/specs/009-user-answered-takeover/spec.md`.
 
@@ -31,11 +31,11 @@ Task 4 may be taken in parallel with Tasks 1 E.
   - **Estimated Time**: 30 min
   - **Done when**: A test firing `settle('answered')` twice concurrently yields one `'applied'` and one `'already_final'`, two concurrent calls for one user each settle independently, and the registry is empty after destroy.
 
-- [x] **Task 3: Implement the 15-second answer deadline**
+- [x] **Task 3: Implement the 20-second answer deadline**
   - **Covers**: RF-8, RF-24
-  - **Scope**: In the registry or a dedicated `AnswerDeadlineService`, arm a timer when an offer is created and settle it to `'expired'` exactly 15 seconds later. The deadline is measured from offer creation (which is when the push is dispatched), and must be cleared when any other outcome settles first. Follow the existing `OnModuleDestroy` timer-clearing pattern in `apps/api/src/modules/audio/services/silence-detection.service.ts`. The constant is exported so tests and the mobile copy cannot drift.
+  - **Scope**: In the registry or a dedicated `AnswerDeadlineService`, arm a timer when an offer is created and settle it to `'expired'` exactly 20 seconds later. The deadline is measured from offer creation (which is when the push is dispatched), and must be cleared when any other outcome settles first. Follow the existing `OnModuleDestroy` timer-clearing pattern in `apps/api/src/modules/audio/services/silence-detection.service.ts`. The constant is exported so tests and the mobile copy cannot drift.
   - **Estimated Time**: 25 min
-  - **Done when**: With fake timers, an unsettled offer is settled to `'expired'` at 14,999 ms and not at 14,998 ms; an offer settled to `'answered'` before the deadline never expires.
+  - **Done when**: With fake timers, an unsettled offer is settled to `'expired'` at 19,999 ms and not at 19,998 ms; an offer settled to `'answered'` before the deadline never expires.
 
 - [x] **Task 4: Start the hold tone on arrival and stop it on every exit**
   - **Covers**: RF-1, RF-7, RF-19, RF-28
@@ -47,7 +47,7 @@ Task 4 may be taken in parallel with Tasks 1 E.
   - **Covers**: RF-2, RF-3, RF-4
   - **Scope**: Subscribe to the human-classification outcome already produced by `RobocallDetectionService` in `apps/api/src/modules/audio/services/robocall-detection.service.ts` (Spec 006 RF-6) and create an `AnswerOffer` only on that verdict (RF-4). Robocall and phantom-silence outcomes must terminate the call and emit no offer and no push (RF-3). Codec-corruption outcomes, which Spec 006 RF-7 already classifies as human, must be offered. Guard against double-offering when both the screening stage and a redelivered webhook report the same verdict.
   - **Estimated Time**: 30 min
-  - **Done when**: A human verdict produces exactly one offer with a 15-second deadline; a `ROBOCALL_BLOCKED` verdict produces none and no notification; a repeated human verdict produces no second offer.
+  - **Done when**: A human verdict produces exactly one offer with a 20-second deadline; a `ROBOCALL_BLOCKED` verdict produces none and no notification; a repeated human verdict produces no second offer.
 
 - [x] **Task 6: Build the Answer/Decline push payload with the two actions**
   - **Covers**: RF-2, RF-10, RF-23
@@ -69,7 +69,7 @@ Task 4 may be taken in parallel with Tasks 1 E.
 
 - [x] **Task 9: Handle the caller hanging up during an offer**
   - **Covers**: RF-12
-  - **Scope**: In the `call.hangup` branch of `telephony-webhook.controller.ts`, withdraw any live offer for that `callControlId`: stop the hold tone, cancel the 15-second deadline, and record the outcome without waiting for the timeout. The registry must tolerate being settled after the call is already gone.
+  - **Scope**: In the `call.hangup` branch of `telephony-webhook.controller.ts`, withdraw any live offer for that `callControlId`: stop the hold tone, cancel the 20-second deadline, and record the outcome without waiting for the timeout. The registry must tolerate being settled after the call is already gone.
   - **Estimated Time**: 20 min
   - **Done when**: A hangup during an offer clears the pending deadline (asserted with fake timers that the expiry never fires) and the registry holds no offer for that call afterwards.
 
@@ -93,13 +93,13 @@ Task 4 may be taken in parallel with Tasks 1 E.
 
 - [x] **Task 13: Conclude calls the user can never be reached for**
   - **Covers**: RF-9, RF-16
-  - **Scope**: Detect an undeliverable offer  Eno push token registered, notification permission denied, or device offline  Eand terminate the call immediately rather than holding it for the full 15 seconds. Replace the `LoggingTakeoverPushService` default bound in `telephony.module.ts` with a transport that reports real delivery failure, and keep the logging default only as the no-credentials fallback.
+  - **Scope**: Detect an undeliverable offer  Eno push token registered, notification permission denied, or device offline  Eand terminate the call immediately rather than holding it for the full 20 seconds. Replace the `LoggingTakeoverPushService` default bound in `telephony.module.ts` with a transport that reports real delivery failure, and keep the logging default only as the no-credentials fallback.
   - **Estimated Time**: 25 min
   - **Done when**: With the push port reporting failure, the call is hung up and recorded missed without waiting for the deadline, and no offer is left pending.
 
 - [x] **Task 14: End-to-end and regression suite for Spec 009**
   - **Covers**: RF-1 through RF-28
-  - **Scope**: Add `apps/api/test/telephony/answer-offer.e2e-spec.ts` over the real HTTP stack, substituting only PostgreSQL and the Telnyx Call Control API. Cover the human path, robocall suppression, Answer, Decline, the 15-second expiry, undeliverable push, and caller hangup during an offer. Re-run the existing 530 unit, 120 e2e, 205 mobile and 66 shared tests to confirm the hold-tone change did not regress Spec 005, 006 or 008.
+  - **Scope**: Add `apps/api/test/telephony/answer-offer.e2e-spec.ts` over the real HTTP stack, substituting only PostgreSQL and the Telnyx Call Control API. Cover the human path, robocall suppression, Answer, Decline, the 20-second expiry, undeliverable push, and caller hangup during an offer. Re-run the existing 530 unit, 120 e2e, 205 mobile and 66 shared tests to confirm the hold-tone change did not regress Spec 005, 006 or 008.
   - **Estimated Time**: 30 min
   - **Done when**: Every RF has a test that fails without the implementation, and the full suite is green with typecheck, lint and build clean in all packages.
 
@@ -157,7 +157,7 @@ grow.
   at the end of this file and `docs/fcm-setup.md`.
 - **Do not add a conversational assistant.** No TTS screening belongs in this spec; it is
   explicitly out of scope and deferred to its own document.
-- **The 15-second deadline is measured from offer creation**, not from push delivery by the carrier.
+- **The 20-second deadline is measured from offer creation**, not from push delivery by the carrier, and the assistant restarts it when the reason prompt ends and when the first reason fragment arrives (Spec 018).
   FCM delivery is not observable to the backend, so timing it from dispatch is the only defensible
   reading of RF-24.
 
@@ -185,9 +185,9 @@ The plan above is the intent; the code that landed differs in three names worth 
   `LoggingTakeoverPushService` with a real FCM transport is still pending on the package
   install noted above; until then `TAKEOVER_PUSH_PORT` reports failure, which is exactly the
   undeliverable path the tests exercise.
-- **Task 3's "Done when"** text ("expired at 14,999 ms and not at 14,998 ms") is treated as an
-  off-by-one typo: the test asserts not-expired at 14,999 ms and expired at exactly 15,000 ms
-  (RF-24). The deadline is a 15-second window, so 15,000 is the first expired instant.
+- **Task 3's "Done when"** text ("expired at 19,999 ms and not at 19,998 ms") is treated as an
+  off-by-one typo: the test asserts not-expired at 19,999 ms and expired at exactly 20,000 ms
+  (RF-24). The deadline is a 20-second window, so 20,000 is the first expired instant.
 
 **Task 12 (mobile) is implemented as policy behind ports.** The native halves are
 not built (FCM and a foreground-service module are not installed), so, exactly as
@@ -235,7 +235,7 @@ of RF-1 and the answer-offer UI are now wired on the device:
   no boot-time restore before), opens the channel for the session's lifetime, and
   navigates to `TakeoverOfferScreen` when an offer arrives. The screen renders the
   two RF-10 actions from `ANSWER_ACTION_LABELS` (RF-25) and owns no policy; the
-  15-second deadline stays server-side (RF-8, RF-24).
+  20-second deadline stays server-side (RF-8, RF-24).
 - Decline is wired end to end: `AppNavigator` calls the new `declineCall`
   client (`POST /calls/:callControlId/decline`). Answer is delegated to an
   `onAnswerOffer` prop, which is a no-op until the answer-leg channel exists

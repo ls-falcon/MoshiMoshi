@@ -73,7 +73,7 @@ Task 2 (Acoustic Feature Extractor) ──► Task 3 (Robocall Classifier) ─�
 ## Implementation Status (2026-10-29)
 
 - The acoustic classifier described above is **removed**; pps/api/src/modules/audio/ and its e2e suite were deleted.
-- Synthetic-voice detection is delegated to Telnyx Deepfake Detection, requested on the screening answer only (TELNYX_DEEPFAKE_DETECTION, on by default) with 	imeout: 15 and tp_timeout: 30.
+- Synthetic-voice detection is delegated to Telnyx Deepfake Detection, requested on the screening answer only (TELNYX_DEEPFAKE_DETECTION, on by default) with 	imeout: 45 and tp_timeout: 60.
 - DeepfakeScreeningService stores the verdict on Screening (deepfake_result/_score/_consistency), writes Call.robocall_confidence, pushes it to the device, hangs up and records ROBOCALL_BLOCKED when score >= 0.8 and consistency >= 90, annotates otherwise, maps silence_timeout to Spec 005 and ignores errors.
 - nswerCall retries without the option if the carrier rejects it, so the parameter can never stop a call from being answered.
 - Unverified: no real verdict has been observed yet.

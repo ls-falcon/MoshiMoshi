@@ -61,7 +61,7 @@ produce.
   - the screening transcript payload shape (fragment text, sequence, timestamp);
   - the name-match result shape (`MATCH | MISMATCH | UNKNOWN`);
   - the exact Spanish greeting constants:
-    - name: `"Hola, por favor indica el nombre y apellido de la persona a la que estÃ¡s contactando."`
+    - name: `"Hola, Â¿a quiÃ©n quieres contactar?"`
     - reason: `"Gracias. Â¿CuÃ¡l es el motivo de tu llamada?"`
   - Spanish labels for Accept/Reject, the empty transcript, `Nombre verificado`, and
     `Nombre no verificado`.
@@ -241,8 +241,8 @@ Every RF is claimed.
   `language: es`.
 - Task 3: `transcription_start` / `transcription_stop` with inbound-only
   tracking and `call.transcription` parsing.
-- Task 4: `AssistantScreeningService` sequences answer E½E½ name greeting E½E½
-  comparison E½E½ always-notify E½E½ reason greeting, with the 5 s silence window and
+- Task 4: `AssistantScreeningService` sequences answer ï¿½Eï¿½ï¿½Eï¿½ name greeting ï¿½Eï¿½ï¿½Eï¿½
+  comparison ï¿½Eï¿½ï¿½Eï¿½ always-notify ï¿½Eï¿½ï¿½Eï¿½ reason greeting, with the 5 s silence window and
   the 10 s phantom-silence drop. Gated by `ASSISTANT_SCREENING_ENABLED`.
 - Task 5: name-match and transcript are sent over the realtime channel and
   rendered on `TakeoverOfferScreen`; the decision screen shows the reason

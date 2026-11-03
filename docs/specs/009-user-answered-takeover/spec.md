@@ -41,11 +41,11 @@ spec.
 - RF-5: WHEN the user activates Answer, THE SYSTEM shall connect the caller to the user and stop the automated handling of that call.
 - RF-6: WHEN the user activates Decline, THE SYSTEM shall terminate the call immediately.
 - RF-7: WHEN the user activates Answer, THE SYSTEM shall stop the hold tone before connecting the caller to the user.
-- RF-8: IF the user does not answer or decline within 15 seconds of the notification, THEN THE SYSTEM shall record the call as a missed call and play a goodbye audio to the caller for at most 5 seconds before terminating the call.
+- RF-8: IF the user does not answer or decline within 20 seconds of the notification, THEN THE SYSTEM shall record the call as a missed call and hand the caller to the mailbox.
 - RF-9: IF the notification cannot be delivered to the user, THEN THE SYSTEM shall terminate the call and record it as a missed call.
 - RF-10: THE SYSTEM shall present exactly one Answer action and one Decline action per offered call.
 - RF-11: IF the user activates Answer more than once for the same call, THEN THE SYSTEM shall perform the answer only once.
-- RF-12: IF the caller terminates the call before the user decides, THEN THE SYSTEM shall stop the hold tone, cancel the notification, and record the call without waiting for the 15-second timeout.
+- RF-12: IF the caller terminates the call before the user decides, THEN THE SYSTEM shall stop the hold tone, cancel the notification, and record the call without waiting for the 20-second timeout.
 - RF-13: IF concurrent inbound calls arrive for the same user, THEN THE SYSTEM shall offer each call separately and conclude each with its own outcome.
 - RF-14: THE SYSTEM shall preserve the transcript and screening verdicts recorded before the user answered.
 - RF-15: IF a redelivered webhook or a repeated user action arrives for the same call, THEN THE SYSTEM shall treat it as an idempotent duplicate and shall not change an outcome that is already final.
@@ -66,7 +66,7 @@ spec.
 ## Non-Functional Requirements
 
 - RF-23: THE SYSTEM shall deliver the push notification within 2 seconds of the human classification verdict.
-- RF-24: THE SYSTEM shall enforce an exact answer timeout of 15 seconds, measured from the moment the notification is delivered, and shall then allow at most 5 additional seconds of goodbye audio before terminating the call.
+- RF-24: THE SYSTEM shall enforce an exact answer timeout of 20 seconds, restarting it when the assistant's reason prompt ends and when the first reason fragment arrives, and shall then hand the caller to the mailbox.
 - RF-25: THE SYSTEM shall present all client-facing messages and actions in Spanish (`Contestar`, `Rechazar`, `No se pudo conectar`), while preserving English for internal statuses and telemetry.
 - RF-26: THE SYSTEM shall not count the answer offer against the 300 ms pre-answer filter budget.
 - RF-27: THE SYSTEM shall authenticate every Answer and Decline action so that one user cannot act on another user's call.
@@ -77,7 +77,7 @@ spec.
 - **Caller speaks but is classified human at the 3.0-second analysis cap**: the call is offered normally; the cap is not a reason to withhold notification.
 - **Codec corruption during scoring**: Spec 006 RF-7 treats the originator as human, so the call is offered rather than dropped.
 - **User taps Answer while the notification is being dismissed by the caller hangup**: the outcome is final once written; the later action is a no-op.
-- **Notification delivered to a device that then loses network before the user acts**: the 15-second timeout concludes the call; no silent retry is attempted.
+- **Notification delivered to a device that then loses network before the user acts**: the 20-second timeout concludes the call; no silent retry is attempted.
 - **Caller hangs up while the goodbye audio plays**: the call is already recorded as missed; the termination command is a no-op and the outcome is not rewritten.
 - **Goodbye asset is unavailable or rejected by the carrier**: the caller hears silence and the call is terminated immediately rather than held open.
 - **Hold tone still playing when the call is terminated**: playback is stopped on every exit path so no audio resource outlives the call.
@@ -104,7 +104,7 @@ spec.
 ## Completion Criteria
 
 - Every RF above is covered by an automated test that fails without the implementation.
-- The Answer, Decline, 15-second timeout plus 5-second goodbye audio, undeliverable-notification, and caller-hangup-during-offer
+- The Answer, Decline, 20-second timeout (restarted after the reason), mailbox handoff, undeliverable-notification, and caller-hangup-during-offer
   paths are each demonstrated end to end.
 - Call history shows a distinct Spanish status for a call the user answered and for one they missed.
 - A single call can never produce two notifications or two answer actions.
