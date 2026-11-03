@@ -200,7 +200,8 @@ aws iam create-open-id-connect-provider \
   --thumbprint-list 6938fd4d98bab03faadb97b34396831e3780aea1
 ```
 
-Create `trust.json`, replacing `<org>`, `<repo>` and the account:
+Create `trust.json`, replacing `<owner>`, `<owner-id>`, `<repo>`, `<repo-id>` and the
+account:
 
 ```json
 {
@@ -216,12 +217,20 @@ Create `trust.json`, replacing `<org>`, `<repo>` and the account:
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
       },
       "StringLike": {
-        "token.actions.githubusercontent.com:sub": "repo:<org>/<repo>:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:sub": "repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main"
       }
     }
   }]
 }
 ```
+
+The ids are part of the subject because GitHub now issues immutable subject
+claims. A policy written without them (`repo:<owner>/<repo>:ref:…`) matches
+nothing and STS returns `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
+Get the exact subject from the denied event instead of guessing: **CloudTrail →
+Event history → `AssumeRoleWithWebIdentity` → `userIdentity.principalId`**, or from
+`gh api repos/<owner>/<repo> --jq '{owner: .owner.id, repo: .id}'`. Repositories
+created before the rollout still send the plain name form.
 
 ```bash
 aws iam create-role --role-name moshimoshi-api-deploy \
@@ -706,10 +715,11 @@ Notes:
 - `needs: verify` means no image is built unless every gate passed.
 - `perf` is a benchmark, not a release gate, so it is intentionally not a
   dependency.
-- The job has **no GitHub environment**, so the OIDC subject is the branch ref
-  (`repo:<org>/<repo>:ref:refs/heads/main`) and matches the trust policy. If you
-  add an environment later, add its
-  `repo:<org>/<repo>:environment:<name>` subject to the trust policy too.
+- The job has **no GitHub environment**, so the OIDC subject is the branch ref with
+  the owner and repository ids included
+  (`repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main`), which is what the
+  trust policy must contain. If you add an environment later, add its
+  `…:environment:<name>` subject to the trust policy too.
 - The workflow already runs `actionlint`; a malformed job fails the `verify` gate.
 - `actionlint` prints `undefined variable "vars"` as a **warning**: the bundled build
   is v1.6.22 and predates the `vars` context. `scripts/lint-workflows.mjs` treats

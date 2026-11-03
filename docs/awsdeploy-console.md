@@ -386,7 +386,7 @@ Console: **IAM → Roles → Create role**.
 - Next, then name it `moshimoshi-api-deploy`.
 
 After creation, open the role → **Trust relationships → Edit** and replace the
-policy with this, substituting your organization, repository and account:
+policy with this:
 
 ```json
 {
@@ -402,12 +402,39 @@ policy with this, substituting your organization, repository and account:
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
       },
       "StringLike": {
-        "token.actions.githubusercontent.com:sub": "repo:<ORG>/<REPO>:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:sub": "repo:<OWNER>@<OWNER_ID>/<REPO>@<REPO_ID>:ref:refs/heads/main"
       }
     }
   }]
 }
 ```
+
+**The `sub` includes numeric ids, and a policy without them never matches.**
+GitHub now issues immutable subject claims, so the token says:
+
+```
+repo:ls-falcon@142854534/MoshiMoshi@1398985011:ref:refs/heads/main
+```
+
+where `142854534` is the owner id and `1398985011` the repository id. A trust
+policy written as `repo:<owner>/<repo>:ref:refs/heads/main` — the form used by older
+guides — matches nothing, and STS answers:
+
+```
+Not authorized to perform sts:AssumeRoleWithWebIdentity
+```
+
+which reads like a permissions problem but is a string mismatch.
+
+Do not guess the ids. Read the value the token actually carried: **CloudTrail →
+Event history → `AssumeRoleWithWebIdentity` → the denied event →
+`userIdentity.principalId`**, which ends with the subject. Or query GitHub:
+`gh api repos/<owner>/<repo> --jq '{owner: .owner.id, repo: .id}'`.
+
+The id form is also the better one to keep: it survives renaming the repository or
+transferring it to another account, because ids never change. Only repositories
+created before GitHub's rollout still present the plain name form, and they send
+only that one.
 
 The `sub` condition is what stops any other repository from assuming the role.
 
@@ -478,10 +505,11 @@ tab. Create:
 | `EC2_INSTANCE_ID` | the instance id from Part 6 |
 
 The deploy job intentionally has **no GitHub environment**, so the OIDC subject is
-`repo:ls-falcon/MoshiMoshi:ref:refs/heads/main` and matches the ref-only trust
-policy. If you later add an environment for manual approval, add
-`repo:ls-falcon/MoshiMoshi:environment:production` to the trust policy as well,
-otherwise the job will be rejected.
+`repo:ls-falcon@142854534/MoshiMoshi@1398985011:ref:refs/heads/main` — ids included,
+as described in 7.1 — and matches the trust policy. If you later add an environment
+for manual approval, add the environment form to the trust policy as well
+(`repo:<OWNER>@<OWNER_ID>/<REPO>@<REPO_ID>:environment:production`), otherwise the
+job will be rejected.
 
 ---
 
