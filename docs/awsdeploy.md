@@ -316,15 +316,17 @@ User data (runs once at boot):
 #!/bin/bash
 set -euxo pipefail
 
+# Layout first: this script aborts at its first failure, and a package step that
+# fails must not leave the deploy without its state directories.
+mkdir -p /opt/moshimoshi
+chmod 700 /opt/moshimoshi
+install -d -m 700 /etc/moshimoshi
+
 # AL2023 ships AWS CLI v2. Keep OS updates out of the bootstrap so a repo
 # hiccup cannot stop Docker from being installed; patch separately later.
 dnf install -y docker jq
 systemctl enable --now docker
 usermod -aG docker ec2-user
-
-mkdir -p /opt/moshimoshi
-chmod 700 /opt/moshimoshi
-install -d -m 700 /etc/moshimoshi
 
 aws --version
 docker --version
@@ -570,6 +572,13 @@ STATE="/opt/moshimoshi/current-tag"
 
 test -f "$ENV_FILE" || { echo "missing $ENV_FILE"; exit 1; }
 
+# Both directories come from user data at first boot, but that script runs under
+# `set -e` and aborts at its first failure — a Docker install that fails there
+# leaves /opt/moshimoshi missing. The deploy must be able to write its own state
+# regardless, so recreate both rather than assuming the bootstrap finished.
+install -d -m 700 "$(dirname "$ENV_FILE")"
+install -d -m 700 "$(dirname "$STATE")"
+
 aws ecr get-login-password --region "$REGION" \
   | docker login --username AWS --password-stdin "$REGISTRY"
 
@@ -590,7 +599,10 @@ start_container() {
 
 start_container "$TAG"
 
-for _ in $(seq 1 30); do
+# 60 attempts of 2 s: a first deploy on a small instance has to load a cold
+# image and start Prisma before /health answers, and a good deploy exits on the
+# first success anyway.
+for _ in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
     echo "deployed $TAG"
     exit 0
@@ -599,6 +611,11 @@ for _ in $(seq 1 30); do
 done
 
 echo "health check failed for $TAG" >&2
+# The container is already running, so its state and last lines are the only
+# evidence of why /health never answered. Without them the failure is a bare
+# exit status.
+docker ps -a --format '{{.Names}}\t{{.Status}}' >&2 || true
+docker logs --tail 50 moshimoshi-api >&2 || true
 if [ -n "$PREVIOUS" ]; then
   echo "$PREVIOUS" > "$STATE"
   start_container "$PREVIOUS"

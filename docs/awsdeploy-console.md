@@ -343,15 +343,17 @@ Open **Advanced details → User data** and paste:
 #!/bin/bash
 set -euxo pipefail
 
+# Layout first: this script aborts at its first failure, and a package step that
+# fails must not leave the deploy without its state directories.
+mkdir -p /opt/moshimoshi
+chmod 700 /opt/moshimoshi
+install -d -m 700 /etc/moshimoshi
+
 # AL2023 ships AWS CLI v2. Keep OS updates out of the bootstrap so a repo
 # hiccup cannot stop Docker from being installed; patch separately later.
 dnf install -y docker jq
 systemctl enable --now docker
 usermod -aG docker ec2-user
-
-mkdir -p /opt/moshimoshi
-chmod 700 /opt/moshimoshi
-install -d -m 700 /etc/moshimoshi
 
 aws --version
 docker --version
@@ -753,6 +755,13 @@ STATE="/opt/moshimoshi/current-tag"
 
 test -f "$ENV_FILE" || { echo "missing $ENV_FILE"; exit 1; }
 
+# Both directories come from user data at first boot, but that script runs under
+# `set -e` and aborts at its first failure — a Docker install that fails there
+# leaves /opt/moshimoshi missing. The deploy must be able to write its own state
+# regardless, so recreate both rather than assuming the bootstrap finished.
+install -d -m 700 "$(dirname "$ENV_FILE")"
+install -d -m 700 "$(dirname "$STATE")"
+
 aws ecr get-login-password --region "$REGION" \
   | docker login --username AWS --password-stdin "$REGISTRY"
 
@@ -772,7 +781,10 @@ start_container() {
 
 start_container "$TAG"
 
-for _ in $(seq 1 30); do
+# 60 attempts of 2 s: a first deploy on a small instance has to load a cold
+# image and start Prisma before /health answers, and a good deploy exits on the
+# first success anyway.
+for _ in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
     echo "deployed $TAG"
     exit 0
@@ -781,6 +793,11 @@ for _ in $(seq 1 30); do
 done
 
 echo "health check failed for $TAG" >&2
+# The container is already running, so its state and last lines are the only
+# evidence of why /health never answered. Without them the failure is a bare
+# exit status.
+docker ps -a --format '{{.Names}}\t{{.Status}}' >&2 || true
+docker logs --tail 50 moshimoshi-api >&2 || true
 if [ -n "$PREVIOUS" ]; then
   echo "$PREVIOUS" > "$STATE"
   start_container "$PREVIOUS"
@@ -1109,6 +1126,7 @@ are on; take a manual snapshot before risky migrations.
 | `ERR_MODULE_NOT_FOUND @moshimoshi/shared` | Build did not inline shared; rebuild the image |
 | SSM command never runs | Instance not **Managed**, instance profile missing, or no outbound 443 |
 | Docker missing after launch | User data runs only on first boot; a failed command aborts it. Check `/var/log/cloud-init-output.log` and run `sudo dnf install -y docker jq && sudo systemctl enable --now docker` |
+| Deploy fails with `/opt/moshimoshi/current-tag: No such file or directory` | Same cause: the bootstrap aborted before `mkdir -p /opt/moshimoshi`. Run `sudo install -d -m 700 /opt/moshimoshi`. Newer `deploy-api` creates it itself |
 | Unexpected ACM charge ($7 or $79) | The certificate was requested as **exportable**. Not needed for an ALB. Request a non-exportable one, delete the paid one, and open a billing support case for a refund |
 | Deploy health check times out | `docker logs moshimoshi-api`; usually a missing env value |
 | FCM push fails with a missing webpack chunk | The running process is older than `dist`, or only `main.js` was copied. Restart after building; deploy the whole `apps/api/dist` directory |

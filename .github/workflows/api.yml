@@ -187,16 +187,21 @@ jobs:
             --comment "deploy ${{ github.sha }}" \
             --query 'Command.CommandId' --output text)
 
+          echo "SSM command: $COMMAND_ID"
+
           # The waiter exits non-zero when the remote command failed, and the
           # invocation output is the only place the deploy script's own log lines
-          # surface in this run.
+          # surface in this run. Both streams and the exit status are printed: a
+          # script that dies before its first echo writes to stderr only, which is
+          # how a missing Docker install looks like an unexplained failure.
           if ! aws ssm wait command-executed \
               --command-id "$COMMAND_ID" \
               --instance-id "${{ vars.EC2_INSTANCE_ID }}"; then
             aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
               --instance-id "${{ vars.EC2_INSTANCE_ID }}" \
-              --query 'StandardOutputContent' --output text
+              --query '{Status: Status, StdOut: StandardOutputContent, StdErr: StandardErrorContent}' \
+              --output json
             exit 1
           fi
 
