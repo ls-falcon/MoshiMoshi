@@ -48,5 +48,13 @@ process.env.TELNYX_PUBLIC_KEY =
 // push before dialling. Forced to zero so the suites do not pay the real delay.
 process.env.DIRECT_RING_REGISTER_DELAY_MS = '0';
 
+// Spec 009 RF-19: the ringback is an operator-configured asset, and the service
+// deliberately plays nothing when it is unset, so the allow-path suite was
+// asserting a playback that had never been requested. Every developer's
+// `apps/api/.env` has a value, which is why only CI caught it. Pinned rather than
+// defaulted: a local `.env` with `RINGBACK_TONE_URL=""` would otherwise reproduce
+// the same silent failure.
+process.env.RINGBACK_TONE_URL = 'https://media.example.test/ringback.wav';
+
 // Spec 019 RF-5: the mailbox greeting is spoken by the assistant, so there is no
 // greeting asset to configure in the e2e environment.
