@@ -308,6 +308,23 @@ describe('TakeoverCoordinator (Spec 014 Task 4, RF-1, RF-2, RF-11, RF-12, RF-13,
       }
     });
 
+    it('re-arms the dismissal timer when the backend extends the offer (Spec 009 RF-8)', async () => {
+      jest.useFakeTimers();
+      try {
+        const { coordinator, deps } = harness({ present: false });
+        await coordinator.presentOffer({ ...offer(), deadlineAtMs: Date.now() + 1_000 });
+
+        coordinator.extendOffer(CALL_ID, Date.now() + 5_000);
+        await jest.advanceTimersByTimeAsync(1_100);
+        expect(deps.hideSurface).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(4_000);
+        expect(deps.hideSurface).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('withdraw(callId) dismisses only the matching offer (Spec 014 RF-9)', async () => {
       const { coordinator, deps } = harness({ present: false });
       await coordinator.presentOffer(offer());

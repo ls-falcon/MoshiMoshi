@@ -54,8 +54,8 @@ jest.mock('@react-native-firebase/app', () => ({
 
 jest.mock('expo-contacts', () => ({
   requestPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
-  getContactsAsync: jest.fn().mockResolvedValue({ data: [] }),
-  Fields: { PhoneNumbers: 'phoneNumbers' },
+  Contact: { getAllDetails: jest.fn().mockResolvedValue([]) },
+  ContactField: { FULL_NAME: 'fullName', PHONES: 'phones' },
 }));
 
 jest.mock('expo-file-system/legacy', () => ({
@@ -87,4 +87,25 @@ jest.mock('react-native-keyboard-controller', () => {
     KeyboardAwareScrollView: (props) => React.createElement(ScrollView, props),
     KeyboardAvoidingView: (props) => React.createElement(View, props),
   };
+});
+
+/**
+ * `lucide-react-native`: the barrel re-exports every icon (about 1.8k ESM
+ * modules), which no screen test asserts on. Loading it per suite costs minutes
+ * of transform time and made a render test time out under parallel load, so it
+ * is replaced by one inert component for every named export.
+ */
+jest.mock('lucide-react-native', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+
+  const Icon = ({ size, color, strokeWidth, ...rest }) => React.createElement(View, rest);
+  const module = { __esModule: true };
+
+  return new Proxy(module, {
+    get: (target, property) => {
+      if (property === '__esModule') return true;
+      return typeof property === 'symbol' ? undefined : Icon;
+    },
+  });
 });

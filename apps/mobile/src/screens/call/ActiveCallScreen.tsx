@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PhoneCall } from 'lucide-react-native';
 
+import { Text } from '../../components/AppText';
 import {
   CONNECT_FAILED_MESSAGE,
   type WebRtcCallManager,
@@ -70,7 +72,7 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
   useEffect(() => {
     let cancelled = false;
 
-    // Spec 014: the Answer POST is consent only — no leg, no credential. The
+    // Spec 014: the Answer POST is consent only: no leg, no credential. The
     // backend dials the device's own WebRTC identity; the session adopts the
     // inbound leg it produces.
     void manager
@@ -116,8 +118,8 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
 
   if (status === 'failed') {
     return (
-      <View className="flex-1 items-center justify-center bg-[#fbfaff] p-6">
-        <Text testID="active-call-error" className="text-center text-[15px] text-[#b42318]">
+      <View className="flex-1 items-center justify-center bg-canvas p-6">
+        <Text testID="active-call-error" className="text-center text-[15px] leading-6 text-danger">
           {connectError}
         </Text>
         {onClose ? (
@@ -125,9 +127,9 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
             testID="active-call-error-close-button"
             accessibilityRole="button"
             onPress={onClose}
-            className="mt-6 rounded-2xl px-4 py-2.5 active:bg-[#efedf4]"
+            className="mt-6 min-h-[44px] justify-center rounded-small px-4 active:bg-brand-soft"
           >
-            <Text className="text-[15px] font-semibold text-[#5b6472]">{CLOSE_LABEL}</Text>
+            <Text className="text-[15px] font-semibold text-secondary">{CLOSE_LABEL}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -136,8 +138,11 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
 
   if (activeCall === null && manager.lastEndReason !== null) {
     return (
-      <View className="flex-1 items-center justify-center bg-[#fbfaff] p-6">
-        <Text testID="active-call-ended" className="text-center text-[17px] font-semibold text-[#171525]">
+      <View className="flex-1 items-center justify-center bg-canvas p-6">
+        <Text
+          testID="active-call-ended"
+          className="text-center text-[17px] font-semibold text-ink"
+        >
           {manager.banner ?? CALL_ENDED_LABEL}
         </Text>
         {onClose ? (
@@ -145,9 +150,9 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
             testID="active-call-ended-close-button"
             accessibilityRole="button"
             onPress={onClose}
-            className="mt-6 rounded-2xl px-4 py-2.5 active:bg-[#efedf4]"
+            className="mt-6 min-h-[44px] justify-center rounded-small px-4 active:bg-brand-soft"
           >
-            <Text className="text-[15px] font-semibold text-[#5b6472]">{CLOSE_LABEL}</Text>
+            <Text className="text-[15px] font-semibold text-secondary">{CLOSE_LABEL}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -158,8 +163,8 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
   // is established.
   if (status === 'connecting' || !activeCall) {
     return (
-      <View className="flex-1 items-center justify-center bg-[#fbfaff] p-6">
-        <Text testID="active-call-connecting" className="text-2xl font-semibold text-[#171525]">
+      <View className="flex-1 items-center justify-center bg-canvas p-6">
+        <Text testID="active-call-connecting" className="text-[22px] font-semibold text-ink">
           {CONNECTING_LABEL}
         </Text>
       </View>
@@ -167,25 +172,35 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
   }
 
   return (
-    <View
-      className="flex-1 items-center bg-[#fbfaff] px-6"
-      style={{ paddingTop: insets.top + 32 }}
-    >
-      <Text className="text-xl font-bold text-[#11181c]">{IN_CALL_LABEL}</Text>
-      <Text testID="active-call-number" className="mt-4 text-[30px] font-semibold text-[#11181c]">
-        {activeCall.callerNumber}
-      </Text>
-      <Text testID="active-call-duration" className="mt-2 text-lg text-[#5b6472]">
-        {formatElapsed(elapsed)}
-      </Text>
-
-      {manager.banner ? (
-        <Text testID="active-call-banner" className="mt-4 px-6 text-center text-sm text-[#b42318]">
-          {manager.banner}
+    <View className="flex-1 bg-canvas px-5" style={{ paddingTop: insets.top + 32 }}>
+      <View className="items-center">
+        <View className="h-16 w-16 items-center justify-center rounded-mark bg-brand-soft">
+          <PhoneCall size={26} color="#5b49d1" strokeWidth={1.75} />
+        </View>
+        <Text className="mt-4 text-[11px] font-semibold tracking-[0.12em] text-muted">
+          {IN_CALL_LABEL}
         </Text>
-      ) : null}
+        <Text
+          testID="active-call-number"
+          className="mt-2 text-[30px] font-semibold leading-tight tracking-[-0.04em] text-ink"
+        >
+          {activeCall.callerNumber}
+        </Text>
+        <Text testID="active-call-duration" className="mt-2 text-lg text-secondary">
+          {formatElapsed(elapsed)}
+        </Text>
 
-      <View className="mt-12 flex-row gap-4">
+        {manager.banner ? (
+          <Text
+            testID="active-call-banner"
+            className="mt-4 text-center text-sm leading-6 text-danger"
+          >
+            {manager.banner}
+          </Text>
+        ) : null}
+      </View>
+
+      <View className="mt-10 flex-row gap-3">
         <Control
           testID="active-call-mute"
           label={manager.muteLabel}
@@ -211,9 +226,9 @@ export function ActiveCallScreen({ manager, offer, onClose }: ActiveCallScreenPr
           testID="active-call-close-button"
           accessibilityRole="button"
           onPress={onClose}
-          className="mt-10 rounded-2xl px-4 py-2.5 active:bg-[#efedf4]"
+          className="mt-8 min-h-[44px] items-center justify-center rounded-small active:bg-brand-soft"
         >
-          <Text className="text-[15px] font-semibold text-[#5b6472]">{CLOSE_LABEL}</Text>
+          <Text className="text-[15px] font-semibold text-secondary">{CLOSE_LABEL}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -233,6 +248,13 @@ function Control({
   destructive?: boolean;
   onPress: () => void;
 }) {
+  const skin = destructive
+    ? 'bg-danger'
+    : active
+      ? 'bg-brand'
+      : 'border border-line-strong bg-card';
+  const text = destructive || active ? 'text-white' : 'text-ink';
+
   return (
     <Pressable
       testID={testID}
@@ -240,17 +262,9 @@ function Control({
       accessibilityState={{ selected: active }}
       accessibilityLabel={label}
       onPress={onPress}
-      className={`rounded-full px-5 py-4 active:opacity-70 ${
-        destructive ? 'bg-[#fee4e2]' : active ? 'bg-[#cfe0ff]' : 'bg-[#eef2f7]'
-      }`}
+      className={`min-h-[56px] flex-1 items-center justify-center rounded-panel px-2 active:scale-[0.985] ${skin}`}
     >
-      <Text
-        className={`text-[15px] font-semibold ${
-          destructive ? 'text-[#b42318]' : 'text-[#11181c]'
-        }`}
-      >
-        {label}
-      </Text>
+      <Text className={`text-center text-[13px] font-semibold ${text}`}>{label}</Text>
     </Pressable>
   );
 }

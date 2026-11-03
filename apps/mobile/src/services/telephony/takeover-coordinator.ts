@@ -151,6 +151,19 @@ export class TakeoverCoordinator {
   }
 
   /**
+   * Spec 009 RF-8: the assistant restarted the decision window when the reason
+   * prompt ended and when the caller started giving it. Re-arm the local dismissal
+   * timer so the surface does not vanish while the backend still accepts an answer.
+   */
+  extendOffer(callControlId: string, deadlineAtMs: number): void {
+    if (this.current?.callControlId !== callControlId) {
+      return;
+    }
+    this.current = { ...this.current, deadlineAtMs };
+    this.armDeadline(this.current);
+  }
+
+  /**
    * Spec 020 RF-3, RF-9: a window that is still in force on the device changes
    * what the offer surface shows, even when the cloud mirror is behind.
    *

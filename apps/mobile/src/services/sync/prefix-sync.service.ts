@@ -63,7 +63,8 @@ export async function writeBlockedPrefixes(
   db: SqliteExecutor,
   prefixes: readonly CallHistoryPrefix[],
 ): Promise<number> {
-  return db.withTransactionAsync(async () => {
+  let written = 0;
+  await db.withTransactionAsync(async () => {
     await db.runAsync(DELETE_ALL);
 
     for (const entry of prefixes) {
@@ -76,8 +77,10 @@ export async function writeBlockedPrefixes(
       ]);
     }
 
-    return prefixes.length;
+    written = prefixes.length;
   });
+
+  return written;
 }
 
 export async function syncBlockedPrefixes(

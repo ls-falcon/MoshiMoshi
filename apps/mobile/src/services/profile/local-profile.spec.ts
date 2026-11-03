@@ -15,7 +15,9 @@ function fakeDb() {
 
   const db: SqliteExecutor = {
     execAsync: async () => undefined,
-    withTransactionAsync: async <T,>(fn: () => Promise<T>) => fn(),
+    withTransactionAsync: async (fn: () => Promise<void>) => {
+      await fn();
+    },
     runAsync: async (sql: string, params: unknown[] = []) => {
       if (sql.startsWith('DELETE')) {
         row = null;

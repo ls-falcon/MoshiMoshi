@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Contact } from 'expo-contacts';
 
 import type {
   PersonalListEntry,
@@ -97,6 +98,24 @@ describe('BlacklistWhitelistScreen (Spec 015 RF-1 through RF-7, RF-19 through RF
         'No pudimos cargar tus listas.',
       ),
     );
+    expect(screen.getByTestId('lists-retry-button')).toBeTruthy();
+  });
+
+  it('offers the device contact numbers from the class-based contacts API', async () => {
+    (Contact.getAllDetails as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'contact-1',
+        fullName: 'Ana Torres',
+        phones: [{ id: 'phone-1', number: '+51988887777' }],
+      },
+    ]);
+    const { store } = fixture();
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-import-button'));
+
+    await waitFor(() => expect(screen.getByText('Ana Torres')).toBeTruthy());
+    expect(screen.getByText('+51988887777')).toBeTruthy();
   });
 
   it('normalizes the input before storing it (RF-1)', async () => {

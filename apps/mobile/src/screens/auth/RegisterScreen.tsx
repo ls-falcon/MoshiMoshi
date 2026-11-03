@@ -1,23 +1,16 @@
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft, LockKeyhole, Mail, Phone, PhoneCall, UserRound } from 'lucide-react-native';
 
 import { extractApiErrorMessage, registerAccount } from '../../api/auth';
 import type { RegistrationSession } from '../../api/auth';
 import { saveSession } from '../../auth/session';
-import {
-  COUNTRY_OPTIONS,
-  DEFAULT_COUNTRY_CODE,
-  validateRegistrationInput,
-} from './registerValidation';
+import { CountryField } from '../../components/CountryField';
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
+import { DEFAULT_COUNTRY_CODE, validateRegistrationInput } from './registerValidation';
 import type { RegistrationErrors, RegistrationInput } from './registerValidation';
 
 /**
@@ -56,9 +49,6 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
   const [errors, setErrors] = useState<RegistrationErrors>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-
-  const selectedCountry =
-    COUNTRY_OPTIONS.find((option) => option.code === countryCode) ?? COUNTRY_OPTIONS[0];
 
   const currentInput = (override: Partial<RegistrationInput> = {}): RegistrationInput => ({
     email,
@@ -119,7 +109,7 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
 
   return (
     <View
-      className="flex-1 bg-[#fbfaff]"
+      className="flex-1 bg-surface"
       style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
     >
       <KeyboardAwareScrollView
@@ -134,78 +124,78 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
         {onBackToInitial ? (
           <Pressable
             accessibilityRole="button"
-            aria-label="Volver"
+            accessibilityLabel="Volver"
             onPress={onBackToInitial}
-            className="-ml-2 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+            className="-ml-2 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
           >
-            <Text className="text-xl text-[#373242]">←</Text>
+            <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
           </Pressable>
         ) : null}
 
         <View className="mt-8">
-          <View className="h-16 w-16 items-center justify-center rounded-[20px] bg-brand">
-            <Text className="text-2xl text-white">📞</Text>
+          <View className="h-16 w-16 items-center justify-center rounded-mark bg-brand">
+            <PhoneCall size={28} color="#ffffff" strokeWidth={2.4} />
           </View>
-          <Text className="mt-6 text-[32px] font-semibold tracking-[-0.04em] text-[#171525]">
+          <Text className="mt-6 text-[32px] font-semibold tracking-[-0.04em] text-ink">
             Crear cuenta
           </Text>
-          <Text className="mt-2 text-[15px] leading-6 text-[#716e7d]">
+          <Text className="mt-2 text-[15px] leading-6 text-secondary">
             Ingresa tus datos para crear tu cuenta y recibir tu número virtual.
           </Text>
         </View>
 
         <View className="mt-8">
-          <Text className="text-[13px] font-semibold text-[#4a4654]">Nombre</Text>
-          <View className="mt-2 flex-row items-center gap-3 rounded-2xl border border-[#e2dfe8] bg-white px-4">
-            <Text className="text-lg text-[#8a8695]">🙍</Text>
+          <Text className="text-[13px] font-semibold text-body">Nombre</Text>
+          <View className="mt-2 flex-row items-center gap-3 rounded-input border border-line-strong bg-card px-4">
+            <UserRound size={20} color="#6b667a" strokeWidth={1.75} />
             <TextInput
               testID="register-firstname-input"
               accessibilityLabel="Nombre"
-              className="h-14 flex-1 text-[#24212d]"
+              className="h-14 flex-1 text-ink"
               value={firstName}
               onChangeText={(value) => handleChange('firstName', value, { firstName: value })}
               onBlur={() => applyValidation({ firstName })}
               autoCorrect={false}
               textContentType="givenName"
               placeholder="Tu nombre"
-              placeholderTextColor="#aaa6b3"
+              placeholderTextColor="#6f6a7a"
             />
           </View>
           {errors.firstName ? (
-            <Text testID="register-firstname-error" className="mt-1 text-xs text-[#b42318]">
+            <Text testID="register-firstname-error" className="mt-1 text-xs text-danger">
               {errors.firstName}
             </Text>
           ) : null}
 
-          <Text className="mt-5 text-[13px] font-semibold text-[#4a4654]">Apellidos</Text>
-          <View className="mt-2 flex-row items-center gap-3 rounded-2xl border border-[#e2dfe8] bg-white px-4">
-            <Text className="text-lg text-[#8a8695]">🙍</Text>
+          <Text className="mt-5 text-[13px] font-semibold text-body">Apellidos</Text>
+          <View className="mt-2 flex-row items-center gap-3 rounded-input border border-line-strong bg-card px-4">
+            <UserRound size={20} color="#6b667a" strokeWidth={1.75} />
             <TextInput
               testID="register-lastname-input"
               accessibilityLabel="Apellidos"
-              className="h-14 flex-1 text-[#24212d]"
+              className="h-14 flex-1 text-ink"
               value={lastName}
               onChangeText={(value) => handleChange('lastName', value, { lastName: value })}
               onBlur={() => applyValidation({ lastName })}
               autoCorrect={false}
               textContentType="familyName"
               placeholder="Tus apellidos"
-              placeholderTextColor="#aaa6b3"
+              placeholderTextColor="#6f6a7a"
             />
           </View>
           {errors.lastName ? (
-            <Text testID="register-lastname-error" className="mt-1 text-xs text-[#b42318]">
+            <Text testID="register-lastname-error" className="mt-1 text-xs text-danger">
               {errors.lastName}
             </Text>
           ) : null}
 
-          <Text className="mt-5 text-[13px] font-semibold text-[#4a4654]">Correo electrónico</Text>
-          <View className="mt-2 flex-row items-center gap-3 rounded-2xl border border-[#e2dfe8] bg-white px-4">
-            <Text className="text-lg text-[#8a8695]">👤</Text>
+          <Text className="mt-5 text-[13px] font-semibold text-body">Correo electrónico</Text>
+          <View className="mt-2 flex-row items-center gap-3 rounded-input border border-line-strong bg-card px-4">
+            <Mail size={20} color="#6b667a" strokeWidth={1.75} />
             <TextInput
               testID="register-email-input"
               accessibilityLabel="Correo electrónico"
-              className="h-14 flex-1 text-[#24212d]"
+              className="h-14 flex-1 text-ink"
               value={email}
               onChangeText={(value) => handleChange('email', value, { email: value })}
               onBlur={() => applyValidation({ email })}
@@ -214,22 +204,22 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
               keyboardType="email-address"
               textContentType="emailAddress"
               placeholder="tucorreo@ejemplo.com"
-              placeholderTextColor="#aaa6b3"
+              placeholderTextColor="#6f6a7a"
             />
           </View>
           {errors.email ? (
-            <Text testID="register-email-error" className="mt-1 text-xs text-[#b42318]">
+            <Text testID="register-email-error" className="mt-1 text-xs text-danger">
               {errors.email}
             </Text>
           ) : null}
 
-          <Text className="mt-5 text-[13px] font-semibold text-[#4a4654]">Contraseña</Text>
-          <View className="mt-2 flex-row items-center gap-3 rounded-2xl border border-[#e2dfe8] bg-white px-4">
-            <Text className="text-lg text-[#8a8695]">🔒</Text>
+          <Text className="mt-5 text-[13px] font-semibold text-body">Contraseña</Text>
+          <View className="mt-2 flex-row items-center gap-3 rounded-input border border-line-strong bg-card px-4">
+            <LockKeyhole size={20} color="#6b667a" strokeWidth={1.75} />
             <TextInput
               testID="register-password-input"
               accessibilityLabel="Contraseña"
-              className="h-14 flex-1 text-[#24212d]"
+              className="h-14 flex-1 text-ink"
               value={password}
               onChangeText={(value) => handleChange('password', value, { password: value })}
               onBlur={() => applyValidation({ password })}
@@ -237,64 +227,38 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
               autoCorrect={false}
               secureTextEntry
               placeholder="Mínimo 8 caracteres"
-              placeholderTextColor="#aaa6b3"
+              placeholderTextColor="#6f6a7a"
             />
           </View>
           {errors.password ? (
-            <Text testID="register-password-error" className="mt-1 text-xs text-[#b42318]">
+            <Text testID="register-password-error" className="mt-1 text-xs text-danger">
               {errors.password}
             </Text>
           ) : null}
 
-          <Text className="mt-5 text-[13px] font-semibold text-[#4a4654]">
+          <Text className="mt-5 text-[13px] font-semibold text-body">País</Text>
+          <View className="mt-2">
+            <CountryField
+              testID="register-country"
+              value={countryCode}
+              onChange={(code) => {
+                setCountryCode(code);
+                if (errors.telephoneNumber) {
+                  applyValidation({ countryCode: code });
+                }
+              }}
+            />
+          </View>
+
+          <Text className="mt-4 text-[13px] font-semibold text-body">
             Número de teléfono
           </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            className="mt-2"
-          >
-            {COUNTRY_OPTIONS.map((option) => {
-              const selected = option.code === countryCode;
-              return (
-                <Pressable
-                  key={option.code}
-                  testID={`register-country-${option.code}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    setCountryCode(option.code);
-                    if (errors.telephoneNumber) {
-                      applyValidation({ countryCode: option.code });
-                    }
-                  }}
-                  className={`mr-2 rounded-full border px-3 py-1.5 ${
-                    selected
-                      ? 'border-brand bg-brand-soft'
-                      : 'border-[#dedbe7] bg-[#f6f8fa]'
-                  }`}
-                >
-                  <Text
-                    className={`text-[13px] font-semibold ${
-                      selected ? 'text-brand' : 'text-[#5b6472]'
-                    }`}
-                  >
-                    {option.code} +{option.callingCode}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          <View className="mt-2 flex-row items-center gap-3 rounded-2xl border border-[#e2dfe8] bg-white px-4">
-            <Text className="text-base font-semibold text-[#5b6472]">
-              +{selectedCountry.callingCode}
-            </Text>
+          <View className="mt-2 flex-row items-center gap-3 rounded-input border border-line-strong bg-card px-4">
+            <Phone size={20} color="#6b667a" strokeWidth={1.75} />
             <TextInput
               testID="register-phone-input"
               accessibilityLabel="Número de teléfono nacional"
-              className="h-14 flex-1 text-[#24212d]"
+              className="h-14 flex-1 text-ink"
               value={telephoneNumber}
               onChangeText={(value) =>
                 handleChange('telephoneNumber', value, { telephoneNumber: value })
@@ -303,14 +267,14 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
               keyboardType="phone-pad"
               textContentType="telephoneNumber"
               placeholder="999999999"
-              placeholderTextColor="#aaa6b3"
+              placeholderTextColor="#6f6a7a"
             />
           </View>
-          <Text className="mt-2 text-xs text-[#8a94a6]">
+          <Text className="mt-2 text-xs text-muted">
             Ingresa tu número nacional; se convertirá a formato internacional.
           </Text>
           {errors.telephoneNumber ? (
-            <Text testID="register-phone-error" className="mt-1 text-xs text-[#b42318]">
+            <Text testID="register-phone-error" className="mt-1 text-xs text-danger">
               {errors.telephoneNumber}
             </Text>
           ) : null}
@@ -322,19 +286,19 @@ export function RegisterScreen({ onRegistered, onBackToInitial }: RegisterScreen
           accessibilityState={{ disabled: submitting }}
           disabled={submitting}
           onPress={handleSubmit}
-          className={`mt-7 h-[54px] items-center justify-center rounded-[17px] active:scale-[0.985] ${
-            submitting ? 'bg-[#b5aaf2]' : 'bg-brand'
+          className={`mt-7 h-[54px] items-center justify-center rounded-button active:scale-[0.985] ${
+            submitting ? 'bg-brand-soft' : 'bg-brand'
           }`}
         >
           {submitting ? (
-            <ActivityIndicator color="#ffffff" testID="register-submit-spinner" />
+            <ActivityIndicator color="#6452dd" testID="register-submit-spinner" />
           ) : (
             <Text className="text-[15px] font-semibold text-white">Crear cuenta</Text>
           )}
         </Pressable>
 
         {submitError ? (
-          <Text testID="register-submit-error" className="mt-4 text-center text-sm text-[#b42318]">
+          <Text testID="register-submit-error" className="mt-4 text-center text-sm text-danger">
             {submitError}
           </Text>
         ) : null}

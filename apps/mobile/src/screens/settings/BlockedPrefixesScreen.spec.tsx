@@ -34,6 +34,11 @@ const US_RULE = {
   isDefault: false,
 };
 
+function selectCountry(code: string) {
+  fireEvent.press(screen.getByTestId('prefix-add-country-trigger'));
+  fireEvent.press(screen.getByTestId(`prefix-add-country-option-${code}`));
+}
+
 describe('BlockedPrefixesScreen (Spec 007 RF-15, RF-16, RF-17, RF-20)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -100,6 +105,7 @@ describe('BlockedPrefixesScreen (Spec 007 RF-15, RF-16, RF-17, RF-20)', () => {
           'No pudimos cargar tus prefijos bloqueados.',
         ),
       );
+      expect(screen.getByTestId('prefixes-retry-button')).toBeTruthy();
     });
   });
 
@@ -107,7 +113,7 @@ describe('BlockedPrefixesScreen (Spec 007 RF-15, RF-16, RF-17, RF-20)', () => {
     it('is closed until the add action is used', () => {
       renderScreen();
 
-      expect(screen.queryByTestId('prefix-add-country-input')).toBeNull();
+      expect(screen.queryByTestId('prefix-add-country-trigger')).toBeNull();
     });
 
     it('opens with a country and a digits field (RF-16)', async () => {
@@ -116,7 +122,7 @@ describe('BlockedPrefixesScreen (Spec 007 RF-15, RF-16, RF-17, RF-20)', () => {
 
       fireEvent.press(screen.getByTestId('prefixes-add-button'));
 
-      expect(screen.getByTestId('prefix-add-country-input')).toBeTruthy();
+      expect(screen.getByTestId('prefix-add-country-trigger')).toBeTruthy();
       expect(screen.getByTestId('prefix-add-digits-input')).toBeTruthy();
     });
 
@@ -125,7 +131,7 @@ describe('BlockedPrefixesScreen (Spec 007 RF-15, RF-16, RF-17, RF-20)', () => {
       await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 
       fireEvent.press(screen.getByTestId('prefixes-add-button'));
-      fireEvent.changeText(screen.getByTestId('prefix-add-country-input'), 'PE');
+      selectCountry('PE');
       fireEvent.changeText(screen.getByTestId('prefix-add-digits-input'), '14');
       await fireEvent.press(screen.getByTestId('prefix-add-submit-button'));
 
@@ -141,7 +147,7 @@ describe('BlockedPrefixesScreen (Spec 007 RF-15, RF-16, RF-17, RF-20)', () => {
       await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 
       fireEvent.press(screen.getByTestId('prefixes-add-button'));
-      fireEvent.changeText(screen.getByTestId('prefix-add-country-input'), 'PE');
+      selectCountry('PE');
       fireEvent.changeText(screen.getByTestId('prefix-add-digits-input'), '14');
       await fireEvent.press(screen.getByTestId('prefix-add-submit-button'));
 
@@ -247,7 +253,7 @@ describe('BlockedPrefixesScreen local persistence (Spec 007 RF-14)', () => {
     await waitFor(() => expect(persistPrefixes).toHaveBeenCalledTimes(1));
 
     fireEvent.press(screen.getByTestId('prefixes-add-button'));
-    fireEvent.changeText(screen.getByTestId('prefix-add-country-input'), 'US');
+    selectCountry('US');
     fireEvent.changeText(screen.getByTestId('prefix-add-digits-input'), '800');
     await fireEvent.press(screen.getByTestId('prefix-add-submit-button'));
 
@@ -273,7 +279,7 @@ describe('BlockedPrefixesScreen local persistence (Spec 007 RF-14)', () => {
     await waitFor(() => expect(persistPrefixes).toHaveBeenCalledTimes(1));
 
     fireEvent.press(screen.getByTestId('prefixes-add-button'));
-    fireEvent.changeText(screen.getByTestId('prefix-add-country-input'), 'PE');
+    selectCountry('PE');
     fireEvent.changeText(screen.getByTestId('prefix-add-digits-input'), '14');
     await fireEvent.press(screen.getByTestId('prefix-add-submit-button'));
 

@@ -79,6 +79,19 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
     await waitFor(() => expect(screen.getByTestId('voicemail-inbox-empty')).toBeTruthy());
   });
 
+  it('offers a retry when the inbox cannot be loaded', async () => {
+    fetchVoicemailsMock.mockRejectedValueOnce(new Error('offline'));
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
+
+    await waitFor(() => expect(screen.getByTestId('voicemail-inbox-error')).toBeTruthy());
+    expect(screen.getByTestId('voicemail-inbox-retry-button')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('voicemail-inbox-retry-button'));
+
+    await waitFor(() => expect(fetchVoicemailsMock).toHaveBeenCalledTimes(2));
+  });
+
   it('downloads before opening the player (RF-10)', async () => {
     fetchVoicemailsMock.mockResolvedValue([message()]);
     const onOpen = jest.fn();

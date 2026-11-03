@@ -51,7 +51,9 @@ function fakeDb() {
       }
     },
     getAllAsync: async <T,>() => (row === null ? [] : [row as T]),
-    withTransactionAsync: async <T,>(fn: () => Promise<T>) => fn(),
+    withTransactionAsync: async (fn: () => Promise<void>) => {
+      await fn();
+    },
   };
 
   return { db, row: () => row };

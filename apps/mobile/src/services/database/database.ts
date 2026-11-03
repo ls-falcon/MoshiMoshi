@@ -11,7 +11,12 @@ export interface SqliteExecutor {
   execAsync(sql: string): Promise<void>;
   runAsync(sql: string, params?: unknown[]): Promise<unknown>;
   getAllAsync<T>(sql: string, params?: unknown[]): Promise<T[]>;
-  withTransactionAsync<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Mirrors `expo-sqlite`: the callback's return value is **not** propagated.
+   * Anything the caller needs must be captured in an outer variable, otherwise a
+   * mutation result silently becomes `undefined` on device.
+   */
+  withTransactionAsync(fn: () => Promise<void>): Promise<void>;
 }
 
 let databasePromise: Promise<SqliteExecutor> | null = null;

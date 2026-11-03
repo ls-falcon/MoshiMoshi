@@ -4,11 +4,10 @@ import {
   Modal,
   Pressable,
   ScrollView,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft, Ban, Plus } from 'lucide-react-native';
 
 import { extractApiErrorMessage } from '../../api/auth';
 import {
@@ -17,6 +16,9 @@ import {
   fetchBlockedPrefixes,
 } from '../../api/calls';
 import type { BlockedPrefix } from '../../api/calls';
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
+import { CountryField, countryChoice } from '../../components/CountryField';
 import { persistPrefixesLocally } from '../../services/sync/local-prefix-store';
 import type { PersistPrefixes } from '../../services/sync/local-prefix-store';
 
@@ -161,17 +163,18 @@ export function BlockedPrefixesScreen({
         <Pressable
           testID="prefixes-back-button"
           accessibilityRole="button"
+          accessibilityLabel="Volver"
           onPress={onBack}
-          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
         >
-          <Text className="text-xl text-[#373242]">←</Text>
+          <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
         </Pressable>
       ) : null}
-      <Text className="text-[11px] font-semibold tracking-[0.15em] text-[#777286]">MOSHIMOSHI</Text>
-      <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-[#171525]">
+      <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">MOSHIMOSHI</Text>
+      <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-ink">
         Prefijos bloqueados
       </Text>
-      <Text className="mt-1 text-sm text-[#767282]">
+      <Text className="mt-1 text-sm text-secondary">
         Bloquea rangos completos de un país
       </Text>
     </View>
@@ -179,7 +182,7 @@ export function BlockedPrefixesScreen({
 
   if (loading) {
     return (
-      <View className="flex-1 bg-[#f8f7fb]">
+      <View className="flex-1 bg-canvas">
         {header}
         <View className="flex-1 items-center justify-center" testID="prefixes-loading">
           <ActivityIndicator color="#6452dd" />
@@ -189,33 +192,49 @@ export function BlockedPrefixesScreen({
   }
 
   return (
-    <View className="flex-1 bg-[#f8f7fb]">
+    <View className="flex-1 bg-canvas">
       {header}
 
       <ScrollView className="px-5" contentContainerStyle={{ paddingBottom: 96 }}>
         {error ? (
-          <Text testID="prefixes-error" className="mb-3 text-sm text-[#b42318]">
-            {error}
-          </Text>
+          <View className="mb-3">
+            <Text testID="prefixes-error" className="text-sm text-danger">
+              {error}
+            </Text>
+            <Pressable
+              testID="prefixes-retry-button"
+              accessibilityRole="button"
+              onPress={() => {
+                setLoading(true);
+                void load();
+              }}
+              className="mt-2 self-start rounded-small bg-brand px-4 py-2 active:opacity-80"
+            >
+              <Text className="text-sm font-semibold text-white">Reintentar</Text>
+            </Pressable>
+          </View>
         ) : null}
 
         {prefixes.length === 0 && !error ? (
           <View testID="prefixes-empty" className="items-center py-12">
-            <Text className="text-base font-semibold text-[#11181c]">{EMPTY_MESSAGE}</Text>
-            <Text className="mt-2 text-center text-[13px] text-[#8a94a6]">{EMPTY_HINT}</Text>
+            <View className="h-16 w-16 items-center justify-center rounded-empty bg-brand-soft">
+              <Ban size={26} color="#6452dd" strokeWidth={1.75} />
+            </View>
+            <Text className="mt-4 text-base font-semibold text-ink">{EMPTY_MESSAGE}</Text>
+            <Text className="mt-2 text-center text-[13px] text-muted">{EMPTY_HINT}</Text>
           </View>
         ) : null}
 
         {groupByCountry(prefixes).map(([country, entries]) => (
           <View key={country} testID={`prefix-group-${country}`} className="mb-5">
-            <Text className="mb-2 text-[13px] font-bold text-[#5b6472]">{country}</Text>
+            <Text className="mb-2 text-[13px] font-bold text-secondary">{country}</Text>
             {entries.map((entry) => (
               <View
                 key={entry.prefixId}
                 testID={`prefix-row-${entry.prefixId}`}
-                className="mb-2 flex-row items-center justify-between rounded-2xl border border-[#e9e6ee] bg-white px-4 py-3"
+                className="mb-2 flex-row items-center justify-between rounded-card border border-line bg-card px-4 py-3"
               >
-                <Text className="text-[17px] font-semibold text-[#11181c]">
+                <Text className="text-[17px] font-semibold text-ink">
                   {entry.blockedNumber}
                 </Text>
                 <Pressable
@@ -223,9 +242,9 @@ export function BlockedPrefixesScreen({
                   accessibilityRole="button"
                   accessibilityLabel={`${DELETE_LABEL} ${entry.blockedNumber}`}
                   onPress={() => void remove(entry.prefixId)}
-                  className="rounded-xl px-2.5 py-1.5 active:bg-[#fdecec]"
+                  className="rounded-small px-2.5 py-1.5 active:bg-danger-soft"
                 >
-                  <Text className="text-sm font-semibold text-[#b42318]">{DELETE_LABEL}</Text>
+                  <Text className="text-sm font-semibold text-danger">{DELETE_LABEL}</Text>
                 </Pressable>
               </View>
             ))}
@@ -238,45 +257,49 @@ export function BlockedPrefixesScreen({
         accessibilityRole="button"
         onPress={openModal}
         style={{ bottom: insets.bottom + 16 }}
-        className="absolute left-5 right-5 h-[54px] flex-row items-center justify-center gap-2 rounded-[17px] bg-brand active:scale-[0.985]"
+        className="absolute left-5 right-5 h-[54px] flex-row items-center justify-center gap-2 rounded-button bg-brand active:scale-[0.985]"
       >
-        <Text className="text-lg font-semibold text-white">+</Text>
+        <Plus size={18} color="#ffffff" strokeWidth={2.2} />
         <Text className="text-[15px] font-semibold text-white">{ADD_LABEL}</Text>
       </Pressable>
 
-      <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={closeModal}>
-        <View className="flex-1 justify-center bg-[#171525]/50 p-6">
-          <View className="rounded-3xl bg-white p-5">
-            <Text className="mb-4 text-lg font-bold text-[#11181c]">{ADD_LABEL}</Text>
+      <Modal
+        visible={modalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeModal}
+        accessibilityViewIsModal
+      >
+        <View className="flex-1 justify-center bg-ink/50 p-6">
+          <View className="rounded-panel bg-card p-5">
+            <Text className="mb-4 text-lg font-bold text-ink">{ADD_LABEL}</Text>
 
-            <Text className="mb-1.5 text-[13px] text-[#5b6472]">País (ISO 3166-1)</Text>
-            <TextInput
-              testID="prefix-add-country-input"
-              accessibilityLabel="Código de país"
-              className="mb-3.5 rounded-xl border border-[#e2dfe8] px-3 py-3 text-base text-[#11181c]"
+            <Text className="mb-1.5 text-[13px] text-secondary">País</Text>
+            <CountryField
+              testID="prefix-add-country"
               value={countryCode}
-              onChangeText={setCountryCode}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              maxLength={2}
-              placeholder="PE"
-              placeholderTextColor="#c4ccd6"
+              onChange={setCountryCode}
             />
 
-            <Text className="mb-1.5 text-[13px] text-[#5b6472]">Prefijo</Text>
+            <Text className="mb-1.5 mt-3.5 text-[13px] text-secondary">Prefijo</Text>
             <TextInput
               testID="prefix-add-digits-input"
               accessibilityLabel="Dígitos del prefijo"
-              className="mb-3.5 rounded-xl border border-[#e2dfe8] px-3 py-3 text-base text-[#11181c]"
+              className="rounded-input border border-line-strong px-3 py-3 text-base text-ink"
               value={digits}
               onChangeText={setDigits}
               keyboardType="number-pad"
               placeholder="14"
-              placeholderTextColor="#c4ccd6"
+              placeholderTextColor="#6f6a7a"
             />
+            <Text className="mb-3.5 mt-1.5 text-xs text-muted">
+              {countryChoice(countryCode)
+                ? `Se bloquea después del código de país +${countryChoice(countryCode)?.callingCode}.`
+                : 'Selecciona el país para ver el código de llamada.'}
+            </Text>
 
             {formError ? (
-              <Text testID="prefix-add-error" className="mb-3 text-sm text-[#b42318]">
+              <Text testID="prefix-add-error" className="mb-3 text-sm text-danger">
                 {formError}
               </Text>
             ) : null}
@@ -286,9 +309,9 @@ export function BlockedPrefixesScreen({
                 testID="prefix-add-cancel-button"
                 accessibilityRole="button"
                 onPress={closeModal}
-                className="justify-center rounded-xl px-4 py-3"
+                className="justify-center rounded-small px-4 py-3"
               >
-                <Text className="text-[15px] font-semibold text-[#5b6472]">
+                <Text className="text-[15px] font-semibold text-secondary">
                   {ADD_CANCEL_LABEL}
                 </Text>
               </Pressable>
@@ -298,7 +321,7 @@ export function BlockedPrefixesScreen({
                 accessibilityState={{ disabled: saving }}
                 disabled={saving}
                 onPress={() => void submit()}
-                className="ml-2 min-w-[96px] items-center justify-center rounded-xl bg-brand px-5 py-3 active:scale-[0.985]"
+                className="ml-2 min-w-[96px] items-center justify-center rounded-small bg-brand px-5 py-3 active:scale-[0.985]"
               >
                 <Text className="text-[15px] font-semibold text-white">{ADD_SUBMIT_LABEL}</Text>
               </Pressable>

@@ -67,7 +67,8 @@ describe('RegisterScreen', () => {
   it('defaults to PE and shows its calling-code prefix (RF-20)', () => {
     renderScreen();
 
-    expect(screen.getByTestId('register-country-PE').props.accessibilityState.selected).toBe(true);
+    expect(screen.getByTestId('register-country-trigger')).toBeTruthy();
+    expect(screen.getByText('Perú')).toBeTruthy();
     expect(screen.getByText('+51')).toBeTruthy();
   });
 
@@ -163,7 +164,8 @@ describe('RegisterScreen', () => {
     registerAccountMock.mockResolvedValue(sessionResponse());
     renderScreen();
 
-    fireEvent.press(screen.getByTestId('register-country-US'));
+    fireEvent.press(screen.getByTestId('register-country-trigger'));
+    fireEvent.press(screen.getByTestId('register-country-option-US'));
     expect(screen.getByText('+1')).toBeTruthy();
 
     fillValidForm();

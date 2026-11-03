@@ -92,8 +92,8 @@ class FakeDb implements SqliteExecutor {
     return { changes: 0 };
   }
 
-  async withTransactionAsync<T>(fn: () => Promise<T>): Promise<T> {
-    return fn();
+  async withTransactionAsync(fn: () => Promise<void>): Promise<void> {
+    await fn();
   }
 }
 

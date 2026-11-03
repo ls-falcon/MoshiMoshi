@@ -1,17 +1,14 @@
 import { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft, Eye, EyeOff, PhoneCall } from 'lucide-react-native';
 
 import { extractApiErrorMessage, extractApiStatus, loginAccount } from '../../api/auth';
 import type { AuthenticatedSession } from '../../api/auth';
 import { saveTokens } from '../../services/storage/token-storage';
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
 import { formatCountdown } from './countdown';
 import { LOCKOUT_FALLBACK_SECONDS, lockoutSecondsFromMessage } from './loginLockout';
 import { validateLoginInput } from './loginValidation';
@@ -104,127 +101,140 @@ export function LoginScreen({ onLoggedIn, onGoToRegister, onBackToInitial }: Log
     : null;
 
   return (
-    <KeyboardAwareScrollView
-      style={{ flex: 1, backgroundColor: '#fbfaff' }}
-      contentContainerStyle={{ padding: 24, paddingTop: insets.top + 16, paddingBottom: 48 }}
-      keyboardShouldPersistTaps="handled"
-    >
-      {onBackToInitial ? (
-        <Pressable
-          testID="login-back-button"
-          accessibilityRole="button"
-          accessibilityLabel="Volver"
-          onPress={onBackToInitial}
-          className="-ml-2 mb-4 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
-        >
-          <Text className="text-xl text-[#373242]">←</Text>
-        </Pressable>
-      ) : null}
+    <View className="flex-1 bg-surface">
+      <KeyboardAwareScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ padding: 24, paddingTop: insets.top + 16, paddingBottom: 48 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        {onBackToInitial ? (
+          <Pressable
+            testID="login-back-button"
+            accessibilityRole="button"
+            accessibilityLabel="Volver"
+            onPress={onBackToInitial}
+            className="-ml-2 mb-4 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
+          >
+            <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
+          </Pressable>
+        ) : null}
 
-      <View className="h-16 w-16 items-center justify-center rounded-[20px] bg-brand">
-        <Text className="text-2xl text-white">📞</Text>
-      </View>
-      <Text className="mt-6 text-[30px] font-bold text-[#171525]">Iniciar sesión</Text>
-      <Text className="mb-5 mt-1.5 text-[15px] text-[#716e7d]">
-        Ingresa tus credenciales para acceder a MoshiMoshi.
-      </Text>
-
-      <Text className="mb-1.5 mt-4 text-sm font-semibold text-[#4a4654]">Correo electrónico</Text>
-      <TextInput
-        testID="login-email-input"
-        accessibilityLabel="Correo electrónico"
-        className="rounded-2xl border border-[#e2dfe8] bg-white px-4 py-3 text-base text-[#24212d]"
-        value={email}
-        onChangeText={setEmail}
-        onBlur={() => {
-          if (errors.email) applyValidation();
-        }}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="email-address"
-        textContentType="emailAddress"
-        placeholder="tucorreo@ejemplo.com"
-        placeholderTextColor="#9aa4b2"
-      />
-      {errors.email ? (
-        <Text testID="login-email-error" className="mt-3 text-center text-sm text-[#b42318]">
-          {errors.email}
+        <View className="h-16 w-16 items-center justify-center rounded-mark bg-brand">
+          <PhoneCall size={28} color="#ffffff" strokeWidth={2.4} />
+        </View>
+        <Text className="mt-6 text-[32px] font-semibold tracking-[-0.04em] text-ink">
+          Iniciar sesión
         </Text>
-      ) : null}
+        <Text className="mb-5 mt-1.5 text-[15px] leading-6 text-secondary">
+          Ingresa tus credenciales para acceder a MoshiMoshi.
+        </Text>
 
-      <Text className="mb-1.5 mt-4 text-sm font-semibold text-[#4a4654]">Contraseña</Text>
-      <View className="flex-row items-center">
+        <Text className="mb-1.5 mt-4 text-[13px] font-semibold text-body">Correo electrónico</Text>
         <TextInput
-          testID="login-password-input"
-          accessibilityLabel="Contraseña"
-          className="flex-1 rounded-2xl border border-[#e2dfe8] bg-white px-4 py-3 text-base text-[#24212d]"
-          value={password}
-          onChangeText={setPassword}
+          testID="login-email-input"
+          accessibilityLabel="Correo electrónico"
+          className="rounded-input border border-line-strong bg-card px-4 py-3 text-base text-ink"
+          value={email}
+          onChangeText={setEmail}
           onBlur={() => {
-            if (errors.password) applyValidation();
+            if (errors.email) applyValidation();
           }}
           autoCapitalize="none"
           autoCorrect={false}
-          secureTextEntry={!showPassword}
-          placeholder="Tu contraseña"
-          placeholderTextColor="#9aa4b2"
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          placeholder="tucorreo@ejemplo.com"
+          placeholderTextColor="#6f6a7a"
         />
+        {errors.email ? (
+          <Text testID="login-email-error" className="mt-3 text-center text-sm text-danger">
+            {errors.email}
+          </Text>
+        ) : null}
+
+        <Text className="mb-1.5 mt-4 text-[13px] font-semibold text-body">Contraseña</Text>
+        <View className="flex-row items-center">
+          <TextInput
+            testID="login-password-input"
+            accessibilityLabel="Contraseña"
+            className="flex-1 rounded-input border border-line-strong bg-card px-4 py-3 text-base text-ink"
+            value={password}
+            onChangeText={setPassword}
+            onBlur={() => {
+              if (errors.password) applyValidation();
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry={!showPassword}
+            placeholder="Tu contraseña"
+            placeholderTextColor="#6f6a7a"
+          />
+          <Pressable
+            testID="login-password-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            onPress={() => setShowPassword((visible) => !visible)}
+            className="ml-2 h-[50px] w-[50px] items-center justify-center rounded-input border border-line-strong bg-card active:opacity-75"
+          >
+            {showPassword ? (
+              <EyeOff size={20} color="#5b49d1" strokeWidth={1.75} />
+            ) : (
+              <Eye size={20} color="#5b49d1" strokeWidth={1.75} />
+            )}
+          </Pressable>
+        </View>
+        {errors.password ? (
+          <Text testID="login-password-error" className="mt-3 text-center text-sm text-danger">
+            {errors.password}
+          </Text>
+        ) : null}
+
         <Pressable
-          testID="login-password-toggle"
+          testID="login-submit-button"
           accessibilityRole="button"
-          accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-          onPress={() => setShowPassword((visible) => !visible)}
-          className="ml-2 rounded-2xl border border-[#e2dfe8] bg-white px-3 py-3 active:opacity-75"
+          accessibilityState={{ disabled: submitting || locked }}
+          disabled={submitting || locked}
+          onPress={handleSubmit}
+          className={`mt-7 h-[54px] items-center justify-center rounded-button active:scale-[0.985] ${
+            locked ? 'bg-brand-soft' : 'bg-brand'
+          }`}
         >
-          <Text className="text-sm font-semibold text-[#5b49d1]">
-            {showPassword ? 'Ocultar' : 'Mostrar'}
+          {submitting ? (
+            <ActivityIndicator
+              color={locked ? '#6452dd' : '#ffffff'}
+              testID="login-submit-spinner"
+            />
+          ) : (
+            <Text
+              className={`text-[15px] font-semibold ${locked ? 'text-body' : 'text-white'}`}
+            >
+              Iniciar sesión
+            </Text>
+          )}
+        </Pressable>
+
+        {lockoutText ? (
+          <Text testID="login-lockout" className="mt-3 text-center text-sm text-danger">
+            {lockoutText}
+          </Text>
+        ) : null}
+        {submitError ? (
+          <Text testID="login-error" className="mt-3 text-center text-sm text-danger">
+            {submitError}
+          </Text>
+        ) : null}
+
+        <Pressable
+          testID="login-goto-register"
+          accessibilityRole="button"
+          onPress={onGoToRegister}
+          className="mt-5 min-h-[44px] items-center justify-center active:opacity-75"
+        >
+          <Text className="text-[15px] font-semibold text-brand-deep">
+            ¿No tienes cuenta? Crear una
           </Text>
         </Pressable>
-      </View>
-      {errors.password ? (
-        <Text testID="login-password-error" className="mt-3 text-center text-sm text-[#b42318]">
-          {errors.password}
-        </Text>
-      ) : null}
-
-      <Pressable
-        testID="login-submit-button"
-        accessibilityRole="button"
-        accessibilityState={{ disabled: submitting || locked }}
-        disabled={submitting || locked}
-        onPress={handleSubmit}
-        className={`mt-7 h-[54px] items-center justify-center rounded-[17px] active:scale-[0.985] ${
-          locked ? 'bg-[#b5aaf2]' : 'bg-brand'
-        }`}
-      >
-        {submitting ? (
-          <ActivityIndicator color="#ffffff" testID="login-submit-spinner" />
-        ) : (
-          <Text className="text-base font-semibold text-white">Iniciar sesión</Text>
-        )}
-      </Pressable>
-
-      {lockoutText ? (
-        <Text testID="login-lockout" className="mt-3 text-center text-sm text-[#b42318]">
-          {lockoutText}
-        </Text>
-      ) : null}
-      {submitError ? (
-        <Text testID="login-error" className="mt-3 text-center text-sm text-[#b42318]">
-          {submitError}
-        </Text>
-      ) : null}
-
-      <Pressable
-        testID="login-goto-register"
-        accessibilityRole="button"
-        onPress={onGoToRegister}
-        className="mt-5 items-center py-2 active:opacity-75"
-      >
-        <Text className="text-[15px] font-semibold text-[#5b49d1]">
-          ¿No tienes cuenta? Crear una
-        </Text>
-      </Pressable>
-    </KeyboardAwareScrollView>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }

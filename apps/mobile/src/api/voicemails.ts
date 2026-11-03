@@ -82,7 +82,11 @@ export async function downloadVoicemailAudio(
   await FileSystem.makeDirectoryAsync(LOCAL_DIR, { intermediates: true });
 
   const destination = localVoicemailPath(voicemailId);
-  const result = await FileSystem.downloadAsync(url, destination, auth(accessToken));
+  // The URL returned by the authenticated endpoint is already the provider's
+  // public/presigned copy. Sending the API bearer token with it can break a
+  // presigned request ("only one auth mechanism allowed"), so it is downloaded
+  // without headers.
+  const result = await FileSystem.downloadAsync(url, destination);
   if (result.status < 200 || result.status >= 300) {
     throw new Error(`Download failed with status ${result.status}`);
   }

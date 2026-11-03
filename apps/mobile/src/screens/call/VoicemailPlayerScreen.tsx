@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft } from 'lucide-react-native';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 
 import { VOICEMAIL_LABELS } from '@moshimoshi/shared';
 
 import { localVoicemailPath } from '../../api/voicemails';
+import { Text } from '../../components/AppText';
 
 export interface VoicemailPlayerScreenProps {
   voicemailId: number;
@@ -47,40 +49,47 @@ export function VoicemailPlayerScreen({
   };
 
   return (
-    <View className="flex-1 bg-[#fbfaff] px-5" style={{ paddingTop: insets.top + 16 }}>
+    <View className="flex-1 bg-canvas px-5" style={{ paddingTop: insets.top + 16 }}>
       <Pressable
         testID="voicemail-player-back"
         accessibilityRole="button"
+        accessibilityLabel="Volver"
         onPress={onBack}
-        className="-ml-2 mb-3 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+        className="-ml-2 mb-3 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
       >
-        <Text className="text-xl text-[#373242]">←</Text>
+        <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
       </Pressable>
 
-      <Text className="text-[11px] font-semibold tracking-[0.15em] text-[#777286]">
+      <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">
         MENSAJE DE VOZ
       </Text>
-      <Text testID="voicemail-player-caller" className="mt-2 text-[26px] font-semibold text-[#171525]">
+      <Text
+        testID="voicemail-player-caller"
+        className="mt-2 text-[26px] font-semibold leading-tight tracking-[-0.035em] text-ink"
+      >
         {callerNumber || VOICEMAIL_LABELS.unknownCaller}
       </Text>
 
-      <View className="mt-6 rounded-2xl border border-[#e9e6ee] bg-white p-4">
-        <Text className="text-xs font-semibold uppercase tracking-wide text-[#777382]">
+      <View className="mt-6 rounded-card border border-line bg-card p-4">
+        <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">
           Transcripción
         </Text>
-        <Text testID="voicemail-player-transcript" className="mt-2 text-sm leading-6 text-[#11181c]">
+        <Text
+          testID="voicemail-player-transcript"
+          className="mt-2 text-sm leading-6 text-ink"
+        >
           {transcript || VOICEMAIL_LABELS.unknownCaller}
         </Text>
       </View>
 
-      <View className="mt-8 flex-row items-center gap-4">
+      <View className="mt-8 flex-row items-center gap-3">
         <Pressable
           testID="voicemail-player-play"
           accessibilityRole="button"
           onPress={toggle}
-          className="flex-1 items-center rounded-2xl bg-brand py-4 active:scale-[0.99]"
+          className="min-h-[54px] flex-1 items-center justify-center rounded-button bg-brand active:scale-[0.985]"
         >
-          <Text className="text-base font-semibold text-white">
+          <Text className="text-[15px] font-semibold text-white">
             {status.playing ? VOICEMAIL_LABELS.pause : VOICEMAIL_LABELS.play}
           </Text>
         </Pressable>
@@ -88,9 +97,9 @@ export function VoicemailPlayerScreen({
           testID="voicemail-player-delete"
           accessibilityRole="button"
           onPress={onDelete}
-          className="items-center rounded-2xl bg-[#fee4e2] px-5 py-4 active:scale-[0.99]"
+          className="min-h-[54px] items-center justify-center rounded-button bg-danger-soft px-5 active:scale-[0.985]"
         >
-          <Text className="text-base font-semibold text-[#b42318]">{VOICEMAIL_LABELS.delete}</Text>
+          <Text className="text-[15px] font-semibold text-danger">{VOICEMAIL_LABELS.delete}</Text>
         </Pressable>
       </View>
     </View>

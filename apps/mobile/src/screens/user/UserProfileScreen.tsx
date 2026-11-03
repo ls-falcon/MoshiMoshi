@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PhoneCall } from 'lucide-react-native';
 import type { UserProfile } from '@moshimoshi/shared';
 
 import { extractApiErrorMessage } from '../../api/auth';
 import { updateUserProfile } from '../../api/user';
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
 
 export interface UserProfileScreenProps {
   accessToken?: string;
@@ -125,66 +128,66 @@ export function UserProfileScreen({
 
   return (
     <View
-      className="flex-1 bg-[#f8f7fb]"
+      className="flex-1 bg-canvas"
       style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
     >
       <ScrollView className="px-5 pt-5" contentContainerStyle={{ paddingBottom: 32 }}>
-        <Text className="text-[11px] font-semibold tracking-[0.15em] text-[#777286]">
+        <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">
           TU CUENTA
         </Text>
-        <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-[#171525]">
+        <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-ink">
           Perfil de usuario
         </Text>
 
-        <View className="mt-4 overflow-hidden rounded-[24px] bg-brand p-5">
+        <View className="mt-4 overflow-hidden rounded-panel bg-brand p-5">
           <View className="flex-row items-center gap-3">
-            <View className="h-11 w-11 items-center justify-center rounded-2xl bg-white/15">
-              <Text className="text-xl text-white">📞</Text>
+            <View className="h-11 w-11 items-center justify-center rounded-icon bg-white/15">
+              <PhoneCall size={20} color="#ffffff" strokeWidth={2.2} />
             </View>
             <View className="flex-1">
-              <Text className="text-xs text-white/70">Número virtual asignado</Text>
+              <Text className="text-xs text-white">Número virtual asignado</Text>
               <Text
                 testID="profile-virtual-number"
                 className="mt-1 text-xl font-semibold tracking-[-0.02em] text-white"
               >
-                {telnyxNumber ?? 'TBD'}
+                {telnyxNumber ?? 'Número pendiente'}
               </Text>
             </View>
           </View>
         </View>
 
         <View className="mt-7">
-          <Text className="text-sm font-semibold text-[#4a4654]">Nombre</Text>
-          <View className="mt-2 h-14 justify-center rounded-2xl border border-[#e2dfe8] bg-white px-4">
+          <Text className="text-sm font-semibold text-body">Nombre</Text>
+          <View className="mt-2 h-14 justify-center rounded-input border border-line-strong bg-card px-4">
             <TextInput
               testID="profile-name-input"
               accessibilityLabel="Nombre"
-              className="text-[#24212d]"
+              className="text-ink"
               value={name}
               onChangeText={(value) => {
                 setName(value);
                 setSaved(false);
               }}
               placeholder="Tu nombre"
-              placeholderTextColor="#aaa6b3"
+              placeholderTextColor="#6f6a7a"
             />
           </View>
         </View>
 
         <View className="mt-5">
-          <Text className="text-sm font-semibold text-[#4a4654]">Apellidos</Text>
-          <View className="mt-2 h-14 justify-center rounded-2xl border border-[#e2dfe8] bg-white px-4">
+          <Text className="text-sm font-semibold text-body">Apellidos</Text>
+          <View className="mt-2 h-14 justify-center rounded-input border border-line-strong bg-card px-4">
             <TextInput
               testID="profile-lastname-input"
               accessibilityLabel="Apellidos"
-              className="text-[#24212d]"
+              className="text-ink"
               value={lastNameValue}
               onChangeText={(value) => {
                 setLastNameValue(value);
                 setSaved(false);
               }}
               placeholder="Tus apellidos"
-              placeholderTextColor="#aaa6b3"
+              placeholderTextColor="#6f6a7a"
             />
           </View>
         </View>
@@ -195,12 +198,12 @@ export function UserProfileScreen({
           accessibilityState={{ disabled: saving }}
           disabled={saving}
           onPress={handleSave}
-          className={`mt-7 h-[54px] items-center justify-center rounded-[17px] active:scale-[0.985] ${
-            saving ? 'bg-[#b5aaf2]' : 'bg-brand'
+          className={`mt-7 h-[54px] items-center justify-center rounded-button active:scale-[0.985] ${
+            saving ? 'bg-brand-soft' : 'bg-brand'
           }`}
         >
           {saving ? (
-            <ActivityIndicator color="#ffffff" testID="profile-save-spinner" />
+            <ActivityIndicator color="#6452dd" testID="profile-save-spinner" />
           ) : (
             <Text className="text-[15px] font-semibold text-white">
               {saved ? SAVE_SUCCESS : SAVE_LABEL}
@@ -209,33 +212,36 @@ export function UserProfileScreen({
         </Pressable>
 
         {error ? (
-          <Text testID="profile-save-error" className="mt-4 text-center text-sm text-[#b42318]">
+          <Text testID="profile-save-error" className="mt-4 text-center text-sm text-danger">
             {error}
           </Text>
         ) : null}
 
-        <View className="mt-6 border-t border-[#ece9f1] pt-5">
-          <Text className="text-xs font-semibold tracking-[0.08em] text-[#8b8795]">OTROS</Text>
+        <View className="mt-6 border-t border-line pt-5">
+          <Text className="text-xs font-semibold tracking-[0.12em] text-muted">OTROS</Text>
           <Pressable
             testID="profile-signout-button"
             accessibilityRole="button"
             accessibilityLabel={SIGN_OUT_LABEL}
             onPress={() => setConfirmingSignOut(true)}
-            className="mt-3 h-[54px] items-center justify-center rounded-[17px] border border-[#f3c9c4] bg-[#fef3f2] active:scale-[0.985]"
+            className="mt-3 h-[54px] items-center justify-center rounded-button bg-danger-soft active:scale-[0.985]"
           >
-            <Text className="text-[15px] font-semibold text-[#b42318]">{SIGN_OUT_LABEL}</Text>
+            <Text className="text-[15px] font-semibold text-danger">{SIGN_OUT_LABEL}</Text>
           </Pressable>
         </View>
       </ScrollView>
 
-      {confirmingSignOut ? (
-        <View
-          testID="signout-dialog"
-          className="absolute inset-0 items-center justify-center bg-black/40 px-8"
-        >
-          <View className="w-full rounded-[24px] bg-white p-6">
-            <Text className="text-lg font-semibold text-[#171525]">{SIGN_OUT_TITLE}</Text>
-            <Text className="mt-2 text-sm text-[#5f5b69]">{SIGN_OUT_MESSAGE}</Text>
+      <Modal
+        visible={confirmingSignOut}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCancelSignOut}
+        accessibilityViewIsModal
+      >
+        <View className="flex-1 items-center justify-center bg-ink/50 px-8">
+          <View testID="signout-dialog" className="w-full rounded-panel bg-card p-6">
+            <Text className="text-lg font-semibold text-ink">{SIGN_OUT_TITLE}</Text>
+            <Text className="mt-2 text-sm text-secondary">{SIGN_OUT_MESSAGE}</Text>
 
             <Pressable
               testID="signout-cancel"
@@ -243,9 +249,9 @@ export function UserProfileScreen({
               accessibilityState={{ disabled: signingOut }}
               disabled={signingOut}
               onPress={handleCancelSignOut}
-              className="mt-6 h-[50px] items-center justify-center rounded-[16px] bg-[#f0edff] active:opacity-80"
+              className="mt-6 h-[50px] items-center justify-center rounded-input bg-brand-soft active:opacity-80"
             >
-              <Text className="text-[15px] font-semibold text-[#5b49d1]">{SIGN_OUT_CANCEL}</Text>
+              <Text className="text-[15px] font-semibold text-brand-deep">{SIGN_OUT_CANCEL}</Text>
             </Pressable>
 
             <Pressable
@@ -254,15 +260,15 @@ export function UserProfileScreen({
               accessibilityState={{ disabled: signingOut }}
               disabled={signingOut}
               onPress={handleConfirmSignOut}
-              className={`mt-3 h-[50px] items-center justify-center rounded-[16px] active:opacity-90 ${
-                signingOut ? 'bg-[#e0a8a2]' : 'bg-[#b42318]'
+              className={`mt-3 h-[50px] items-center justify-center rounded-input active:opacity-90 ${
+                signingOut ? 'bg-danger opacity-60' : 'bg-danger'
               }`}
             >
               <Text className="text-[15px] font-semibold text-white">{SIGN_OUT_LABEL}</Text>
             </Pressable>
           </View>
         </View>
-      ) : null}
+      </Modal>
     </View>
   );
 }

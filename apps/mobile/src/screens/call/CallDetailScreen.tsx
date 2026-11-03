@@ -1,13 +1,7 @@
 import { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft } from 'lucide-react-native';
 import {
   CARRIER_LABELS,
   CONCEALED_CALLER_ID,
@@ -27,6 +21,8 @@ import type {
 import { extractApiErrorMessage } from '../../api/auth';
 import { fetchCallDetail } from '../../api/calls';
 import { submitReport } from '../../api/reports';
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
 import { isLocallyWhitelisted } from '../../services/lists/personal-list-store';
 import { statusBadgeColor } from './CallHistoryScreen';
 import { callDurationLabel, formatAbsoluteCallTime } from './formatCallTime';
@@ -34,9 +30,9 @@ import { callDurationLabel, formatAbsoluteCallTime } from './formatCallTime';
 /**
  * Spec 004 RF-23: everything the history list had to leave out of a row.
  *
- * The screen answers "what actually happened on this call" — the exact instant,
+ * The screen answers "what actually happened on this call": the exact instant,
  * the range that rejected it (Spec 007 RF-22), and the transcripts recorded by
- * the assistant or the mailbox — and it is also the only place a call can be
+ * the assistant or the mailbox. It is also the only place a call can be
  * rated (Spec 023 RF-1), because a report is only meaningful once the call has
  * ended (RF-18).
  */
@@ -61,6 +57,7 @@ const REPORT_HINT = 'Ayuda a otros a saber qué era esta llamada.';
 const COMMENT_PLACEHOLDER = 'Comentario (opcional)';
 const SUBMIT_LABEL = 'Enviar reporte';
 const SUBMITTING_LABEL = 'Enviando…';
+const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.12em] text-muted';
 
 const RISK_COLORS: Readonly<Record<RiskLevel, string>> = Object.freeze({
   LOW: '#1a7f37',
@@ -84,6 +81,7 @@ export function CallDetailScreen({
   const [detail, setDetail] = useState<CallDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [whitelisted, setWhitelisted] = useState(false);
   const [category, setCategory] = useState<ReportCategory | null>(null);
   const [comment, setComment] = useState('');
@@ -111,7 +109,7 @@ export function CallDetailScreen({
     return () => {
       active = false;
     };
-  }, [accessToken, callId]);
+  }, [accessToken, callId, reloadKey]);
 
   const originNumber = detail?.originNumber ?? '';
   const concealed = originNumber === CONCEALED_CALLER_ID;
@@ -119,7 +117,7 @@ export function CallDetailScreen({
 
   /**
    * RF-1: the rating is offered only for a number the user has not already
-   * declared safe. A whitelist read that fails is treated as "not listed" — the
+   * declared safe. A whitelist read that fails is treated as "not listed". The
    * backend refuses a whitelisted number anyway, and hiding the action here would
    * be the wrong failure direction.
    */
@@ -141,6 +139,12 @@ export function CallDetailScreen({
   }, [hasDetail, concealed, originNumber, isWhitelisted]);
 
   const canReport = detail !== null && !concealed && !whitelisted;
+
+  const retry = () => {
+    setLoading(true);
+    setError(null);
+    setReloadKey((current) => current + 1);
+  };
 
   const handleSubmit = async () => {
     if (detail === null || category === null || submitting) {
@@ -175,9 +179,9 @@ export function CallDetailScreen({
     }
 
     return (
-      <View testID="call-detail-report" className="mt-6 rounded-2xl border border-[#e9e6ee] bg-white p-4">
-        <Text className="text-base font-semibold text-[#171525]">{REPORT_TITLE}</Text>
-        <Text className="mt-1 text-[13px] text-[#767282]">{REPORT_HINT}</Text>
+      <View testID="call-detail-report" className="mt-4 rounded-card border border-line bg-card p-4">
+        <Text className="text-base font-semibold text-ink">{REPORT_TITLE}</Text>
+        <Text className="mt-1 text-[13px] leading-5 text-secondary">{REPORT_HINT}</Text>
 
         <View className="mt-3 flex-row flex-wrap gap-2">
           {REPORT_CATEGORIES.map((key) => {
@@ -189,15 +193,15 @@ export function CallDetailScreen({
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 onPress={() => setCategory(key)}
-                className={`rounded-full border px-3.5 py-1.5 ${
+                className={`min-h-[36px] justify-center rounded-full border px-3.5 ${
                   selected
-                    ? 'border-[#6452dd] bg-[#6452dd]'
-                    : 'border-[#e3dfec] bg-white active:bg-[#f2f0f8]'
+                    ? 'border-brand bg-brand'
+                    : 'border-line-strong bg-card active:bg-surface'
                 }`}
               >
                 <Text
                   className={`text-[13px] font-semibold ${
-                    selected ? 'text-white' : 'text-[#5b5568]'
+                    selected ? 'text-white' : 'text-body'
                   }`}
                 >
                   {REPORT_LABELS[key]}
@@ -213,10 +217,10 @@ export function CallDetailScreen({
           value={comment}
           onChangeText={setComment}
           placeholder={COMMENT_PLACEHOLDER}
-          placeholderTextColor="#8a8695"
+          placeholderTextColor="#6f6a7a"
           multiline
           maxLength={REPORT_COMMENT_MAX}
-          className="mt-3 min-h-[72px] rounded-2xl border border-[#e9e6ee] bg-[#fbfaff] px-4 py-3 text-[15px] text-[#11181c]"
+          className="mt-3 min-h-[80px] rounded-input border border-line-strong bg-surface px-4 py-3 text-[15px] text-ink"
         />
 
         <Pressable
@@ -225,11 +229,15 @@ export function CallDetailScreen({
           accessibilityState={{ disabled: category === null || submitting }}
           disabled={category === null || submitting}
           onPress={() => void handleSubmit()}
-          className={`mt-3 items-center rounded-2xl py-3.5 ${
-            category === null || submitting ? 'bg-[#cdc7dd]' : 'bg-brand active:scale-[0.99]'
+          className={`mt-3 min-h-[48px] items-center justify-center rounded-button active:scale-[0.985] ${
+            category === null || submitting ? 'bg-brand-soft' : 'bg-brand'
           }`}
         >
-          <Text className="text-[15px] font-semibold text-white">
+          <Text
+            className={`text-[15px] font-semibold ${
+              category === null || submitting ? 'text-body' : 'text-white'
+            }`}
+          >
             {submitting ? SUBMITTING_LABEL : SUBMIT_LABEL}
           </Text>
         </Pressable>
@@ -238,7 +246,7 @@ export function CallDetailScreen({
           <Text
             testID="call-detail-report-feedback"
             className={`mt-3 text-[13px] font-medium ${
-              feedback.tone === 'success' ? 'text-[#1a7f37]' : 'text-[#b42318]'
+              feedback.tone === 'success' ? 'text-success' : 'text-danger'
             }`}
           >
             {feedback.message}
@@ -260,9 +268,17 @@ export function CallDetailScreen({
     if (error !== null || detail === null) {
       return (
         <View className="flex-1 items-center justify-center p-6">
-          <Text testID="call-detail-error" className="text-center text-[15px] text-[#b42318]">
+          <Text testID="call-detail-error" className="text-center text-[15px] text-danger">
             {error ?? DETAIL_FALLBACK}
           </Text>
+          <Pressable
+            testID="call-detail-retry-button"
+            accessibilityRole="button"
+            onPress={retry}
+            className="mt-5 min-h-[44px] justify-center rounded-button bg-brand px-7 active:scale-[0.985]"
+          >
+            <Text className="text-[15px] font-semibold text-white">Reintentar</Text>
+          </Pressable>
         </View>
       );
     }
@@ -273,11 +289,11 @@ export function CallDetailScreen({
         className="px-5"
         contentContainerStyle={{ paddingBottom: 32 }}
       >
-        <View className="mt-2 rounded-2xl border border-[#e9e6ee] bg-white p-4">
+        <View className="mt-2 rounded-card border border-line bg-card p-4">
           <View className="flex-row items-center justify-between">
             <Text
               testID="call-detail-number"
-              className="flex-1 text-[22px] font-semibold text-[#11181c]"
+              className="flex-1 pr-2 text-[22px] font-semibold tracking-[-0.02em] text-ink"
             >
               {concealed ? CONCEALED_LABEL : detail.originNumber}
             </Text>
@@ -290,10 +306,10 @@ export function CallDetailScreen({
             </Text>
           </View>
 
-          <Text testID="call-detail-started" className="mt-3 text-sm text-[#5b6472]">
+          <Text testID="call-detail-started" className="mt-3 text-sm text-secondary">
             {`Inicio: ${formatAbsoluteCallTime(detail.startedAt)}`}
           </Text>
-          <Text testID="call-detail-duration" className="mt-1 text-sm text-[#5b6472]">
+          <Text testID="call-detail-duration" className="mt-1 text-sm text-secondary">
             {`Duración: ${callDurationLabel(detail)}`}
           </Text>
 
@@ -301,7 +317,7 @@ export function CallDetailScreen({
           {detail.blockedRange ? (
             <Text
               testID="call-detail-blocked-range"
-              className="mt-2 text-sm font-medium text-[#b42318]"
+              className="mt-2 text-sm font-medium text-danger"
             >
               {`Bloqueado por prefijo ${detail.blockedRange}`}
             </Text>
@@ -312,15 +328,13 @@ export function CallDetailScreen({
         {detail.riskLevel ? (
           <View
             testID="call-detail-identity"
-            className="mt-4 rounded-2xl border border-[#e9e6ee] bg-white p-4"
+            className="mt-4 rounded-card border border-line bg-card p-4"
           >
-            <Text className="text-xs font-semibold uppercase tracking-wide text-[#777382]">
-              Identidad del número
-            </Text>
-            <Text testID="call-detail-carrier" className="mt-2 text-sm text-[#11181c]">
+            <Text className={SECTION_LABEL}>Identidad del número</Text>
+            <Text testID="call-detail-carrier" className="mt-2 text-sm text-ink">
               {`Operador: ${detail.carrier ?? 'Desconocido'}`}
             </Text>
-            <Text testID="call-detail-line-type" className="mt-1 text-sm text-[#11181c]">
+            <Text testID="call-detail-line-type" className="mt-1 text-sm text-ink">
               {`Línea: ${
                 CARRIER_LABELS[detail.lineType as CallerLineType] ?? CARRIER_LABELS.UNKNOWN
               }`}
@@ -338,13 +352,11 @@ export function CallDetailScreen({
         ) : null}
 
         {detail.screeningTranscript ? (
-          <View className="mt-4 rounded-2xl border border-[#e9e6ee] bg-white p-4">
-            <Text className="text-xs font-semibold uppercase tracking-wide text-[#777382]">
-              Transcripción de la detección
-            </Text>
+          <View className="mt-4 rounded-card border border-line bg-card p-4">
+            <Text className={SECTION_LABEL}>Transcripción de la detección</Text>
             <Text
               testID="call-detail-screening-transcript"
-              className="mt-2 text-sm leading-6 text-[#11181c]"
+              className="mt-2 text-sm leading-6 text-ink"
             >
               {detail.screeningTranscript}
             </Text>
@@ -352,13 +364,11 @@ export function CallDetailScreen({
         ) : null}
 
         {detail.voicemailTranscript ? (
-          <View className="mt-4 rounded-2xl border border-[#e9e6ee] bg-white p-4">
-            <Text className="text-xs font-semibold uppercase tracking-wide text-[#777382]">
-              Transcripción del buzón
-            </Text>
+          <View className="mt-4 rounded-card border border-line bg-card p-4">
+            <Text className={SECTION_LABEL}>Transcripción del buzón</Text>
             <Text
               testID="call-detail-voicemail-transcript"
-              className="mt-2 text-sm leading-6 text-[#11181c]"
+              className="mt-2 text-sm leading-6 text-ink"
             >
               {detail.voicemailTranscript}
             </Text>
@@ -371,18 +381,19 @@ export function CallDetailScreen({
   };
 
   return (
-    <View className="flex-1 bg-[#f8f7fb]" style={{ paddingTop: insets.top + 16 }}>
+    <View className="flex-1 bg-canvas" style={{ paddingTop: insets.top + 16 }}>
       <View className="px-5 pb-2">
         <Pressable
           testID="call-detail-back"
           accessibilityRole="button"
+          accessibilityLabel="Volver"
           onPress={onBack}
-          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
         >
-          <Text className="text-xl text-[#373242]">←</Text>
+          <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
         </Pressable>
-        <Text className="text-[11px] font-semibold tracking-[0.15em] text-[#777286]">MOSHIMOSHI</Text>
-        <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-[#171525]">
+        <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">MOSHIMOSHI</Text>
+        <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-ink">
           Detalle de la llamada
         </Text>
       </View>

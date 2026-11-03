@@ -1,8 +1,4 @@
-import {
-  COUNTRY_CALLING_CODES,
-  SUPPORTED_COUNTRY_CODES,
-  normalizePhoneNumber,
-} from '@moshimoshi/shared';
+import { COUNTRY_CALLING_CODES, normalizePhoneNumber } from '@moshimoshi/shared';
 
 /**
  * Client-side mirror of the registration rules enforced by `RegisterUserDto`
@@ -51,12 +47,6 @@ export interface RegistrationValidation {
   errors: RegistrationErrors;
   payload?: RegistrationPayload;
 }
-
-/** Countries the picker offers, in the order the shared registry declares them. */
-export const COUNTRY_OPTIONS = SUPPORTED_COUNTRY_CODES.map((code) => ({
-  code,
-  callingCode: COUNTRY_CALLING_CODES[code],
-}));
 
 /**
  * Resolves the country used to interpret a national-format number. An unknown

@@ -5,10 +5,12 @@ import {
   BackHandler,
   Platform,
   Pressable,
-  Text,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { History, Settings2, UserRound, type LucideIcon } from 'lucide-react-native';
+
+import { Text as AppText } from '../components/AppText';
 
 import { isDirectRingPushPayload } from '@moshimoshi/shared';
 import type { UserProfile, VoicemailSummary } from '@moshimoshi/shared';
@@ -528,6 +530,11 @@ export function AppNavigator({
       void coordinatorRef.current?.presentOffer(incoming);
     });
     client.onScreeningUpdate?.((update) => {
+      // Spec 009 RF-8: the backend restarted the decision window when the reason
+      // arrived; keep the local dismissal timer in step with it.
+      if (update.deadlineAtMs !== undefined) {
+        coordinatorRef.current?.extendOffer(update.callControlId, update.deadlineAtMs);
+      }
       // Spec 018: append the live transcript to the offer on screen.
       setOffer((current) => {
         if (current === null || current.callControlId !== update.callControlId) {
@@ -536,6 +543,7 @@ export function AppNavigator({
         return {
           ...current,
           nameMatch: update.nameMatch,
+          deadlineAtMs: update.deadlineAtMs ?? current.deadlineAtMs,
           // Spec 006: a verdict update carries no fragments, so keep the transcript
           // that is already on screen instead of blanking it.
           transcript:
@@ -896,7 +904,7 @@ function SignedInShell({
         return (
           <View
             testID="config-database-loading"
-            className="flex-1 items-center justify-center bg-[#f8f7fb]"
+            className="flex-1 items-center justify-center bg-canvas"
           >
             <ActivityIndicator color="#6452dd" />
           </View>
@@ -922,18 +930,18 @@ function SignedInShell({
   })();
 
   return (
-    <View className="flex-1 bg-[#f8f7fb]">
+    <View className="flex-1 bg-canvas">
       <View className="flex-1">{content}</View>
       <BottomNavigation activeTab={tab} onChange={onChangeTab} />
-      <View style={{ height: insets.bottom, backgroundColor: '#ffffff' }} />
+      <View className="bg-card" style={{ height: insets.bottom }} />
     </View>
   );
 }
 
-const TABS: readonly { key: Tab; label: string; icon: string }[] = [
-  { key: 'history', label: 'Llamadas', icon: '📞' },
-  { key: 'configuration', label: 'Configuración', icon: '⚙️' },
-  { key: 'profile', label: 'Perfil', icon: '👤' },
+const TABS: readonly { key: Tab; label: string; icon: LucideIcon }[] = [
+  { key: 'history', label: 'Llamadas', icon: History },
+  { key: 'configuration', label: 'Configuración', icon: Settings2 },
+  { key: 'profile', label: 'Perfil', icon: UserRound },
 ];
 
 function BottomNavigation({
@@ -944,28 +952,30 @@ function BottomNavigation({
   onChange: (tab: Tab) => void;
 }) {
   return (
-    <View className="flex-row items-center justify-around border-t border-[#eae7f0] bg-white px-3 pt-2 pb-2">
+    <View className="flex-row items-center justify-around border-t border-line bg-card px-3 py-2">
       {TABS.map((item) => {
         const active = item.key === activeTab;
+        const Icon = item.icon;
         return (
           <Pressable
             key={item.key}
             testID={`tab-${item.key}`}
             accessibilityRole="button"
+            accessibilityLabel={item.label}
             accessibilityState={{ selected: active }}
             onPress={() => onChange(item.key)}
-            className={`min-w-[92px] items-center rounded-[18px] px-4 py-2 ${
-              active ? 'bg-[#f0edff]' : ''
+            className={`min-h-[48px] min-w-[92px] items-center rounded-icon px-4 py-2 ${
+              active ? 'bg-brand-soft' : ''
             }`}
           >
-            <Text className={`text-lg ${active ? '' : 'opacity-60'}`}>{item.icon}</Text>
-            <Text
-              className={`mt-1 text-xs font-semibold ${
-                active ? 'text-[#5b49d1]' : 'text-[#8a8695]'
+            <Icon size={20} color={active ? '#5b49d1' : '#6b667a'} strokeWidth={1.75} />
+            <AppText
+              className={`mt-1 text-[11px] font-semibold ${
+                active ? 'text-brand-deep' : 'text-muted'
               }`}
             >
               {item.label}
-            </Text>
+            </AppText>
           </Pressable>
         );
       })}

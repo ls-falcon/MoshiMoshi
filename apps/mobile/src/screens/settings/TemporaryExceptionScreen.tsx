@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft, Check } from 'lucide-react-native';
 
 import {
   EXCEPTION_DURATION_MINUTES,
@@ -15,6 +16,7 @@ import type {
   TemporaryException,
 } from '@moshimoshi/shared';
 
+import { Text } from '../../components/AppText';
 import {
   activateException,
   cancelException,
@@ -39,6 +41,7 @@ import type { SqliteExecutor } from '../../services/database/database';
  */
 
 const TICK_MS = 15_000;
+const ACTION_ERROR = 'No pudimos completar la acción. Inténtalo de nuevo.';
 
 export interface TemporaryExceptionScreenProps {
   db: SqliteExecutor;
@@ -62,6 +65,7 @@ export function TemporaryExceptionScreen({
   const [window, setWindow] = useState<LocalExceptionRow | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   /** Bumped after every local write so the row is re-read from the device. */
   const [readKey, setReadKey] = useState(0);
 
@@ -112,6 +116,7 @@ export function TemporaryExceptionScreen({
 
   const activate = useCallback(async () => {
     setBusy(true);
+    setError(null);
     try {
       const started: LocalWindow = await activateException(
         db,
@@ -130,6 +135,8 @@ export function TemporaryExceptionScreen({
       });
       setNow(new Date());
       onChanged?.();
+    } catch {
+      setError(ACTION_ERROR);
     } finally {
       setBusy(false);
     }
@@ -137,63 +144,77 @@ export function TemporaryExceptionScreen({
 
   const cancel = useCallback(async () => {
     setBusy(true);
+    setError(null);
     try {
       await cancelException(db, port, accessToken);
       setReadKey((current) => current + 1);
       Alert.alert(EXCEPTION_LABELS.title, exceptionEndNotice('cancelled'));
       onChanged?.();
+    } catch {
+      setError(ACTION_ERROR);
     } finally {
       setBusy(false);
     }
   }, [accessToken, db, onChanged, port]);
 
   return (
-    <View className="flex-1 bg-[#f8f7fb] px-5" style={{ paddingTop: insets.top + 16 }}>
+    <View className="flex-1 bg-canvas px-5" style={{ paddingTop: insets.top + 16 }}>
       {onBack ? (
         <Pressable
           testID="exception-back"
           accessibilityRole="button"
+          accessibilityLabel="Volver"
           onPress={onBack}
-          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
         >
-          <Text className="text-xl text-[#373242]">←</Text>
+          <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
         </Pressable>
       ) : null}
 
-      <Text className="text-[25px] font-semibold text-[#171525]">{EXCEPTION_LABELS.title}</Text>
-      <Text className="mt-2 text-sm text-[#777382]">{EXCEPTION_LABELS.description}</Text>
+      <Text className="text-[25px] font-semibold text-ink">{EXCEPTION_LABELS.title}</Text>
+      <Text className="mt-2 text-sm text-secondary">{EXCEPTION_LABELS.description}</Text>
+
+      {error ? (
+        <Text testID="exception-error" className="mt-3 text-sm text-danger">
+          {error}
+        </Text>
+      ) : null}
 
       {active && activeException !== null ? (
-        <View testID="exception-active" className="mt-6 rounded-2xl border border-[#e9e6ee] bg-white p-4">
-          <Text className="text-[11px] font-semibold tracking-[0.15em] text-[#777286]">
-            {EXCEPTION_LABELS.activeTitle.toUpperCase()}
+        <View
+          testID="exception-active"
+          className="mt-6 rounded-card border border-line bg-card p-4"
+        >
+          <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">
+            {EXCEPTION_LABELS.activeTitle}
           </Text>
-          <Text testID="exception-remaining" className="mt-2 text-[26px] font-semibold text-[#171525]">
+          <Text testID="exception-remaining" className="mt-2 text-[26px] font-semibold text-ink">
             {formatRemaining(activeException, now)}
           </Text>
-          <Text testID="exception-mode-active" className="mt-1 text-sm text-[#5b6472]">
+          <Text testID="exception-mode-active" className="mt-1 text-sm text-secondary">
             {activeException.mode === 'DIRECT_RING'
               ? EXCEPTION_LABELS.directRing
               : EXCEPTION_LABELS.basicScreening}
           </Text>
           {window?.syncedAt === null ? (
-            <Text testID="exception-cloud-pending" className="mt-3 text-xs text-[#b54708]">
+            <Text testID="exception-cloud-pending" className="mt-3 text-xs text-warning">
               {EXCEPTION_LABELS.cloudPendingNotice}
             </Text>
           ) : null}
           <Pressable
             testID="exception-cancel"
             accessibilityRole="button"
+            accessibilityState={{ disabled: busy }}
             disabled={busy}
             onPress={() => void cancel()}
-            className="mt-4 items-center rounded-2xl bg-[#fee4e2] py-3 active:opacity-70"
+            className="mt-4 items-center rounded-button bg-danger-soft py-3 active:opacity-70"
           >
-            <Text className="text-base font-semibold text-[#b42318]">{EXCEPTION_LABELS.cancel}</Text>
+            <Text className="text-base font-semibold text-danger">{EXCEPTION_LABELS.cancel}</Text>
           </Pressable>
         </View>
       ) : (
         <>
-          <Text className="mt-6 text-sm font-semibold text-[#171525]">
+          <Text className="mt-6 text-sm font-semibold text-ink">
             {EXCEPTION_LABELS.modeTitle}
           </Text>
           <ModeOption
@@ -211,37 +232,41 @@ export function TemporaryExceptionScreen({
             onPress={() => setMode('BASIC_SCREENING')}
           />
 
-          <Text className="mt-6 text-sm font-semibold text-[#171525]">
+          <Text className="mt-6 text-sm font-semibold text-ink">
             {EXCEPTION_LABELS.durationTitle}
           </Text>
           <View className="mt-2 flex-row gap-3">
-            {EXCEPTION_DURATION_MINUTES.map((minutes) => (
-              <Pressable
-                key={minutes}
-                testID={`exception-duration-${minutes}`}
-                accessibilityRole="button"
-                onPress={() => setDuration(minutes)}
-                className={`flex-1 items-center rounded-2xl border py-3 ${
-                  duration === minutes
-                    ? 'border-brand bg-white'
-                    : 'border-[#e9e6ee] bg-white/60'
-                }`}
-              >
-                <Text className="text-base font-semibold text-[#171525]">
-                  {`${minutes} ${EXCEPTION_LABELS.minutesSuffix}`}
-                </Text>
-              </Pressable>
-            ))}
+            {EXCEPTION_DURATION_MINUTES.map((minutes) => {
+              const selected = duration === minutes;
+              return (
+                <Pressable
+                  key={minutes}
+                  testID={`exception-duration-${minutes}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setDuration(minutes)}
+                  className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-card border py-3 ${
+                    selected ? 'border-brand bg-card' : 'border-line bg-card'
+                  }`}
+                >
+                  <Text className="text-base font-semibold text-ink">
+                    {`${minutes} ${EXCEPTION_LABELS.minutesSuffix}`}
+                  </Text>
+                  {selected ? <Check size={16} color="#6452dd" strokeWidth={2.2} /> : null}
+                </Pressable>
+              );
+            })}
           </View>
 
           <Pressable
             testID="exception-activate"
             accessibilityRole="button"
+            accessibilityState={{ disabled: busy }}
             disabled={busy}
             onPress={() => void activate()}
-            className="mt-8 items-center rounded-full bg-brand py-4 active:scale-[0.99]"
+            className="mt-8 items-center rounded-button bg-brand py-4 active:scale-[0.99]"
           >
-            <Text className="text-base font-bold text-white">{EXCEPTION_LABELS.activate}</Text>
+            <Text className="text-[15px] font-semibold text-white">{EXCEPTION_LABELS.activate}</Text>
           </Pressable>
         </>
       )}
@@ -268,12 +293,15 @@ function ModeOption({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
-      className={`mt-2 rounded-2xl border p-4 ${
-        selected ? 'border-brand bg-white' : 'border-[#e9e6ee] bg-white/60'
+      className={`mt-2 rounded-card border p-4 ${
+        selected ? 'border-brand bg-card' : 'border-line bg-card'
       }`}
     >
-      <Text className="text-base font-semibold text-[#11181c]">{label}</Text>
-      <Text className="mt-1 text-xs text-[#777382]">{hint}</Text>
+      <View className="flex-row items-center justify-between">
+        <Text className="text-base font-semibold text-ink">{label}</Text>
+        {selected ? <Check size={18} color="#6452dd" strokeWidth={2.2} /> : null}
+      </View>
+      <Text className="mt-1 text-xs text-muted">{hint}</Text>
     </Pressable>
   );
 }

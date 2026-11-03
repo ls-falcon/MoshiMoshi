@@ -1,13 +1,7 @@
 import { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PhoneIncoming } from 'lucide-react-native';
 
 import {
   ANSWER_ACTION_LABELS,
@@ -20,6 +14,8 @@ import {
 } from '@moshimoshi/shared';
 import type { QuickReply } from '@moshimoshi/shared';
 
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
 import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
 
 /**
@@ -32,6 +28,12 @@ import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-inten
 
 const INCOMING_CALL_LABEL = 'Llamada entrante';
 const SPEECH_ERROR = 'No pudimos reproducir la frase.';
+
+const RISK_DOT_CLASS: Readonly<Record<string, string>> = Object.freeze({
+  LOW: 'bg-success',
+  MEDIUM: 'bg-warning',
+  HIGH: 'bg-danger',
+});
 
 export interface TakeoverOfferScreenProps {
   offer: ActiveCallTakeoverPayload;
@@ -86,38 +88,48 @@ export function TakeoverOfferScreen({
   return (
     <ScrollView
       testID="takeover-offer"
-      className="flex-1 bg-white"
+      className="flex-1 bg-canvas"
       contentContainerStyle={{
-        paddingHorizontal: 24,
-        paddingTop: insets.top + 32,
+        paddingHorizontal: 20,
+        paddingTop: insets.top + 24,
         paddingBottom: insets.bottom + 24,
       }}
     >
-      <Text className="text-lg font-semibold text-[#5b6472]">{INCOMING_CALL_LABEL}</Text>
-      <Text testID="takeover-offer-number" className="mt-3 text-[28px] font-bold text-[#11181c]">
+      <View className="flex-row items-center gap-2">
+        <View className="h-8 w-8 items-center justify-center rounded-icon bg-brand-soft">
+          <PhoneIncoming size={18} color="#5b49d1" strokeWidth={1.75} />
+        </View>
+        <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">
+          {INCOMING_CALL_LABEL}
+        </Text>
+      </View>
+
+      <Text
+        testID="takeover-offer-number"
+        className="mt-3 text-[32px] font-semibold leading-tight tracking-[-0.04em] text-ink"
+      >
         {offer.callerNumber}
       </Text>
 
       {offer.callerIdentity ? (
-        <View testID="caller-identity-panel" className="mt-4 w-full rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] p-4">
-          <Text className="text-sm text-[#5b6472]">
+        <View
+          testID="caller-identity-panel"
+          className="mt-4 rounded-card border border-line bg-card p-4"
+        >
+          <Text className="text-sm text-secondary">
             {`Operador: ${offer.callerIdentity.carrier ?? 'Desconocido'}`}
           </Text>
-          <Text className="mt-1 text-sm text-[#5b6472]">
+          <Text className="mt-1 text-sm text-secondary">
             {`Tipo de línea: ${CARRIER_LABELS[offer.callerIdentity.lineType] ?? 'Desconocido'}`}
           </Text>
           <View className="mt-2 flex-row items-center">
             <View
               testID="risk-indicator"
-              className={`h-3 w-3 rounded-full ${
-                offer.callerIdentity.riskLevel === 'LOW'
-                  ? 'bg-[#12b76a]'
-                  : offer.callerIdentity.riskLevel === 'MEDIUM'
-                  ? 'bg-[#f79009]'
-                  : 'bg-[#f04438]'
+              className={`h-2.5 w-2.5 rounded-full ${
+                RISK_DOT_CLASS[offer.callerIdentity.riskLevel] ?? 'bg-muted'
               }`}
             />
-            <Text className="ml-2 text-sm font-semibold text-[#11181c]">
+            <Text className="ml-2 text-sm font-semibold text-ink">
               {`Riesgo: ${RISK_LEVEL_LABELS[offer.callerIdentity.riskLevel] ?? 'Desconocido'}`}
             </Text>
           </View>
@@ -128,7 +140,7 @@ export function TakeoverOfferScreen({
         <Text
           testID="screening-name-match"
           className={`mt-3 text-sm font-semibold ${
-            offer.nameMatch === 'MATCH' ? 'text-[#12b76a]' : 'text-[#b54708]'
+            offer.nameMatch === 'MATCH' ? 'text-success' : 'text-warning'
           }`}
         >
           {NAME_MATCH_LABELS[offer.nameMatch]}
@@ -139,7 +151,7 @@ export function TakeoverOfferScreen({
         <Text
           testID="screening-deepfake"
           className={`mt-3 text-sm font-semibold ${
-            offer.deepfake.result === 'fake' ? 'text-[#b42318]' : 'text-[#5b6472]'
+            offer.deepfake.result === 'fake' ? 'text-danger' : 'text-secondary'
           }`}
         >
           {deepfakeLabel(offer.deepfake)}
@@ -149,17 +161,17 @@ export function TakeoverOfferScreen({
       {offer.transcript && !offer.directRing ? (
         <View
           testID="screening-transcript"
-          className="mt-3 w-full rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] p-4"
+          className="mt-3 rounded-card border border-line bg-card p-4"
         >
-          <Text className="text-xs font-semibold uppercase tracking-wide text-[#777382]">
+          <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">
             Motivo de la llamada
           </Text>
-          <Text className="mt-2 text-sm text-[#11181c]">{offer.transcript}</Text>
+          <Text className="mt-2 text-sm leading-6 text-ink">{offer.transcript}</Text>
         </View>
       ) : null}
 
       {onSpeak !== undefined && !offer.directRing ? (
-        <View testID="screening-speech" className="mt-4 w-full">
+        <View testID="screening-speech" className="mt-4">
           <View className="flex-row gap-2">
             {QUICK_REPLIES.map((reply: QuickReply) => (
               <Pressable
@@ -168,9 +180,9 @@ export function TakeoverOfferScreen({
                 accessibilityRole="button"
                 disabled={sending}
                 onPress={() => void speak({ quickReplyId: reply.id }, reply.text)}
-                className="flex-1 items-center rounded-2xl border border-[#e9e6ee] bg-[#f8f7fb] px-3 py-3 active:opacity-70"
+                className="flex-1 items-center justify-center rounded-small border border-line bg-card px-3 py-3 active:bg-surface"
               >
-                <Text className="text-xs font-semibold text-[#373242]" numberOfLines={2}>
+                <Text className="text-xs font-semibold text-body" numberOfLines={2}>
                   {reply.text}
                 </Text>
               </Pressable>
@@ -180,42 +192,52 @@ export function TakeoverOfferScreen({
           <View className="mt-2 flex-row items-center gap-2">
             <TextInput
               testID="screening-speech-input"
+              accessibilityLabel="Frase para el asistente"
               value={draft}
               onChangeText={setDraft}
               maxLength={SPEECH_MAX_LENGTH}
               placeholder="Escribe lo que dirá el asistente"
-              placeholderTextColor="#9a96a8"
-              className="flex-1 rounded-2xl border border-[#e9e6ee] bg-white px-4 py-3 text-sm text-[#11181c]"
+              placeholderTextColor="#6f6a7a"
+              className="flex-1 rounded-input border border-line-strong bg-card px-4 py-3 text-sm text-ink"
             />
             <Pressable
               testID="screening-speech-send"
               accessibilityRole="button"
+              accessibilityState={{ disabled: sending || draft.trim().length === 0 }}
               disabled={sending || draft.trim().length === 0}
               onPress={sendText}
-              className="rounded-2xl bg-brand px-4 py-3 active:opacity-80"
+              className={`rounded-input px-4 py-3 active:scale-[0.985] ${
+                sending || draft.trim().length === 0 ? 'bg-brand-soft' : 'bg-brand'
+              }`}
             >
               {sending ? (
-                <ActivityIndicator color="#ffffff" />
+                <ActivityIndicator color="#6452dd" />
               ) : (
-                <Text className="text-sm font-semibold text-white">Enviar</Text>
+                <Text
+                  className={`text-sm font-semibold ${
+                    draft.trim().length === 0 ? 'text-body' : 'text-white'
+                  }`}
+                >
+                  Enviar
+                </Text>
               )}
             </Pressable>
           </View>
 
           {sent ? (
-            <Text testID="screening-speech-sent" className="mt-2 text-xs text-[#5b6472]">
+            <Text testID="screening-speech-sent" className="mt-2 text-xs text-muted">
               {`Enviado: ${sent}`}
             </Text>
           ) : null}
           {error ? (
-            <Text testID="screening-speech-error" className="mt-2 text-xs text-[#b42318]">
+            <Text testID="screening-speech-error" className="mt-2 text-xs text-danger">
               {error}
             </Text>
           ) : null}
         </View>
       ) : null}
 
-      <View className="mt-8 w-full gap-3">
+      <View className="mt-8 gap-3">
         <OfferAction
           testID="takeover-offer-answer"
           label={ANSWER_ACTION_LABELS.answer}
@@ -242,15 +264,15 @@ export function TakeoverOfferScreen({
 }
 
 const ACTION_VARIANTS = {
-  primary: 'bg-[#1f6feb]',
-  neutral: 'bg-[#f8f7fb] border border-[#e9e6ee]',
-  destructive: 'bg-[#fee4e2]',
+  primary: 'bg-brand',
+  neutral: 'border border-line-strong bg-card',
+  destructive: 'bg-danger-soft',
 } as const;
 
 const ACTION_TEXT_VARIANTS = {
   primary: 'text-white',
-  neutral: 'text-[#373242]',
-  destructive: 'text-[#b42318]',
+  neutral: 'text-body',
+  destructive: 'text-danger',
 } as const;
 
 function OfferAction({
@@ -270,11 +292,9 @@ function OfferAction({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      className={`flex-1 items-center rounded-full px-6 py-[18px] active:opacity-70 ${ACTION_VARIANTS[variant]}`}
+      className={`min-h-[54px] flex-1 items-center justify-center rounded-button px-6 active:scale-[0.985] ${ACTION_VARIANTS[variant]}`}
     >
-      <Text className={`text-base font-bold ${ACTION_TEXT_VARIANTS[variant]}`}>
-        {label}
-      </Text>
+      <Text className={`text-[15px] font-semibold ${ACTION_TEXT_VARIANTS[variant]}`}>{label}</Text>
     </Pressable>
   );
 }

@@ -5,17 +5,18 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import type { ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft, Clock } from 'lucide-react-native';
 import { CALL_HISTORY_CATEGORIES } from '@moshimoshi/shared';
 import type { CallHistoryCategory, CallHistoryItem } from '@moshimoshi/shared';
 
 import { extractApiErrorMessage } from '../../api/auth';
 import { fetchCallHistory } from '../../api/calls';
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
 import { callDurationLabel, formatRelativeCallTime } from './formatCallTime';
 
 /**
@@ -187,10 +188,10 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
       accessibilityRole={onOpenCall ? 'button' : undefined}
       disabled={onOpenCall === undefined}
       onPress={() => onOpenCall?.(item.callId)}
-      className="mt-2.5 rounded-2xl border border-[#e9e6ee] bg-white p-4 active:bg-[#fbfaff]"
+      className="mt-2.5 rounded-card border border-line bg-card p-4 active:bg-surface"
     >
       <View className="flex-row items-center justify-between">
-        <Text className="flex-1 text-base font-semibold text-[#11181c]">{item.originNumber}</Text>
+        <Text className="flex-1 pr-2 text-base font-semibold text-ink">{item.originNumber}</Text>
         <Text
           testID={`call-row-${item.callId}-badge`}
           className="overflow-hidden rounded-full px-2.5 py-1 text-xs font-semibold text-white"
@@ -203,16 +204,16 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
       {item.blockedRange ? (
         <Text
           testID={`call-row-${item.callId}-blocked-range`}
-          className="mt-1.5 text-[13px] font-medium text-[#b42318]"
+          className="mt-1.5 text-[13px] font-medium text-danger"
         >
           {`Bloqueado por prefijo ${item.blockedRange}`}
         </Text>
       ) : null}
       <View className="mt-2 flex-row justify-between">
-        <Text testID={`call-row-${item.callId}-time`} className="text-[13px] text-[#5b6472]">
+        <Text testID={`call-row-${item.callId}-time`} className="text-[13px] text-secondary">
           {formatRelativeCallTime(item.startedAt)}
         </Text>
-        <Text testID={`call-row-${item.callId}-duration`} className="text-[13px] text-[#5b6472]">
+        <Text testID={`call-row-${item.callId}-duration`} className="text-[13px] text-secondary">
           {callDurationLabel(item)}
         </Text>
       </View>
@@ -227,13 +228,13 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
         value={search}
         onChangeText={setSearch}
         placeholder={SEARCH_PLACEHOLDER}
-        placeholderTextColor="#8a8695"
+        placeholderTextColor="#6f6a7a"
         autoCapitalize="none"
         autoCorrect={false}
-        className="rounded-2xl border border-[#e9e6ee] bg-white px-4 py-3 text-[15px] text-[#11181c]"
+        className="rounded-input border border-line-strong bg-card px-4 py-3 text-[15px] text-ink"
       />
       {search.trim().length > 0 && search.trim().length < MIN_SEARCH_LENGTH ? (
-        <Text testID="call-history-search-hint" className="mt-1.5 text-xs text-[#777382]">
+        <Text testID="call-history-search-hint" className="mt-1.5 text-xs text-muted">
           {SEARCH_HINT}
         </Text>
       ) : null}
@@ -253,15 +254,15 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
               accessibilityRole="button"
               accessibilityState={{ selected }}
               onPress={() => setCategory(key)}
-              className={`rounded-full border px-3.5 py-1.5 ${
+              className={`min-h-[36px] justify-center rounded-full border px-3.5 ${
                 selected
-                  ? 'border-[#6452dd] bg-[#6452dd]'
-                  : 'border-[#e3dfec] bg-white active:bg-[#f2f0f8]'
+                  ? 'border-brand bg-brand'
+                  : 'border-line-strong bg-card active:bg-surface'
               }`}
             >
               <Text
                 className={`text-[13px] font-semibold ${
-                  selected ? 'text-white' : 'text-[#5b5568]'
+                  selected ? 'text-white' : 'text-body'
                 }`}
               >
                 {HISTORY_FILTER_LABELS[key]}
@@ -279,17 +280,18 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
         <Pressable
           testID="call-history-back-button"
           accessibilityRole="button"
+          accessibilityLabel="Volver"
           onPress={onBack}
-          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
         >
-          <Text className="text-xl text-[#373242]">←</Text>
+          <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
         </Pressable>
       ) : null}
-      <Text className="text-[11px] font-semibold tracking-[0.15em] text-[#777286]">MOSHIMOSHI</Text>
-      <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-[#171525]">
+      <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">MOSHIMOSHI</Text>
+      <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-ink">
         Historial de llamadas
       </Text>
-      <Text className="mt-1 text-sm text-[#767282]">Tus llamadas filtradas</Text>
+      <Text className="mt-1 text-sm text-secondary">Tus llamadas filtradas</Text>
       {renderFilters()}
     </View>
   );
@@ -306,14 +308,14 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
     if (error) {
       return (
         <View className="flex-1 items-center justify-center p-6">
-          <Text testID="call-history-error" className="text-center text-[15px] text-[#b42318]">
+          <Text testID="call-history-error" className="text-center text-[15px] text-danger">
             {error}
           </Text>
           <Pressable
             testID="call-history-retry-button"
             accessibilityRole="button"
             onPress={() => void refresh()}
-            className="mt-5 rounded-2xl bg-brand px-7 py-3"
+            className="mt-5 min-h-[44px] justify-center rounded-button bg-brand px-7 active:scale-[0.985]"
           >
             <Text className="text-[15px] font-semibold text-white">Reintentar</Text>
           </Pressable>
@@ -331,16 +333,16 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
         contentContainerStyle={calls.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : { paddingBottom: 32 }}
         ListEmptyComponent={
           <View testID="call-history-empty" className="items-center px-6">
-            <View className="h-16 w-16 items-center justify-center rounded-[23px] bg-[#ece9ff]">
-              <Text className="text-2xl">🕐</Text>
+            <View className="h-16 w-16 items-center justify-center rounded-empty bg-brand-soft">
+              <Clock size={26} color="#6452dd" strokeWidth={1.75} />
             </View>
             <Text
               testID="call-history-empty-message"
-              className="mt-5 text-center text-lg font-semibold text-[#11181c]"
+              className="mt-5 text-center text-lg font-semibold text-ink"
             >
               {historyEmptyMessage(category, activeQuery)}
             </Text>
-            <Text className="mt-2 max-w-[240px] text-center text-sm leading-6 text-[#777382]">
+            <Text className="mt-2 max-w-[240px] text-center text-sm leading-6 text-muted">
               {activeQuery.length > 0 || category !== 'all' ? FILTERED_HINT : EMPTY_HINT}
             </Text>
           </View>
@@ -353,7 +355,7 @@ export function CallHistoryScreen({ accessToken, onBack, onOpenCall }: CallHisto
   };
 
   return (
-    <View className="flex-1 bg-[#f8f7fb]">
+    <View className="flex-1 bg-canvas">
       {renderHeader()}
       {renderBody()}
     </View>

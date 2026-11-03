@@ -24,13 +24,12 @@ class FakeSqlite implements SqliteExecutor {
     return [] as T[];
   }
 
-  async withTransactionAsync<T>(fn: () => Promise<T>): Promise<T> {
+  async withTransactionAsync(fn: () => Promise<void>): Promise<void> {
     this.executed.push('BEGIN');
     try {
-      const result = await fn();
+      await fn();
       if (this.failOnCommit) throw new Error('commit failed');
       this.executed.push('COMMIT');
-      return result;
     } catch (error) {
       this.executed.push('ROLLBACK');
       this.rolledBack = true;

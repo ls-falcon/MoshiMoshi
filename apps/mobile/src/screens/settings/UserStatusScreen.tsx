@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft, Check } from 'lucide-react-native';
 
 import { AVAILABILITY_PROFILES, PROFILE_LABELS } from '@moshimoshi/shared';
 import type { AvailabilityProfile } from '@moshimoshi/shared';
 
 import { saveProfile } from '../../api/profile';
+import { Text } from '../../components/AppText';
 import type { SqliteExecutor } from '../../services/database/database';
 import { readLocalProfile, saveProfileEverywhere } from '../../services/profile/local-profile';
 
@@ -68,6 +70,8 @@ export function UserStatusScreen({ accessToken, db, onBack }: UserStatusScreenPr
         if (!cloudActive) {
           setError(SAVE_ERROR);
         }
+      } catch {
+        setError(SAVE_ERROR);
       } finally {
         setSaving(null);
       }
@@ -76,27 +80,28 @@ export function UserStatusScreen({ accessToken, db, onBack }: UserStatusScreenPr
   );
 
   return (
-    <View className="flex-1 bg-[#f8f7fb] px-5" style={{ paddingTop: insets.top + 16 }}>
+    <View className="flex-1 bg-canvas px-5" style={{ paddingTop: insets.top + 16 }}>
       <View className="flex-row items-center">
         {onBack ? (
           <Pressable
             testID="user-status-back-button"
             accessibilityRole="button"
+            accessibilityLabel="Volver"
             onPress={onBack}
-            className="-ml-2 mr-2 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+            className="-ml-2 mr-2 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
           >
-            <Text className="text-xl text-[#373242]">←</Text>
+            <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
           </Pressable>
         ) : null}
-        <Text className="text-[25px] font-semibold text-[#171525]">Estado del usuario</Text>
+        <Text className="text-[25px] font-semibold text-ink">Estado del usuario</Text>
       </View>
 
-      <Text className="mt-2 text-sm text-[#777382]">
+      <Text className="mt-2 text-sm text-secondary">
         Ajusta cómo tratamos las llamadas desconocidas.
       </Text>
 
       {error ? (
-        <Text testID="user-status-error" className="mt-3 text-sm text-[#b42318]">
+        <Text testID="user-status-error" className="mt-3 text-sm text-danger">
           {error}
         </Text>
       ) : null}
@@ -115,17 +120,21 @@ export function UserStatusScreen({ accessToken, db, onBack }: UserStatusScreenPr
               accessibilityRole="button"
               accessibilityState={{ selected }}
               onPress={() => void select(candidate)}
-              className={`mt-3 rounded-2xl border p-4 ${
-                selected ? 'border-brand bg-white' : 'border-[#e9e6ee] bg-white/60'
+              className={`mt-3 rounded-card border p-4 ${
+                selected ? 'border-brand bg-card' : 'border-line bg-card'
               }`}
             >
               <View className="flex-row items-center justify-between">
-                <Text className="text-base font-semibold text-[#11181c]">
+                <Text className="text-base font-semibold text-ink">
                   {PROFILE_LABELS[candidate].label}
                 </Text>
-                {saving === candidate ? <ActivityIndicator color="#6452dd" /> : null}
+                {saving === candidate ? (
+                  <ActivityIndicator color="#6452dd" />
+                ) : selected ? (
+                  <Check size={18} color="#6452dd" strokeWidth={2.2} />
+                ) : null}
               </View>
-              <Text className="mt-1 text-xs text-[#777382]">
+              <Text className="mt-1 text-xs text-muted">
                 {PROFILE_LABELS[candidate].description}
               </Text>
             </Pressable>

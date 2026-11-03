@@ -4,13 +4,12 @@ import {
   FlatList,
   Modal,
   Pressable,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ListRenderItem } from 'react-native';
-import * as Contacts from 'expo-contacts';
+import { Contact, ContactField, requestPermissionsAsync } from 'expo-contacts';
+import { ArrowLeft, Check, ListChecks, Plus } from 'lucide-react-native';
 
 import {
   parseListNumber,
@@ -18,6 +17,8 @@ import {
 } from '@moshimoshi/shared';
 import type { PersonalListEntry, PersonalListKind } from '@moshimoshi/shared';
 
+import { Text } from '../../components/AppText';
+import { TextInput } from '../../components/AppTextInput';
 import { localSyncedPersonalListStore } from '../../services/lists/personal-list-sync';
 import type {
   ListMutationResult,
@@ -54,6 +55,7 @@ const IMPORT_HINT = 'Selecciona los contactos que quieras añadir. Solo se ofrec
 const IMPORT_EMPTY = 'No hay contactos disponibles para importar.';
 const IMPORT_ADD_LABEL = 'Añadir seleccionados';
 const IMPORT_PERMISSION_DENIED = 'No se pudo acceder a los contactos.';
+const IMPORT_READ_FAILED = 'No pudimos leer tus contactos. Inténtalo de nuevo.';
 
 const TAB_LABELS: Readonly<Record<PersonalListKind, string>> = Object.freeze({
   ALLOW: 'Lista blanca',
@@ -105,10 +107,10 @@ const PersonalListRow = memo(function PersonalListRow({
   return (
     <View
       testID={`list-row-${entry.phoneNumber}`}
-      className="mb-2 rounded-2xl border border-[#e9e6ee] bg-white px-4 py-3"
+      className="mb-2 rounded-card border border-line bg-card px-4 py-3"
     >
       <View className="flex-row items-center justify-between">
-        <Text className="text-[17px] font-semibold text-[#11181c]">
+        <Text className="text-[17px] font-semibold text-ink">
           {entry.phoneNumber}
         </Text>
         <View className="flex-row">
@@ -117,22 +119,22 @@ const PersonalListRow = memo(function PersonalListRow({
             accessibilityRole="button"
             accessibilityLabel={`${EDIT_LABEL} ${entry.phoneNumber}`}
             onPress={() => onEdit(entry.phoneNumber)}
-            className="rounded-xl px-2.5 py-1.5 active:bg-[#efedf4]"
+            className="rounded-small px-2.5 py-1.5 active:bg-brand-soft"
           >
-            <Text className="text-sm font-semibold text-[#6452dd]">{EDIT_LABEL}</Text>
+            <Text className="text-sm font-semibold text-brand">{EDIT_LABEL}</Text>
           </Pressable>
           <Pressable
             testID={`list-delete-${entry.phoneNumber}`}
             accessibilityRole="button"
             accessibilityLabel={`${DELETE_LABEL} ${entry.phoneNumber}`}
             onPress={() => onDelete(entry.phoneNumber)}
-            className="ml-1 rounded-xl px-2.5 py-1.5 active:bg-[#fdecec]"
+            className="ml-1 rounded-small px-2.5 py-1.5 active:bg-danger-soft"
           >
-            <Text className="text-sm font-semibold text-[#b42318]">{DELETE_LABEL}</Text>
+            <Text className="text-sm font-semibold text-danger">{DELETE_LABEL}</Text>
           </Pressable>
         </View>
       </View>
-      <Text className="mt-1 text-[13px] text-[#777382]">
+      <Text className="mt-1 text-[13px] text-muted">
         {`Agregado el ${formatAddedDate(entry.addedAt)}`}
       </Text>
     </View>
@@ -219,23 +221,27 @@ export function BlacklistWhitelistScreen({
     setNotice(null);
 
     try {
-      const { status } = await Contacts.requestPermissionsAsync();
+      const { status } = await requestPermissionsAsync();
       if (status !== 'granted') {
         setImportError(IMPORT_PERMISSION_DENIED);
         return;
       }
 
-      const { data } = await Contacts.getContactsAsync({
-        fields: [Contacts.Fields.PhoneNumbers],
-      });
+      // Spec 015: only the display name and the phone numbers are read, the two
+      // fields the import list shows. `getAllDetails` is the bulk replacement for
+      // the removed `getContactsAsync`.
+      const contacts = await Contact.getAllDetails([
+        ContactField.FULL_NAME,
+        ContactField.PHONES,
+      ]);
 
       const existing = new Set(
         [...entries.ALLOW, ...entries.BLOCK].map((e) => e.phoneNumber),
       );
       const items: ContactImportItem[] = [];
 
-      for (const contact of data) {
-        const numbers = contact.phoneNumbers ?? [];
+      for (const contact of contacts) {
+        const numbers = contact.phones ?? [];
         for (const phone of numbers) {
           const raw = phone.number ?? '';
           const parsed = parseListNumber(raw);
@@ -250,7 +256,7 @@ export function BlacklistWhitelistScreen({
           }
           items.push({
             id: `${contact.id}-${parsed.e164}`,
-            name: contact.name || parsed.e164,
+            name: contact.fullName || parsed.e164,
             e164: parsed.e164,
           });
         }
@@ -258,7 +264,7 @@ export function BlacklistWhitelistScreen({
 
       setImportItems(items);
     } catch {
-      setImportError(IMPORT_PERMISSION_DENIED);
+      setImportError(IMPORT_READ_FAILED);
     } finally {
       setImportLoading(false);
     }
@@ -384,26 +390,27 @@ export function BlacklistWhitelistScreen({
         <Pressable
           testID="blacklist-whitelist-back-button"
           accessibilityRole="button"
+          accessibilityLabel="Volver"
           onPress={onBack}
-          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-2xl active:bg-[#efedf4]"
+          className="-ml-2 mb-2 h-10 w-10 items-center justify-center rounded-icon active:bg-brand-soft"
         >
-          <Text className="text-xl text-[#373242]">←</Text>
+          <ArrowLeft size={22} color="#4a4654" strokeWidth={1.75} />
         </Pressable>
       ) : null}
-      <Text className="text-[11px] font-semibold tracking-[0.15em] text-[#777286]">
+      <Text className="text-[11px] font-semibold tracking-[0.12em] text-muted">
         CONFIGURACIÓN
       </Text>
-      <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-[#171525]">
+      <Text className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-ink">
         Lista negra / lista blanca
       </Text>
-      <Text className="mt-1 text-sm text-[#767282]">
+      <Text className="mt-1 text-sm text-secondary">
         Controla quién puede contactarte
       </Text>
     </View>
   );
 
   const tabs = (
-    <View className="mx-5 mb-3 flex-row rounded-2xl bg-[#efedf4] p-1">
+    <View className="mx-5 mb-3 flex-row rounded-card bg-brand-soft p-1">
       {(['ALLOW', 'BLOCK'] as const).map((tabKind) => {
         const selected = tabKind === kind;
         return (
@@ -413,13 +420,13 @@ export function BlacklistWhitelistScreen({
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             onPress={() => changeKind(tabKind)}
-            className={`flex-1 items-center rounded-xl py-2.5 ${
-              selected ? 'bg-white' : ''
+            className={`flex-1 items-center rounded-small py-2.5 ${
+              selected ? 'bg-card' : ''
             }`}
           >
             <Text
               className={`text-sm font-semibold ${
-                selected ? 'text-[#171525]' : 'text-[#777382]'
+                selected ? 'text-ink' : 'text-muted'
               }`}
             >
               {`${TAB_LABELS[tabKind]} (${entries[tabKind].length})`}
@@ -432,7 +439,7 @@ export function BlacklistWhitelistScreen({
 
   if (loading) {
     return (
-      <View className="flex-1 bg-[#f8f7fb]">
+      <View className="flex-1 bg-canvas">
         {header}
         <View className="flex-1 items-center justify-center" testID="lists-loading">
           <ActivityIndicator color="#6452dd" />
@@ -442,20 +449,33 @@ export function BlacklistWhitelistScreen({
   }
 
   return (
-    <View className="flex-1 bg-[#f8f7fb]">
+    <View className="flex-1 bg-canvas">
       {header}
       {tabs}
 
       {loadError ? (
-        <Text testID="lists-error" className="mx-5 mb-2 text-sm text-[#b42318]">
-          {loadError}
-        </Text>
+        <View className="mx-5 mb-2">
+          <Text testID="lists-error" className="text-sm text-danger">
+            {loadError}
+          </Text>
+          <Pressable
+            testID="lists-retry-button"
+            accessibilityRole="button"
+            onPress={() => {
+              setLoading(true);
+              void reload().finally(() => setLoading(false));
+            }}
+            className="mt-2 self-start rounded-small bg-brand px-4 py-2 active:opacity-80"
+          >
+            <Text className="text-sm font-semibold text-white">Reintentar</Text>
+          </Pressable>
+        </View>
       ) : null}
 
       {notice ? (
         <Text
           testID="lists-notice"
-          className="mx-5 mb-2 rounded-xl bg-[#ece9ff] px-3 py-2 text-sm text-[#4b3f9e]"
+          className="mx-5 mb-2 rounded-small bg-brand-soft px-3 py-2 text-sm text-brand-deep"
         >
           {notice}
         </Text>
@@ -474,13 +494,13 @@ export function BlacklistWhitelistScreen({
         }
         ListEmptyComponent={
           <View testID="lists-empty" className="items-center px-6">
-            <View className="h-16 w-16 items-center justify-center rounded-[23px] bg-[#ece9ff]">
-              <Text className="text-2xl">📋</Text>
+            <View className="h-16 w-16 items-center justify-center rounded-empty bg-brand-soft">
+              <ListChecks size={26} color="#6452dd" strokeWidth={1.75} />
             </View>
-            <Text className="mt-5 text-center text-lg font-semibold text-[#11181c]">
+            <Text className="mt-5 text-center text-lg font-semibold text-ink">
               {EMPTY_MESSAGES[kind]}
             </Text>
-            <Text className="mt-2 max-w-[260px] text-center text-sm leading-6 text-[#777382]">
+            <Text className="mt-2 max-w-[260px] text-center text-sm leading-6 text-muted">
               {EMPTY_HINTS[kind]}
             </Text>
           </View>
@@ -492,9 +512,9 @@ export function BlacklistWhitelistScreen({
         accessibilityRole="button"
         onPress={() => void openImport()}
         style={{ bottom: insets.bottom + 78 }}
-        className="absolute left-5 right-5 h-[54px] flex-row items-center justify-center gap-2 rounded-[17px] border border-[#d7d2e5] bg-white active:scale-[0.985]"
+        className="absolute left-5 right-5 h-[54px] flex-row items-center justify-center gap-2 rounded-button border border-line-strong bg-card active:scale-[0.985]"
       >
-        <Text className="text-[15px] font-semibold text-[#4b3f9e]">{IMPORT_LABEL}</Text>
+        <Text className="text-[15px] font-semibold text-brand-deep">{IMPORT_LABEL}</Text>
       </Pressable>
 
       <Pressable
@@ -502,9 +522,9 @@ export function BlacklistWhitelistScreen({
         accessibilityRole="button"
         onPress={openAdd}
         style={{ bottom: insets.bottom + 16 }}
-        className="absolute left-5 right-5 h-[54px] flex-row items-center justify-center gap-2 rounded-[17px] bg-brand active:scale-[0.985]"
+        className="absolute left-5 right-5 h-[54px] flex-row items-center justify-center gap-2 rounded-button bg-brand active:scale-[0.985]"
       >
-        <Text className="text-lg font-semibold text-white">+</Text>
+        <Plus size={18} color="#ffffff" strokeWidth={2.2} />
         <Text className="text-[15px] font-semibold text-white">{ADD_LABEL}</Text>
       </Pressable>
 
@@ -513,13 +533,14 @@ export function BlacklistWhitelistScreen({
         transparent
         animationType="fade"
         onRequestClose={closeImport}
+        accessibilityViewIsModal
       >
-        <View className="flex-1 justify-center bg-[#171525]/50 p-6">
-          <View className="rounded-3xl bg-white p-5" style={{ maxHeight: '80%' }}>
-            <Text className="mb-1 text-lg font-bold text-[#11181c]">
+        <View className="flex-1 justify-center bg-ink/50 p-6">
+          <View className="rounded-panel bg-card p-5" style={{ maxHeight: '80%' }}>
+            <Text className="mb-1 text-lg font-bold text-ink">
               {IMPORT_TITLE}
             </Text>
-            <Text className="mb-4 text-[13px] text-[#777382]">
+            <Text className="mb-4 text-[13px] text-muted">
               {IMPORT_HINT}
             </Text>
 
@@ -530,7 +551,7 @@ export function BlacklistWhitelistScreen({
             ) : null}
 
             {importError ? (
-              <Text className="mb-3 text-sm text-[#b42318]">
+              <Text className="mb-3 text-sm text-danger">
                 {importError}
               </Text>
             ) : null}
@@ -541,7 +562,7 @@ export function BlacklistWhitelistScreen({
                 keyExtractor={(item) => item.id}
                 className="max-h-[280px]"
                 ListEmptyComponent={
-                  <Text className="py-4 text-center text-sm text-[#777382]">
+                  <Text className="py-4 text-center text-sm text-muted">
                     {IMPORT_EMPTY}
                   </Text>
                 }
@@ -550,24 +571,24 @@ export function BlacklistWhitelistScreen({
                   return (
                     <Pressable
                       onPress={() => toggleImport(item.id)}
-                      className={`mb-2 flex-row items-center rounded-xl border px-3 py-2.5 ${
+                      className={`mb-2 flex-row items-center rounded-small border px-3 py-2.5 ${
                         selected
-                          ? 'border-[#b9b0ff] bg-[#ece9ff]'
-                          : 'border-[#e2dfe8] bg-white'
+                          ? 'border-brand bg-brand-soft'
+                          : 'border-line-strong bg-card'
                       }`}
                     >
                       <View
                         className={`mr-3 h-5 w-5 items-center justify-center rounded-full border ${
-                          selected ? 'border-[#6452dd] bg-[#6452dd]' : 'border-[#c9c5d6]'
+                          selected ? 'border-brand bg-brand' : 'border-line-strong'
                         }`}
                       >
-                        {selected ? <Text className="text-xs text-white">✓</Text> : null}
+                        {selected ? <Check size={13} color="#ffffff" strokeWidth={2.6} /> : null}
                       </View>
                       <View className="flex-1">
-                        <Text className="text-sm font-semibold text-[#11181c]">
+                        <Text className="text-sm font-semibold text-ink">
                           {item.name}
                         </Text>
-                        <Text className="text-xs text-[#777382]">
+                        <Text className="text-xs text-muted">
                           {item.e164}
                         </Text>
                       </View>
@@ -581,9 +602,9 @@ export function BlacklistWhitelistScreen({
               <Pressable
                 accessibilityRole="button"
                 onPress={closeImport}
-                className="justify-center rounded-xl px-4 py-3"
+                className="justify-center rounded-small px-4 py-3"
               >
-                <Text className="text-[15px] font-semibold text-[#5b6472]">
+                <Text className="text-[15px] font-semibold text-secondary">
                   {CANCEL_LABEL}
                 </Text>
               </Pressable>
@@ -591,7 +612,7 @@ export function BlacklistWhitelistScreen({
                 accessibilityRole="button"
                 disabled={importSaving}
                 onPress={() => void confirmImport()}
-                className="ml-2 min-w-[140px] items-center justify-center rounded-xl bg-brand px-5 py-3 active:scale-[0.985]"
+                className="ml-2 min-w-[140px] items-center justify-center rounded-small bg-brand px-5 py-3 active:scale-[0.985]"
               >
                 <Text className="text-[15px] font-semibold text-white">
                   {IMPORT_ADD_LABEL}
@@ -607,33 +628,34 @@ export function BlacklistWhitelistScreen({
         transparent
         animationType="fade"
         onRequestClose={closeEditor}
+        accessibilityViewIsModal
       >
-        <View className="flex-1 justify-center bg-[#171525]/50 p-6">
-          <View className="rounded-3xl bg-white p-5">
-            <Text className="mb-1 text-lg font-bold text-[#11181c]">
+        <View className="flex-1 justify-center bg-ink/50 p-6">
+          <View className="rounded-panel bg-card p-5">
+            <Text className="mb-1 text-lg font-bold text-ink">
               {editor?.mode === 'edit'
                 ? 'Editar número'
                 : `Añadir a ${LIST_NAMES[kind]}`}
             </Text>
-            <Text className="mb-4 text-[13px] text-[#777382]">
+            <Text className="mb-4 text-[13px] text-muted">
               Ingresa el número en formato internacional, por ejemplo +51999999999.
             </Text>
 
             <TextInput
               testID="list-number-input"
               accessibilityLabel="Número de teléfono"
-              className="mb-3.5 rounded-xl border border-[#e2dfe8] px-3 py-3 text-base text-[#11181c]"
+              className="mb-3.5 rounded-input border border-line-strong px-3 py-3 text-base text-ink"
               value={numberInput}
               onChangeText={setNumberInput}
               keyboardType="phone-pad"
               autoFocus
               autoCorrect={false}
               placeholder="+51999999999"
-              placeholderTextColor="#c4ccd6"
+              placeholderTextColor="#6f6a7a"
             />
 
             {formError ? (
-              <Text testID="list-form-error" className="mb-3 text-sm text-[#b42318]">
+              <Text testID="list-form-error" className="mb-3 text-sm text-danger">
                 {formError}
               </Text>
             ) : null}
@@ -643,9 +665,9 @@ export function BlacklistWhitelistScreen({
                 testID="list-cancel-button"
                 accessibilityRole="button"
                 onPress={closeEditor}
-                className="justify-center rounded-xl px-4 py-3"
+                className="justify-center rounded-small px-4 py-3"
               >
-                <Text className="text-[15px] font-semibold text-[#5b6472]">
+                <Text className="text-[15px] font-semibold text-secondary">
                   {CANCEL_LABEL}
                 </Text>
               </Pressable>
@@ -655,7 +677,7 @@ export function BlacklistWhitelistScreen({
                 accessibilityState={{ disabled: saving }}
                 disabled={saving}
                 onPress={() => void submit()}
-                className="ml-2 min-w-[96px] items-center justify-center rounded-xl bg-brand px-5 py-3 active:scale-[0.985]"
+                className="ml-2 min-w-[96px] items-center justify-center rounded-small bg-brand px-5 py-3 active:scale-[0.985]"
               >
                 <Text className="text-[15px] font-semibold text-white">{SAVE_LABEL}</Text>
               </Pressable>

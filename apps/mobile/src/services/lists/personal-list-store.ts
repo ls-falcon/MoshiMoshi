@@ -128,12 +128,15 @@ export async function addPersonalEntry(
 ): Promise<ListMutationResult> {
   assertE164(phoneNumber);
 
-  return db.withTransactionAsync(async () => {
+  let result: ListMutationResult = { ok: false, reason: 'NOT_FOUND' };
+  await db.withTransactionAsync(async () => {
     if (await hasEntry(db, kind, phoneNumber)) {
-      return { ok: false, reason: 'DUPLICATE' };
+      result = { ok: false, reason: 'DUPLICATE' };
+      return;
     }
     if ((await countEntries(db, kind)) >= MAX_PERSONAL_LIST_ENTRIES) {
-      return { ok: false, reason: 'LIST_FULL' };
+      result = { ok: false, reason: 'LIST_FULL' };
+      return;
     }
 
     const other = opposite(kind);
@@ -144,8 +147,10 @@ export async function addPersonalEntry(
       [phoneNumber, now.toISOString()],
     );
 
-    return { ok: true, removedFrom: removed ? other : null };
+    result = { ok: true, removedFrom: removed ? other : null };
   });
+
+  return result;
 }
 
 /**
@@ -163,15 +168,18 @@ export async function updatePersonalEntry(
   assertE164(currentPhoneNumber);
   assertE164(nextPhoneNumber);
 
-  return db.withTransactionAsync(async () => {
+  let result: ListMutationResult = { ok: false, reason: 'NOT_FOUND' };
+  await db.withTransactionAsync(async () => {
     if (!(await hasEntry(db, kind, currentPhoneNumber))) {
-      return { ok: false, reason: 'NOT_FOUND' };
+      result = { ok: false, reason: 'NOT_FOUND' };
+      return;
     }
     if (
       nextPhoneNumber !== currentPhoneNumber &&
       (await hasEntry(db, kind, nextPhoneNumber))
     ) {
-      return { ok: false, reason: 'DUPLICATE' };
+      result = { ok: false, reason: 'DUPLICATE' };
+      return;
     }
 
     let removedFrom: PersonalListKind | null = null;
@@ -187,8 +195,10 @@ export async function updatePersonalEntry(
       );
     }
 
-    return { ok: true, removedFrom };
+    result = { ok: true, removedFrom };
   });
+
+  return result;
 }
 
 export async function deletePersonalEntry(

@@ -3,7 +3,7 @@
  *
  * The API reports the remaining lock as an integer number of minutes in the
  * Spanish 429 message; the screen turns that into a live seconds countdown.
- * The clock is a display hint only — the server remains the authority that
+ * The clock is a display hint only: the server remains the authority that
  * rejects every attempt until the lock actually expires.
  */
 
