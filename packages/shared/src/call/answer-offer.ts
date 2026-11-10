@@ -1,4 +1,5 @@
 import type { CallerIdentity } from '../identity/caller-identity';
+import type { ScreeningTranscriptFragment } from '../screening/assistant-screening';
 
 /**
  * Spec 009 RF-10, RF-11, RF-15, RF-25: the answer-offer contract shared by the
@@ -62,4 +63,26 @@ export interface AnswerOffer {
   callerIdentity?: CallerIdentity;
   /** Spec 018: advisory result of the assistant's name comparison. */
   nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
+}
+
+/**
+ * The screening in force for a user, replayed to a client that connects late.
+ *
+ * The realtime frames are live broadcasts: a socket that was down when the offer
+ * was provisioned misses it entirely, and the screen that comes back from the
+ * notification is then a bare offer. This snapshot is the catch-up path — it
+ * carries the same fields as the two frames, merged.
+ */
+export interface ActiveScreeningSnapshot {
+  callControlId: string;
+  /** Strict E.164. */
+  callerNumber: string;
+  startedAtMs: number;
+  /** Epoch milliseconds at which the offer expires. */
+  deadlineAtMs: number;
+  nameMatch?: 'MATCH' | 'MISMATCH' | 'UNKNOWN';
+  callerIdentity?: CallerIdentity;
+  /** The reason, as one string, for the transcript panel. */
+  transcript: string;
+  fragments: ScreeningTranscriptFragment[];
 }

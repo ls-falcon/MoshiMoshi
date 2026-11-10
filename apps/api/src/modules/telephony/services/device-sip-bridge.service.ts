@@ -52,7 +52,8 @@ export type DeviceBridgeFailureReason =
   | 'no_registered_leg'
   | 'dial_failed'
   | 'device_unanswered'
-  | 'telnyx_rejected';
+  | 'telnyx_rejected'
+  | 'caller_hangup';
 
 export interface DeviceBridgeResult {
   bridged: boolean;
@@ -63,6 +64,14 @@ interface DeviceLegEntry {
   callerLegId: string;
   answered: ((wasAnswered: boolean) => void) | null;
   hangupHandled: boolean;
+  /** Set once the carrier confirms the leg connected. */
+  answeredAt: number | null;
+  /** The leg ended before it ever connected: the caller is still on the line. */
+  endedWhileRinging: boolean;
+  /** The caller gave up while the device was ringing. */
+  callerGone: boolean;
+  /** The answer watchdog, cleared the moment the wait is settled. */
+  deadline: ReturnType<typeof setTimeout> | null;
 }
 
 @Injectable()
@@ -128,30 +137,56 @@ export class DeviceSipBridgeService {
         return { bridged: false, reason: 'dial_failed' };
       }
 
+      const entry: DeviceLegEntry = {
+        callerLegId,
+        answered: null,
+        hangupHandled: false,
+        answeredAt: null,
+        endedWhileRinging: false,
+        callerGone: false,
+        deadline: null,
+      };
+
       const answered = new Promise<boolean>((resolve) => {
-        this.deviceLegs.set(deviceLegId, {
-          callerLegId,
-          answered: resolve,
-          hangupHandled: false,
-        });
+        entry.answered = resolve;
       });
+      this.deviceLegs.set(deviceLegId, entry);
 
       const deadline = new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), answerTimeoutMs);
-        timer.unref?.();
+        entry.deadline = setTimeout(() => resolve(false), answerTimeoutMs);
+        entry.deadline.unref?.();
       });
 
       const wasAnswered = await Promise.race([answered, deadline]);
+      this.clearDeadline(entry);
       if (!wasAnswered) {
         // The entry must not outlive the wait: a stale id would make the webhook
         // controller treat a later, unrelated leg as ours.
         this.deviceLegs.delete(deviceLegId);
-        // Spec 017 RF-8: the caller is going to the mailbox, so the phone must
-        // stop ringing instead of ringing for a call that no longer exists.
-        await this.callControl.hangupCall(deviceLegId).catch(() => undefined);
-        this.logger.warn(
-          `The device leg for ${callerLegId} (dialled ${deviceLegId}) was never answered.`,
-        );
+
+        if (entry.callerGone) {
+          // The caller gave up first, so there is nobody left to hand anywhere.
+          this.logger.log(
+            `The caller for ${callerLegId} hung up while the device leg ${deviceLegId} was ringing.`,
+          );
+          return { bridged: false, reason: 'caller_hangup' };
+        }
+
+        if (!entry.endedWhileRinging) {
+          // Spec 017 RF-8: the caller is going to the mailbox, so the phone must
+          // stop ringing instead of ringing for a call that no longer exists.
+          await this.callControl.hangupCall(deviceLegId).catch(() => undefined);
+          this.logger.warn(
+            `The device leg for ${callerLegId} (dialled ${deviceLegId}) was never answered.`,
+          );
+        } else {
+          // The leg ended on its own while still ringing. It is already gone, so
+          // there is nothing to hang up, and the caller stays on the line for the
+          // mailbox instead of being dropped with it.
+          this.logger.warn(
+            `Device leg ${deviceLegId} ended before answering; caller ${callerLegId} goes to the mailbox.`,
+          );
+        }
         return { bridged: false, reason: 'device_unanswered' };
       }
 
@@ -181,8 +216,10 @@ export class DeviceSipBridgeService {
       return false;
     }
 
+    entry.answeredAt = Date.now();
     entry.answered?.(true);
     entry.answered = null;
+    this.clearDeadline(entry);
     return true;
   }
 
@@ -190,6 +227,12 @@ export class DeviceSipBridgeService {
    * Feeds the dialled leg's `call.hangup` webhook in: when the device drops, the
    * caller's leg is ended too — the bridge does not keep it alive on its own.
    * Reports whether the leg belongs to this service.
+   *
+   * A leg that ends before it ever answered is the exception: the caller is still
+   * on the line, so it is left for the mailbox instead of being hung up with the
+   * device. The pending answer wait is always settled here, because leaving it
+   * open would fire the watchdog later and hand an already-gone caller to the
+   * mailbox — the phantom voicemail this guards against.
    */
   async notifyDeviceLegHangup(deviceLegId: string): Promise<boolean> {
     const entry = this.deviceLegs.get(deviceLegId);
@@ -199,12 +242,25 @@ export class DeviceSipBridgeService {
 
     if (!entry.hangupHandled) {
       entry.hangupHandled = true;
-      // Spec 008 RF-12: the device leg hanging up is the user ending the call,
-      // unless the caller already did. `finalizeUserHangup` only writes on an
-      // ANSWERED row, so a call the user never took is left to its own verdict.
-      await this.activeCall.finalizeUserHangup(entry.callerLegId).catch(() => undefined);
-      await this.callControl.hangupCall(entry.callerLegId);
-      this.logger.log(`Device leg ${deviceLegId} hung up; ended caller leg ${entry.callerLegId}.`);
+      this.clearDeadline(entry);
+
+      const neverAnswered = entry.answeredAt === null;
+      entry.endedWhileRinging = neverAnswered;
+      entry.answered?.(false);
+      entry.answered = null;
+
+      if (neverAnswered) {
+        this.logger.log(
+          `Device leg ${deviceLegId} hung up before answering; caller ${entry.callerLegId} is left to the mailbox.`,
+        );
+      } else {
+        // Spec 008 RF-12: the device leg hanging up is the user ending the call,
+        // unless the caller already did. `finalizeUserHangup` only writes on an
+        // ANSWERED row, so a call the user never took is left to its own verdict.
+        await this.activeCall.finalizeUserHangup(entry.callerLegId).catch(() => undefined);
+        await this.callControl.hangupCall(entry.callerLegId);
+        this.logger.log(`Device leg ${deviceLegId} hung up; ended caller leg ${entry.callerLegId}.`);
+      }
     }
 
     this.deviceLegs.delete(deviceLegId);
@@ -240,6 +296,12 @@ export class DeviceSipBridgeService {
         continue;
       }
       found = true;
+      // Settle the wait before the entry goes: the caller is gone, so the bridge
+      // must not later hand anybody to the mailbox on a leg that no longer exists.
+      entry.callerGone = true;
+      this.clearDeadline(entry);
+      entry.answered?.(false);
+      entry.answered = null;
       this.deviceLegs.delete(deviceLegId);
       await this.callControl.hangupCall(deviceLegId).catch(() => undefined);
     }
@@ -250,6 +312,14 @@ export class DeviceSipBridgeService {
     return found;
   }
 
+  /** Cancels the answer watchdog; the race is settled by the answer instead. */
+  private clearDeadline(entry: DeviceLegEntry): void {
+    if (entry.deadline !== null) {
+      clearTimeout(entry.deadline);
+      entry.deadline = null;
+    }
+  }
+
   /**
    * The user part of the user's current registration: the `sip_username` of the
    * latest issuance in the audit log. A credential request happens on every
@@ -258,13 +328,18 @@ export class DeviceSipBridgeService {
    */
   private async latestSipUsername(userId: number): Promise<string> {
     try {
-    const issuance = await this.prisma.telephonyTokenLog.findFirst({
-      where: { user_id: userId },
-      orderBy: { issued_at: 'desc' },
-      select: { token_identifier: true },
-    });
+      // Spec 003 RF-12, Spec 014: a credential lives for one hour. Dialling an
+      // expired one can only end in an opaque "destination invalid", so the newest
+      // *live* issuance is the only acceptable target.
+      const issuance = await this.prisma.telephonyTokenLog.findFirst({
+        where: { user_id: userId, expires_at: { gt: new Date() } },
+        orderBy: { issued_at: 'desc' },
+        select: { token_identifier: true },
+      });
       if (!issuance) {
-        this.logger.warn(`No telephony credential in the audit log for user ${userId}.`);
+        this.logger.warn(
+          `No live telephony credential for user ${userId}: the device is not registered, so no device leg can be dialled.`,
+        );
         return '';
       }
       return await this.telnyxWebRtc.getCredentialSipUsername(issuance.token_identifier);

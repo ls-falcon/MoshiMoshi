@@ -4,7 +4,10 @@ import App from './App';
 import { loadSession } from './src/auth/session';
 import { answerCall, declineCall } from './src/api/calls';
 import { createSystemTakeoverLauncher, telecomCall } from './src/modules/telecom/telecom-call-port';
-import { createCallManager } from './src/services/telephony/create-call-manager';
+import {
+  liveCallManager,
+  releaseLiveCallManager,
+} from './src/services/telephony/live-call-manager';
 import {
   createLoggingTakeoverLauncher,
   registerBackgroundTakeoverHandler,
@@ -15,13 +18,10 @@ import {
  *
  * A headless context has no navigator and no React tree, so this wiring is built
  * from the same ports the app uses: the native call bus, the stored session and the
- * per-call manager, which is what puts the SIP identity on the network. It is
- * assembled here, at process start, because the push can arrive before any screen
- * exists.
+ * shared live-call manager, which is what puts the SIP identity on the network. It
+ * is assembled here, at process start, because the push can arrive before any
+ * screen exists.
  */
-
-/** One manager per background ring, released when the task settles. */
-let backgroundManager: ReturnType<typeof createCallManager> | null = null;
 
 // Must run before the app mounts (Spec 008 RF-1): FCM only delivers background
 // messages to a handler that is already attached. The system incoming-call
@@ -37,16 +37,12 @@ registerBackgroundTakeoverHandler(
       if (session === null) {
         throw new Error('No signed-in session; the device cannot register.');
       }
-      if (backgroundManager !== null) {
-        return;
-      }
-      backgroundManager = createCallManager(session.accessToken);
-      backgroundManager.beginOffer(offer);
+      // The same instance the foreground answer drives: a second Telnyx client on
+      // this credential would release the session and drop the ringing leg.
+      liveCallManager(session.accessToken).beginOffer(offer);
     },
     endRegistration: async () => {
-      const manager = backgroundManager;
-      backgroundManager = null;
-      await manager?.hangUp().catch(() => undefined);
+      releaseLiveCallManager();
     },
     telecom: telecomCall,
     reportAnswered: async (callControlId) => {

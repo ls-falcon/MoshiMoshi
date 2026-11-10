@@ -41,7 +41,9 @@ decision remains the user's, taken from the screening surface.
 - RF-4: THE SYSTEM shall treat the name-match result as advisory: a mismatch shall be shown as a
   warning on the screening surface and shall not by itself terminate, reject, or reroute the call.
 - RF-5: WHEN the name question has been answered, THE SYSTEM shall ask the caller for the reason
-  for the call.
+  for the call. The answer counts as complete as soon as the transcript matches the profile name, after a
+  short grace that absorbs a trailing fragment; if it never matches, the answer window closes the stage
+  instead.
 - RF-6: WHILE the caller answers the reason question, THE SYSTEM shall stream their audio to a
   speech recognition engine.
 - RF-7: WHEN the speech recognition engine produces text, THE SYSTEM shall deliver it to the

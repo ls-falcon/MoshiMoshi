@@ -89,6 +89,39 @@ describe('buildFcmData (FCM HTTP v1 wire format)', () => {
     expect(data.deadlineAt).toBe(String(PAYLOAD.data.deadlineAt));
   });
 
+  it('carries the screening context so the notification is self-sufficient (Spec 018, 016, 021)', () => {
+    const withContext = BuildTakeoverPushPayload({
+      callControlId: 'v3:takeover-2',
+      callerNumber: '+51987654343',
+      startedAtMs: 1_700_000_000_000,
+      deadlineAtMs: 1_700_000_020_000,
+      nameMatch: 'MATCH',
+      callerIdentity: {
+        carrier: 'Movistar Perú',
+        lineType: 'MOBILE',
+        riskScore: 12,
+        riskLevel: 'LOW',
+      },
+    });
+
+    const data = buildFcmData(withContext);
+
+    expect(data.nameMatch).toBe('MATCH');
+    expect(JSON.parse(data.callerIdentity ?? '{}')).toEqual({
+      carrier: 'Movistar Perú',
+      lineType: 'MOBILE',
+      riskScore: 12,
+      riskLevel: 'LOW',
+    });
+  });
+
+  it('omits both fields when there is no screening context', () => {
+    const data = buildFcmData(PAYLOAD);
+
+    expect(data.nameMatch).toBeUndefined();
+    expect(data.callerIdentity).toBeUndefined();
+  });
+
   it('carries no credential material', () => {
     const serialized = JSON.stringify(buildFcmData(PAYLOAD)).toLowerCase();
 

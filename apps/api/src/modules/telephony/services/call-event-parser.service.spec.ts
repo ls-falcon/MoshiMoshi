@@ -329,4 +329,69 @@ describe('CallEventParserService (Spec 004 RF-3, RF-4)', () => {
       expect(parsed.startedAt.toISOString()).toBe('2020-07-10T05:08:59.668Z');
     });
   });
+
+  /**
+   * Spec 021 (diagnostic): the token is the only field that can distinguish an
+   * interrupted utterance from the one that replaced it, so the parser has to
+   * hand it over intact — and must not throw on a value that is not ours.
+   */
+  describe('client state (Spec 021)', () => {
+    function token(state: Record<string, unknown>): string {
+      return Buffer.from(JSON.stringify(state)).toString('base64');
+    }
+
+    it('decodes the token the carrier echoed for the command', () => {
+      const parsed = service.parse(
+        envelope({
+          client_state: token({ k: 'inject', n: 7 }),
+          status: 'completed',
+        }),
+      );
+
+      expect(parsed.clientState).toEqual({ k: 'inject', n: 7 });
+      expect(parsed.speakStatus).toBe('completed');
+    });
+
+    it('leaves both fields absent when the event carries neither', () => {
+      const parsed = service.parse(envelope());
+
+      expect(parsed.clientState).toBeUndefined();
+      expect(parsed.speakStatus).toBeUndefined();
+    });
+
+    it('reports an undecodable value as null instead of throwing', () => {
+      const parsed = service.parse(envelope({ client_state: 'not-base64-json' }));
+
+      expect(parsed.clientState).toBeNull();
+    });
+
+    it('rejects a decoded value that is not an object', () => {
+      const parsed = service.parse(
+        envelope({ client_state: Buffer.from('"just-a-string"').toString('base64') }),
+      );
+
+      expect(parsed.clientState).toBeNull();
+    });
+
+    it('surfaces the event id, which separates a retry from a new event', () => {
+      const parsed = service.parse({
+        data: {
+          record_type: 'event',
+          id: 'evt-1',
+          event_type: 'call.speak.ended',
+          occurred_at: '2026-11-04T20:06:06.000Z',
+          payload: { call_control_id: 'v3:abc' },
+        },
+      });
+
+      expect(parsed.eventId).toBe('evt-1');
+      // For a speak event `startedAt` is the event's own occurrence time, so two
+      // deliveries that disagree here are two events rather than one retry.
+      expect(parsed.startedAt.toISOString()).toBe('2026-11-04T20:06:06.000Z');
+    });
+
+    it('leaves the event id absent when the envelope has none', () => {
+      expect(service.parse(envelope()).eventId).toBeUndefined();
+    });
+  });
 });

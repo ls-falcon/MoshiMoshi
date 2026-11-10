@@ -45,9 +45,23 @@ describe('toCallHistoryItem (Spec 004 RF-12, RF-17)', () => {
     });
   });
 
+  it('never shows a call ending before it started', () => {
+    // A rejection is stamped "ended" with the server clock while `started_at` is
+    // the carrier's, so the two disagree by milliseconds on a blocked call.
+    const item = toCallHistoryItem(
+      callRow({
+        final_status: 'BLOCKED_PREFIX',
+        started_at: new Date('2026-11-06T20:16:21.347Z'),
+        ended_at: new Date('2026-11-06T20:16:21.311Z'),
+        duration_seconds: 0,
+      }) as never,
+    );
+
+    expect(item.endedAt).toBe('2026-11-06T20:16:21.347Z');
+  });
+
   it('localizes a terminal filter status without changing the English value', () => {
     const item = toCallHistoryItem(callRow({ final_status: 'BLOCKED_PREFIX' }) as never);
-
     expect(item.status).toBe('BLOCKED_PREFIX');
     expect(item.statusLabel).toBe('Prefijo bloqueado');
   });

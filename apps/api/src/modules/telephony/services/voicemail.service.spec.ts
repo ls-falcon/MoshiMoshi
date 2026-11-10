@@ -45,6 +45,7 @@ function harness(profile: 'AVAILABLE' | 'BUSY' | 'STRICT' = 'AVAILABLE') {
         final_status: 'ANSWERED',
       })),
       update: jest.fn(async () => ({})),
+      updateMany: jest.fn(async () => ({ count: 1 })),
     },
   };
   const callControl = {
@@ -85,7 +86,9 @@ describe('VoicemailService (Spec 019)', () => {
 
     await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
 
-    expect(callControl.speak).toHaveBeenCalledWith(CALL_ID, VOICEMAIL_GREETING_TEXT);
+    expect(callControl.speak).toHaveBeenCalledWith(CALL_ID, VOICEMAIL_GREETING_TEXT, {
+      clientState: { k: 'greeting' },
+    });
     // The caller is not recorded over the prompt.
     expect(callControl.startRecording).not.toHaveBeenCalled();
 
@@ -111,6 +114,21 @@ describe('VoicemailService (Spec 019)', () => {
     await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
 
     expect(callControl.startRecording).toHaveBeenCalledWith(CALL_ID);
+  });
+
+  it('stores no message and sends no push when the carrier refuses the recording', async () => {
+    // Observed on a dead leg: greeting and `record_start` both 422. The row and the
+    // push that used to follow announced audio that never existed.
+    const { service, callControl, prisma, push, rows } = harness();
+    callControl.speak.mockResolvedValue(false);
+    callControl.startRecording.mockResolvedValue(false);
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleHangup(CALL_ID);
+
+    expect(rows).toHaveLength(0);
+    expect(prisma.voicemail.upsert).not.toHaveBeenCalled();
+    expect(push.dispatchVoicemail).not.toHaveBeenCalled();
   });
 
   it('persists the transcript and duration on hangup', async () => {

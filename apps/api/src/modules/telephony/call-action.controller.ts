@@ -2,6 +2,7 @@ import {
   BadGatewayException,
   ConflictException,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   NotFoundException,
@@ -11,12 +12,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
-import type { ApiResponse as ApiEnvelope } from '@moshimoshi/shared';
+import type { ActiveScreeningSnapshot, ApiResponse as ApiEnvelope } from '@moshimoshi/shared';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import type { AnswerActionResult } from './services/answer-offer.service';
 import { AnswerOfferService } from './services/answer-offer.service';
+import { AssistantScreeningService } from './services/assistant-screening.service';
 import { DirectReceptionService } from './services/direct-reception.service';
 
 /** `request.user` once `JwtAuthGuard` has admitted the request. */
@@ -53,7 +55,48 @@ export class CallActionController {
   constructor(
     private readonly answerOffer: AnswerOfferService,
     private readonly directReception: DirectReceptionService,
+    private readonly screening: AssistantScreeningService,
   ) {}
+
+  /**
+   * Spec 009 RF-8, Spec 018: the screening a client may have missed.
+   *
+   * The realtime frames are live broadcasts, so a socket that was down when the
+   * offer was provisioned — or an app launched from the notification — has no way
+   * to learn the name result, the reason or the real deadline. This is the catch-up
+   * read: null when nothing is waiting, so the client can poll it on connect and on
+   * foreground without special-casing.
+   */
+  @Get('screening/active')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Consulta la detección en curso (Spec 009 RF-8)' })
+  @ApiResponse({ status: 200, description: 'La detección en curso, o null.' })
+  async activeScreening(
+    @Req() request: AuthenticatedRequest,
+  ): Promise<ApiEnvelope<ActiveScreeningSnapshot | null>> {
+    const offer = this.answerOffer.openOfferFor(request.user.user_id);
+    if (offer === null) {
+      return { statusCode: 200, data: null, message: 'Sin llamada en espera.' };
+    }
+
+    const screening = this.screening.snapshotFor(offer.callControlId);
+    const fragments = screening?.fragments ?? [];
+
+    return {
+      statusCode: 200,
+      data: {
+        callControlId: offer.callControlId,
+        callerNumber: offer.originNumber,
+        startedAtMs: Date.parse(offer.offeredAt),
+        deadlineAtMs: Date.parse(offer.deadlineAt),
+        ...(offer.nameMatch ? { nameMatch: offer.nameMatch } : {}),
+        ...(offer.callerIdentity ? { callerIdentity: offer.callerIdentity } : {}),
+        transcript: fragments.map((fragment) => fragment.text).join(' '),
+        fragments,
+      },
+      message: 'Llamada en espera.',
+    };
+  }
 
   @Post(':callControlId/answer')
   @UseGuards(JwtAuthGuard)

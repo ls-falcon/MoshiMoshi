@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PhoneIncoming } from 'lucide-react-native';
@@ -14,6 +14,7 @@ import {
 } from '@moshimoshi/shared';
 import type { QuickReply } from '@moshimoshi/shared';
 
+import { extractApiErrorMessage } from '../../api/auth';
 import { Text } from '../../components/AppText';
 import { TextInput } from '../../components/AppTextInput';
 import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-intent';
@@ -28,6 +29,7 @@ import type { ActiveCallTakeoverPayload } from '../../modules/telecom/call-inten
 
 const INCOMING_CALL_LABEL = 'Llamada entrante';
 const SPEECH_ERROR = 'No pudimos reproducir la frase.';
+const AWAITING_REPLY_LABEL = 'Esperando la respuesta del llamante…';
 
 const RISK_DOT_CLASS: Readonly<Record<string, string>> = Object.freeze({
   LOW: 'bg-success',
@@ -56,6 +58,22 @@ export function TakeoverOfferScreen({
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Spec 021 RF-9: after a phrase, the next one waits for the caller to reply.
+   * The server enforces it; this only avoids a 409 the user cannot act on.
+   */
+  const [awaitingReply, setAwaitingReply] = useState(false);
+  const transcriptAtSend = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!awaitingReply) {
+      return;
+    }
+    // The caller's reply reaches this screen as a new transcript fragment.
+    if (offer.transcript !== transcriptAtSend.current) {
+      setAwaitingReply(false);
+    }
+  }, [awaitingReply, offer.transcript]);
 
   const speak = useCallback(
     async (request: { quickReplyId?: string; text?: string }, label: string) => {
@@ -68,13 +86,17 @@ export function TakeoverOfferScreen({
         await onSpeak(request);
         setSent(label);
         setDraft('');
-      } catch {
-        setError(SPEECH_ERROR);
+        transcriptAtSend.current = offer.transcript;
+        setAwaitingReply(true);
+      } catch (failure) {
+        // The 409 for the name stage or a pending reply carries the reason the
+        // user needs, so it is shown instead of the generic failure.
+        setError(extractApiErrorMessage(failure, SPEECH_ERROR));
       } finally {
         setSending(false);
       }
     },
-    [onSpeak],
+    [offer.transcript, onSpeak],
   );
 
   const sendText = useCallback(() => {
@@ -170,6 +192,15 @@ export function TakeoverOfferScreen({
         </View>
       ) : null}
 
+      {/*
+        Spec 021: the phrase controls are shown for every screening offer.
+        `directRing` is the only exclusion — a direct-ring call has no assistant.
+        The name result is deliberately not a condition: an offer opened from the
+        notification carries only the caller id, the number and the start instant,
+        and every real offer exists after the name stage anyway (the backend
+        provisions it once the name is resolved). Spec 021 RF-22 is enforced by the
+        speech endpoint, which refuses while the name question is still open.
+      */}
       {onSpeak !== undefined && !offer.directRing ? (
         <View testID="screening-speech" className="mt-4">
           <View className="flex-row gap-2">
@@ -178,7 +209,8 @@ export function TakeoverOfferScreen({
                 key={reply.id}
                 testID={`screening-quick-${reply.id}`}
                 accessibilityRole="button"
-                disabled={sending}
+                accessibilityState={{ disabled: sending || awaitingReply }}
+                disabled={sending || awaitingReply}
                 onPress={() => void speak({ quickReplyId: reply.id }, reply.text)}
                 className="flex-1 items-center justify-center rounded-small border border-line bg-card px-3 py-3 active:bg-surface"
               >
@@ -203,11 +235,15 @@ export function TakeoverOfferScreen({
             <Pressable
               testID="screening-speech-send"
               accessibilityRole="button"
-              accessibilityState={{ disabled: sending || draft.trim().length === 0 }}
-              disabled={sending || draft.trim().length === 0}
+              accessibilityState={{
+                disabled: sending || awaitingReply || draft.trim().length === 0,
+              }}
+              disabled={sending || awaitingReply || draft.trim().length === 0}
               onPress={sendText}
               className={`rounded-input px-4 py-3 active:scale-[0.985] ${
-                sending || draft.trim().length === 0 ? 'bg-brand-soft' : 'bg-brand'
+                sending || awaitingReply || draft.trim().length === 0
+                  ? 'bg-brand-soft'
+                  : 'bg-brand'
               }`}
             >
               {sending ? (
@@ -215,7 +251,9 @@ export function TakeoverOfferScreen({
               ) : (
                 <Text
                   className={`text-sm font-semibold ${
-                    draft.trim().length === 0 ? 'text-body' : 'text-white'
+                    awaitingReply || draft.trim().length === 0
+                      ? 'text-body'
+                      : 'text-white'
                   }`}
                 >
                   Enviar
@@ -223,6 +261,12 @@ export function TakeoverOfferScreen({
               )}
             </Pressable>
           </View>
+
+          {awaitingReply ? (
+            <Text testID="screening-speech-waiting" className="mt-2 text-xs text-muted">
+              {AWAITING_REPLY_LABEL}
+            </Text>
+          ) : null}
 
           {sent ? (
             <Text testID="screening-speech-sent" className="mt-2 text-xs text-muted">

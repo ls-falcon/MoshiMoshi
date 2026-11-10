@@ -45,6 +45,8 @@ interface MailboxSession {
   /** Spec 019 RF-5: recording waits for the spoken greeting to end. */
   greetingTimer: NodeJS.Timeout | null;
   recordingStarted: boolean;
+  /** True only when the carrier accepted `record_start`; a refused one is no message. */
+  recordingAccepted: boolean;
   finishing: boolean;
 }
 
@@ -97,6 +99,7 @@ export class VoicemailService {
       timer: null,
       greetingTimer: null,
       recordingStarted: false,
+      recordingAccepted: false,
       finishing: false,
     };
     this.sessions.set(callControlId, session);
@@ -110,7 +113,11 @@ export class VoicemailService {
     }, GREETING_END_FALLBACK_MS);
     session.greetingTimer.unref?.();
 
-    const spoken = await this.callControl.speak(callControlId, VOICEMAIL_GREETING_TEXT);
+    const spoken = await this.callControl.speak(callControlId, VOICEMAIL_GREETING_TEXT, {
+      // Spec 021 (diagnostic): the greeting's token, so its `call.speak.ended`
+      // cannot be mistaken for a screening prompt's.
+      clientState: { k: 'greeting' },
+    });
     if (!spoken) {
       // A rejected greeting must not cost the caller their message.
       this.logger.warn(
@@ -142,7 +149,8 @@ export class VoicemailService {
     }
     session.startedAtMs = Date.now();
 
-    await this.callControl.startRecording(callControlId);
+    const recording = await this.callControl.startRecording(callControlId);
+    session.recordingAccepted = recording;
     await this.callControl.startTranscription(callControlId);
 
     session.timer = setTimeout(() => {
@@ -266,6 +274,22 @@ export class VoicemailService {
 
     await this.callControl.stopRecording(callControlId).catch(() => undefined);
     await this.callControl.stopTranscription(callControlId).catch(() => undefined);
+
+    // Spec 019 RF-16: a mailbox that never recorded is not a message. When a
+    // recording was attempted and the carrier refused it (observed: `speak` and
+    // `record_start` both 422 on a leg that was already gone), a row plus a push
+    // would announce audio that never existed. A caller who hung up during the
+    // greeting is different: nothing was attempted, and the screening transcript
+    // carried into the mailbox is still worth keeping.
+    const hasAudio = session.recordingAccepted || session.recordingId !== null;
+    if (session.recordingStarted && !hasAudio) {
+      this.logger.warn(
+        `Mailbox for ${callControlId} ended before any recording was accepted; no message stored.`,
+      );
+      await this.recordStoreFailure(session.callId);
+      await this.callControl.hangupCall(callControlId).catch(() => undefined);
+      return;
+    }
 
     const duration =
       session.durationSeconds > 0

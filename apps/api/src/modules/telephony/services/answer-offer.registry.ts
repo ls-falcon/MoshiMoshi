@@ -7,6 +7,17 @@ import {
 } from '@moshimoshi/shared';
 
 /**
+ * Spec 009 RF-24 (2026-11-04): how long screening and assistant interaction may
+ * hold a caller in total.
+ *
+ * Activity restarts the 20 s window, so without a ceiling a user could keep a
+ * caller on hold indefinitely by sending phrases and letting them answer. The cap
+ * is measured from the offer's creation and applies only while the offer is still
+ * `offered`: answering settles it, and a conversation then has no deadline at all.
+ */
+export const SCREENING_INTERACTION_CAP_MS = 180_000;
+
+/**
  * Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15, RF-24: the in-memory home of every
  * live answer offer.
  *
@@ -95,6 +106,28 @@ export class AnswerOfferRegistry extends EventEmitter implements OnModuleDestroy
   }
 
   /**
+   * The newest offer still waiting for the user, or null.
+   *
+   * Spec 009 RF-8: the device may reconnect after the offer was broadcast (a dead
+   * socket, a cold start from the notification), so the backend has to be able to
+   * tell it what is currently on screen. Settled offers are skipped: only
+   * `offered` is still actionable.
+   */
+  openOfferFor(userId: number): AnswerOffer | null {
+    let newest: AnswerOffer | null = null;
+    for (const entry of this.entries.values()) {
+      const offer = entry.offer;
+      if (offer.userId !== userId || offer.state !== 'offered') {
+        continue;
+      }
+      if (newest === null || Date.parse(offer.offeredAt) > Date.parse(newest.offeredAt)) {
+        newest = offer;
+      }
+    }
+    return newest;
+  }
+
+  /**
    * RF-10, RF-13: create an offer and arm its deadline.
    *
    * Idempotent per call: a redelivered human verdict must not restart the window
@@ -154,9 +187,18 @@ export class AnswerOfferRegistry extends EventEmitter implements OnModuleDestroy
 
   /**
    * Spec 009 RF-8, RF-24: restart the decision window without changing the offer
-   * state. The assistant spends the first seconds of the original window asking
-   * for the reason, so extending when that prompt ends (and again when the caller
-   * starts answering) gives the user a real amount of time to decide.
+   * state.
+   *
+   * The assistant spends the first seconds of the original window asking for the
+   * reason, so extending when that prompt ends (and again when the caller starts
+   * answering) gives the user a real amount of time to decide. Once the user has
+   * spoken through the assistant, the exchange itself restarts the window — the
+   * phrase, its end, and every accepted caller fragment — so the clock the user
+   * acts against starts when the caller stops talking.
+   *
+   * Every restart is clamped to {@link SCREENING_INTERACTION_CAP_MS} from the
+   * offer's creation: at the cap the new deadline is already in the past, which
+   * makes the timer fire immediately and hands the caller to the mailbox.
    *
    * Only an offer still in `offered` can be extended: once the user is answering,
    * declining or the deadline fired, the new timer would be meaningless.
@@ -168,12 +210,16 @@ export class AnswerOfferRegistry extends EventEmitter implements OnModuleDestroy
     }
 
     this.clearTimer(entry);
-    const deadlineAt = new Date(from.getTime() + ANSWER_OFFER_DEADLINE_MS);
+    const capAtMs =
+      new Date(entry.offer.offeredAt).getTime() + SCREENING_INTERACTION_CAP_MS;
+    const deadlineAt = new Date(
+      Math.min(from.getTime() + ANSWER_OFFER_DEADLINE_MS, capAtMs),
+    );
     entry.offer = { ...entry.offer, deadlineAt: deadlineAt.toISOString() };
     entry.deadlineAtMs = deadlineAt.getTime();
     entry.timer = setTimeout(
       () => this.expire(callControlId),
-      ANSWER_OFFER_DEADLINE_MS,
+      Math.max(0, deadlineAt.getTime() - from.getTime()),
     );
     entry.timer?.unref?.();
     return entry.offer;

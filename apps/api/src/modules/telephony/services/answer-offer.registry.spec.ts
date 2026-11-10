@@ -24,8 +24,32 @@ describe('AnswerOfferRegistry (Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15)', () =
     registry.disposeAll();
   });
 
-  describe('offer creation (RF-10, RF-13)', () => {
-    it('creates an offer in the offered state with a 20-second window', () => {
+  describe('offer lookup by user (Spec 009 RF-8)', () => {
+    it('returns the newest open offer and skips settled ones', () => {
+      const older = registry.create(
+        input(CALL_A, { offeredAt: new Date('2026-01-01T00:00:00.000Z') }),
+      );
+      const newer = registry.create(
+        input(CALL_B, { offeredAt: new Date('2026-01-01T00:00:10.000Z') }),
+      );
+
+      expect(registry.openOfferFor(USER)?.callControlId).toBe(newer.callControlId);
+
+      registry.settle(CALL_B, 'answering');
+
+      expect(registry.openOfferFor(USER)?.callControlId).toBe(older.callControlId);
+    });
+
+    it('returns null when the user has nothing waiting', () => {
+      registry.create(input(CALL_A));
+      registry.settle(CALL_A, 'declined');
+
+      expect(registry.openOfferFor(USER)).toBeNull();
+      expect(registry.openOfferFor(USER + 1)).toBeNull();
+    });
+  });
+
+  describe('offer creation (RF-10, RF-13)', () => {    it('creates an offer in the offered state with a 20-second window', () => {
       const offeredAt = new Date('2026-01-01T00:00:00.000Z');
 
       const offer = registry.create(input(CALL_A, { offeredAt }));
@@ -126,6 +150,28 @@ describe('AnswerOfferRegistry (Spec 009 RF-8, RF-10, RF-11, RF-13, RF-15)', () =
       registry.settle(CALL_A, 'declined');
 
       expect(registry.extend(CALL_A)).toBeNull();
+    });
+
+    it('clamps every restart to the 3-minute screening cap (RF-29)', () => {
+      registry.create(input(CALL_A));
+      jest.setSystemTime(new Date('2026-01-01T00:02:50.000Z'));
+
+      const extended = registry.extend(CALL_A);
+
+      // 2m50s + 20 s would be 3m10s; the cap is three minutes from the offer.
+      expect(extended?.deadlineAt).toBe('2026-01-01T00:03:00.000Z');
+    });
+
+    it('expires at the cap even while the user is still interacting', () => {
+      registry.create(input(CALL_A));
+      jest.setSystemTime(new Date('2026-01-01T00:02:59.000Z'));
+
+      registry.extend(CALL_A);
+      jest.advanceTimersByTime(999);
+      expect(registry.get(CALL_A)?.state).toBe('offered');
+
+      jest.advanceTimersByTime(1);
+      expect(registry.get(CALL_A)?.state).toBe('expired');
     });
 
     it('emits the expiry event so the exit actions can run', () => {      const seen: string[] = [];

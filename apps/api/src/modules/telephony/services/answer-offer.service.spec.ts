@@ -369,6 +369,7 @@ describe('AnswerOfferService (Spec 009)', () => {
       expect(h.callControl.speak).toHaveBeenCalledWith(
         CALL_ID,
         expect.stringContaining('No pudimos conectar'),
+        { clientState: { k: 'apology' } },
       );
       expect(h.prisma.call.update).toHaveBeenCalledWith(
         expect.objectContaining({

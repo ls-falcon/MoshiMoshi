@@ -24,6 +24,8 @@ class FakeTelnyxClient implements TelnyxRtcClient {
   calls = new Map<string, { id: string }>();
   connect = jest.fn();
   disconnect = jest.fn();
+  /** Mirrors the SDK's socket state; undefined counts as connected. */
+  connected?: boolean;
 
   private handlers: Record<string, ((...args: unknown[]) => void)[]> = {};
 
@@ -138,8 +140,52 @@ describe('TelnyxSession', () => {
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps an established call alive after the token expires (RF-9)', async () => {
-    mockPost.mockResolvedValue(resolvedEnvelope(1_000));
+  it('rebuilds the registration after the socket dies (Spec 014)', async () => {
+    mockPost.mockResolvedValue(resolvedEnvelope());
+    const { createClient, clients } = createFactory();
+    const session = new TelnyxSession({ createClient, now: () => nowMs });
+
+    await session.connect(ACCESS_TOKEN);
+    // What the SDK reports after "Software caused connection abort".
+    clients[0].connected = false;
+
+    await session.connect(ACCESS_TOKEN);
+
+    expect(clients[0].disconnect).toHaveBeenCalledTimes(1);
+    expect(clients).toHaveLength(2);
+    expect(clients[1].connect).toHaveBeenCalledTimes(1);
+    expect(session.connected).toBe(true);
+  });
+
+  it('reports a dead socket to its listeners', async () => {
+    mockPost.mockResolvedValue(resolvedEnvelope());
+    const { createClient, clients } = createFactory();
+    const session = new TelnyxSession({ createClient, now: () => nowMs });
+    const received: unknown[] = [];
+    session.onNotification((notification) => received.push(notification));
+
+    await session.connect(ACCESS_TOKEN);
+    clients[0].emit('telnyx.client.error', new Error('WebSocket connection error'));
+
+    expect(received).toEqual([{ type: 'clientError' }]);
+  });
+
+  it('ignores the close of a client it released on purpose', async () => {
+    mockPost.mockResolvedValue(resolvedEnvelope());
+    const { createClient, clients } = createFactory();
+    const session = new TelnyxSession({ createClient, now: () => nowMs });
+    const received: unknown[] = [];
+    session.onNotification((notification) => received.push(notification));
+
+    await session.connect(ACCESS_TOKEN);
+    const released = clients[0];
+    await session.disconnect();
+    released.emit('telnyx.client.error', new Error('WebSocket closed'));
+
+    expect(received).toEqual([]);
+  });
+
+  it('keeps an established call alive after the token expires (RF-9)', async () => {    mockPost.mockResolvedValue(resolvedEnvelope(1_000));
     const { createClient, clients } = createFactory();
     const session = new TelnyxSession({ createClient, now: () => nowMs });
 

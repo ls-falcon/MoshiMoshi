@@ -27,9 +27,27 @@ export type ListMutationResult =
   | { ok: true; removedFrom: PersonalListKind | null }
   | { ok: false; reason: ListMutationFailure };
 
+/**
+ * Spec 015: a listed number plus the contact name stored on the device.
+ *
+ * The name is a display aid only. It never leaves the phone: the sync layer
+ * reads `phoneNumber` and nothing else, and the backend only ever receives the
+ * keyed hash.
+ */
+export interface LocalPersonalListEntry extends PersonalListEntry {
+  displayName?: string;
+}
+
+export interface ContactNameUpdate {
+  kind: PersonalListKind;
+  phoneNumber: string;
+  /** Empty clears the stored name. */
+  displayName: string;
+}
+
 /** The port the screen depends on, so the native database is never needed in tests. */
 export interface PersonalListStore {
-  list(kind: PersonalListKind): Promise<PersonalListEntry[]>;
+  list(kind: PersonalListKind): Promise<LocalPersonalListEntry[]>;
   add(kind: PersonalListKind, phoneNumber: string): Promise<ListMutationResult>;
   update(
     kind: PersonalListKind,
@@ -37,6 +55,7 @@ export interface PersonalListStore {
     nextPhoneNumber: string,
   ): Promise<ListMutationResult>;
   remove(kind: PersonalListKind, phoneNumber: string): Promise<void>;
+  applyDisplayNames(updates: readonly ContactNameUpdate[]): Promise<void>;
 }
 
 interface ListTable {
@@ -99,10 +118,14 @@ async function removeFrom(
 export async function listPersonalEntries(
   db: SqliteExecutor,
   kind: PersonalListKind,
-): Promise<PersonalListEntry[]> {
+): Promise<LocalPersonalListEntry[]> {
   const { table, dateColumn } = TABLES[kind];
-  const rows = await db.getAllAsync<{ phone_number: string; added_at: string }>(
-    `SELECT phone_number, ${dateColumn} AS added_at FROM ${table} ` +
+  const rows = await db.getAllAsync<{
+    phone_number: string;
+    added_at: string;
+    display_name: string | null;
+  }>(
+    `SELECT phone_number, ${dateColumn} AS added_at, display_name FROM ${table} ` +
       `ORDER BY ${dateColumn} DESC, phone_number ASC`,
   );
 
@@ -110,6 +133,7 @@ export async function listPersonalEntries(
     phoneNumber: row.phone_number,
     list: kind,
     addedAt: row.added_at,
+    ...(row.display_name ? { displayName: row.display_name } : {}),
   }));
 }
 
@@ -190,7 +214,7 @@ export async function updatePersonalEntry(
         removedFrom = other;
       }
       await db.runAsync(
-        `UPDATE ${TABLES[kind].table} SET phone_number = ? WHERE phone_number = ?`,
+        `UPDATE ${TABLES[kind].table} SET phone_number = ?, display_name = NULL WHERE phone_number = ?`,
         [nextPhoneNumber, currentPhoneNumber],
       );
     }
@@ -228,6 +252,24 @@ export async function isLocallyWhitelisted(phoneNumber: string): Promise<boolean
   return hasEntry(await deviceDatabase(), 'ALLOW', phoneNumber);
 }
 
+export async function applyContactNames(
+  db: SqliteExecutor,
+  updates: readonly ContactNameUpdate[],
+): Promise<void> {
+  if (updates.length === 0) {
+    return;
+  }
+
+  await db.withTransactionAsync(async () => {
+    for (const update of updates) {
+      await db.runAsync(
+        `UPDATE ${TABLES[update.kind].table} SET display_name = ? WHERE phone_number = ?`,
+        [update.displayName.length > 0 ? update.displayName : null, update.phoneNumber],
+      );
+    }
+  });
+}
+
 export const localPersonalListStore: PersonalListStore = {
   list: async (kind) => listPersonalEntries(await deviceDatabase(), kind),
   add: async (kind, phoneNumber) =>
@@ -241,4 +283,6 @@ export const localPersonalListStore: PersonalListStore = {
     ),
   remove: async (kind, phoneNumber) =>
     deletePersonalEntry(await deviceDatabase(), kind, phoneNumber),
+  applyDisplayNames: async (updates) =>
+    applyContactNames(await deviceDatabase(), updates),
 };

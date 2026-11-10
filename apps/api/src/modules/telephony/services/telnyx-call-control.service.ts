@@ -20,6 +20,23 @@ export const DEEPFAKE_DETECTION_TIMEOUT_SECONDS = 45;
 export const DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS = 60;
 
 /**
+ * Spec 014 RF-19 / Spec 017 RF-8: how long to wait before retrying a device dial
+ * that Telnyx refused as an invalid destination.
+ *
+ * A direct-ring call spends its first second minting a credential and opening the
+ * WebRTC socket, and Telnyx resolves the SIP identity at dial time. When the app
+ * was cold, the dial arrives before that identity exists and is answered
+ * `403 - Destination Number is invalid D11`. One retry covers the race; the caller
+ * is hearing ringback throughout, so the delay is invisible.
+ */
+export const DIAL_RETRY_DELAY_MS = 900;
+
+const DIAL_ATTEMPTS = 2;
+
+/** The provider's wording for "that SIP identity cannot be resolved (yet)". */
+const INVALID_DESTINATION_DETAIL = /D11|Destination Number is invalid/i;
+
+/**
  * Spec 004 RF-8, RF-11 and Spec 005 RF-1, RF-3: the outbound half of call control.
  *
  * Every command here is best-effort and never throws. The caller is a webhook
@@ -173,6 +190,35 @@ export class TelnyxCallControlService {
       return null;
     }
 
+    for (let attempt = 1; attempt <= DIAL_ATTEMPTS; attempt += 1) {
+      const result = await this.attemptDial(connectionId, to, from, attempt);
+      if (result.legId !== undefined) {
+        return result.legId;
+      }
+      if (!result.retry) {
+        return null;
+      }
+      if (attempt < DIAL_ATTEMPTS) {
+        await new Promise<void>((resolve) => setTimeout(resolve, DIAL_RETRY_DELAY_MS));
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * One dial attempt.
+   *
+   * Only an invalid-destination refusal is retried: the device may simply still be
+   * registering. Every other refusal (auth, malformed request, provider outage) is
+   * final, and retrying it would only delay the mailbox fallback.
+   */
+  private async attemptDial(
+    connectionId: string,
+    to: string,
+    from: string,
+    attempt: number,
+  ): Promise<{ legId?: string | null; retry: boolean }> {
     const url = this.baseUrl;
 
     try {
@@ -191,12 +237,18 @@ export class TelnyxCallControlService {
 
       if (!response.ok) {
         const detail = await this.readProviderDetail(response);
+        const retry = response.status === 403 && INVALID_DESTINATION_DETAIL.test(detail);
+        const suffix = retry
+          ? ` (destination not resolvable yet, attempt ${attempt}/${DIAL_ATTEMPTS}${
+              attempt < DIAL_ATTEMPTS ? ', retrying' : ''
+            })`
+          : '';
         this.logger.error(
           `Telnyx device leg dial for ${from} -> ${to} failed: HTTP ${response.status}${
             detail ? ` - ${detail}` : ''
-          }`,
+          }${suffix}`,
         );
-        return null;
+        return { retry };
       }
 
       const body = (await response.json()) as { data?: { call_control_id?: string } };
@@ -204,12 +256,12 @@ export class TelnyxCallControlService {
       if (!callControlId) {
         this.logger.error('Telnyx device leg dial returned no call_control_id.');
       }
-      return callControlId;
+      return { legId: callControlId, retry: false };
     } catch (error) {
       this.logger.error(
         `Telnyx device leg dial for ${from} -> ${to} failed: ${(error as Error).message}`,
       );
-      return null;
+      return { retry: false };
     }
   }
 
@@ -219,11 +271,16 @@ export class TelnyxCallControlService {
    * The voice is configured (`TELNYX_TTS_VOICE`), never hard-coded, and the
    * payload is plain text with `language: "es"`. A failed speak is silence, not a
    * reason to drop the call.
+   *
+   * `clientState` is diagnostic for now (Spec 021): Telnyx echoes it back on the
+   * command's webhooks, and it is the only field that can distinguish an
+   * interrupted utterance from the one that replaced it, because the events carry
+   * no per-utterance id. Nothing branches on it yet.
    */
   async speak(
     callControlId: string,
     text: string,
-    options: { stopCurrent?: boolean } = {},
+    options: { stopCurrent?: boolean; clientState?: Record<string, unknown> } = {},
   ): Promise<boolean> {
     const voice = this.configService.get<string>('TELNYX_TTS_VOICE') || '';
     return this.postAction(callControlId, 'speak', {
@@ -235,6 +292,13 @@ export class TelnyxCallControlService {
       // `playback_stop` + `speak` would emit two `call.speak.ended` events, and the
       // first one would be mistaken for the end of the injected phrase.
       ...(options.stopCurrent === true ? { stop: 'all' } : {}),
+      ...(options.clientState !== undefined
+        ? {
+            client_state: Buffer.from(JSON.stringify(options.clientState)).toString(
+              'base64',
+            ),
+          }
+        : {}),
     });
   }
 

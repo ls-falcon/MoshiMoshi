@@ -1,6 +1,6 @@
 # Deploying the API to AWS from the Console
 
-This is the console-first version of [`docs/awsdeploy.md`](./awsdeploy.md). Every
+This is the console-first version of [`docs/aws_deploy_steps.md`](./aws_deploy_steps.md). Every
 AWS resource is created in the **AWS Management Console**; no AWS CLI is installed
 on your machine for the deployment itself. The optional database-manager tunnel in
 Part 13 is the one place a local AWS CLI is useful, and it is explained there.
@@ -1151,6 +1151,70 @@ Before real users:
 Rough MVP cost (us-east-1): `t3.small` ≈ $15/month, `db.t4g.micro` ≈ $12, ALB
 ≈ $18, ECR storage ≈ $1, plus data transfer. A NAT Gateway, if you choose a
 private EC2, adds ≈ $32.
+
+---
+
+## Part 16 — Park and restore
+
+Use this when the deployment will be idle for days or weeks. Stop the billable resources without
+destroying the setup.
+
+### What can be stopped
+
+| Resource | Action | Cost while parked |
+|---|---|---|
+| EC2 instance | Stop; never terminate | EBS volume, about $1.60/month |
+| RDS instance | Stop temporarily | Storage, about $2.30/month |
+| Application Load Balancer | Cannot be stopped; delete or keep | About $17-20/month if kept |
+| ECR repository | Keep | Pennies for the image |
+| VPC, subnets, security groups, ACM certificate | Keep | No cost |
+| Telnyx number | Outside AWS | Still billed by Telnyx |
+
+### Park with the least effort
+
+1. RDS → Databases → `moshimoshi-db` → Actions → Stop temporarily.
+2. EC2 → Instances → the instance → Instance state → Stop instance.
+
+About $27/month saved and nothing is lost: the container starts again with the instance
+(`--restart unless-stopped`), and the target group re-registers the instance by ID even though
+its public IP changes.
+
+### Park with the maximum saving
+
+Do both steps above, then:
+
+3. EC2 → Target groups → delete the `moshimoshi-api` target group (optional, no cost).
+4. EC2 → Load balancers → `moshimoshi-alb` → Delete.
+
+The `api` CNAME in Namecheap then points at an ALB that no longer exists, so the hostname stops
+resolving. That is expected.
+
+### Restore
+
+1. EC2 → Instance state → Start instance. In Session Manager, wait for `docker ps` to show
+   `moshimoshi-api`.
+2. RDS → Databases → Start, if it was stopped rather than deleted.
+3. If the ALB was deleted, create it again: target group `moshimoshi-api` (HTTP1, port 8080,
+   health check `/health`), listener 443 with the existing ACM certificate, security group
+   `moshimoshi-alb`.
+4. Update the Namecheap CNAME `api` with the new ALB DNS name.
+5. Open `https://API_HOST/health` and confirm the target is healthy.
+
+### Do not delete
+
+- The ACM certificate: free, and re-issuing means a new DNS validation.
+- The ECR repository: rebuilding and pushing the image is avoidable work.
+- The VPC, subnets and security groups: free, and the most tedious to recreate.
+- The EBS volume, unless you accept rebuilding the instance.
+
+### While parked
+
+- GitHub deploys fail: SSM cannot run commands on a stopped instance. Do not push `apps/api`
+  changes until it is started again.
+- Telnyx calls reach nothing: no assistant, no offer, no mailbox. Detach the number in the portal
+  if the pause is long.
+- RDS restarts itself after seven days. Stop it again, or snapshot and delete if the pause is
+  longer.
 
 ## Appendix — API environment variables
 

@@ -18,6 +18,7 @@ import {
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { AssistantScreeningService } from '../../src/modules/telephony/services/assistant-screening.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { FakeCallControl } from '../support/fake-call-control';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
 /**
@@ -27,7 +28,7 @@ import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
  * `TelnyxWebhookGuard` (Ed25519), `CallEventParserService`, `InboundCallService`,
  * the real JWT guard, and `CallController` — over `supertest`. Only two
  * boundaries are replaced: PostgreSQL by `InMemoryPrisma`, and the Telnyx Call
- * Control API by `FakeTelnyxCallControl`, so no real key or network call is
+ * Control API by `FakeCallControl`, so no real key or network call is
  * involved. The key pair is generated per run and its public half is installed
  * before the app is built, so a valid signature really verifies.
  */
@@ -39,49 +40,6 @@ const VIRTUAL_NUMBER = '+18005550100';
 const ORIGIN_NUMBER = '+51999999999';
 const UNKNOWN_NUMBER = '+18005559999';
 const CONTROL_ID = 'v3:e2e-call-1';
-
-class FakeTelnyxCallControl {
-  rejections: Array<{ callControlId: string; cause: string }> = [];
-  answers: string[] = [];
-
-  async rejectCall(callControlId: string, cause: string): Promise<boolean> {
-    this.rejections.push({ callControlId, cause });
-    return true;
-  }
-
-  // Spec 005 RF-1: `call.initiated` now answers the call, so these must exist.
-  // Without them the controller would call `undefined` and answer the webhook
-  // with outcome "error" instead of "processed".
-  async answerCall(callControlId: string): Promise<boolean> {
-    this.answers.push(callControlId);
-    return true;
-  }
-
-  async startStreaming(): Promise<boolean> {
-    return true;
-  }
-
-  async hangupCall(): Promise<boolean> {
-    return true;
-  }
-
-  // Spec 009 RF-1: the answered call also starts the ringback tone, so playback
-  // must exist. Like the methods above, a missing one would surface as an
-  // `outcome: "error"` acknowledgement instead of the expected "processed".
-  readonly playbacks: Array<{ callControlId: string; url: string }> = [];
-
-  async startPlayback(
-    callControlId: string,
-    options: { audioUrl: string },
-  ): Promise<boolean> {
-    this.playbacks.push({ callControlId, url: options.audioUrl });
-    return true;
-  }
-
-  async stopPlayback(): Promise<boolean> {
-    return true;
-  }
-}
 
 interface EnvelopeOptions {
   callControlId?: string | null;
@@ -116,12 +74,12 @@ function envelope(
 describe('Spec 004 inbound call ingestion (e2e)', () => {
   let app: INestApplication;
   let prisma: InMemoryPrisma;
-  let callControl: FakeTelnyxCallControl;
+  let callControl: FakeCallControl;
   let tokenService: TokenService;
 
   beforeEach(async () => {
     prisma = new InMemoryPrisma();
-    callControl = new FakeTelnyxCallControl();
+    callControl = new FakeCallControl();
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)

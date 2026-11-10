@@ -1,4 +1,10 @@
-import type { ApiResponse, CallDetail, CallHistoryCategory, CallHistoryItem } from '@moshimoshi/shared';
+import type {
+  ActiveScreeningSnapshot,
+  ApiResponse,
+  CallDetail,
+  CallHistoryCategory,
+  CallHistoryItem,
+} from '@moshimoshi/shared';
 
 import { apiClient } from './client';
 
@@ -152,6 +158,25 @@ export async function connectFailedCall(
     undefined,
     { headers: { Authorization: `Bearer ${accessToken}` } },
   );
+}
+
+/**
+ * Spec 009 RF-8: the screening this device may have missed.
+ *
+ * The realtime frames are live broadcasts, so a socket that was down when the
+ * offer was provisioned — or an app launched from the notification — knows nothing
+ * about the name result, the reason or the real deadline. Null means nothing is
+ * waiting.
+ */
+export async function fetchActiveScreening(
+  accessToken: string,
+): Promise<ActiveScreeningSnapshot | null> {
+  const response = await apiClient.get<ApiResponse<ActiveScreeningSnapshot | null>>(
+    '/calls/screening/active',
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+
+  return response.data.data;
 }
 
 /** Declines an offered call so the caller is rejected (Spec 009 RF-6). */

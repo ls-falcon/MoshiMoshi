@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import type { AnswerOffer } from '@moshimoshi/shared';
 
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ActiveCallService, CALLER_HANGUP_STATUS } from './active-call.service';
@@ -175,6 +176,22 @@ export class AnswerOfferService implements ScreeningHandoffPort {
    * reason prompt. Restart it and return the new instant so the device can re-arm
    * its dismissal timer. Null when the offer is no longer open.
    */
+  /**
+   * Spec 021: whether this call still has a live offer.
+   *
+   * The assistant consults it before accepting a fragment: once the mailbox owns
+   * the call, the screening transcript must stop growing, and the expiry path has
+   * no direct signal to the assistant.
+   */
+  hasOpenOffer(callControlId: string): boolean {
+    return this.registry.get(callControlId) !== null;
+  }
+
+  /** Spec 009 RF-8: the offer currently waiting for this user, or null. */
+  openOfferFor(userId: number): AnswerOffer | null {
+    return this.registry.openOfferFor(userId);
+  }
+
   extendOffer(callControlId: string): Date | null {
     const offer = this.registry.extend(callControlId);
     return offer ? new Date(offer.deadlineAt) : null;
@@ -320,7 +337,13 @@ export class AnswerOfferService implements ScreeningHandoffPort {
       return { outcome: 'already_final' };
     }
 
-    await this.callControl.speak(callControlId, CONNECT_FAILED_APOLOGY).catch(() => false);
+    await this.callControl
+      .speak(callControlId, CONNECT_FAILED_APOLOGY, {
+        // Spec 021 (diagnostic): its own token, so the event is not read as a
+        // screening prompt finishing.
+        clientState: { k: 'apology' },
+      })
+      .catch(() => false);
     await this.recordOutcome(callControlId, REJECTED_CALL_STATUS);
 
     const timer = setTimeout(() => {

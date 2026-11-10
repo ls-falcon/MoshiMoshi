@@ -101,6 +101,23 @@ describe('DeviceSipBridgeService (Spec 017 RF-8, Spec 008 RF-12)', () => {
     expect(callControl.hangupCall).toHaveBeenCalledWith(CALLER_LEG);
   });
 
+  it('does not dial an expired credential (Spec 003 RF-12)', async () => {
+    const { service, prisma, callControl } = harness();
+    prisma.telephonyTokenLog.findFirst.mockResolvedValue(null);
+
+    await expect(service.bridgeCallerToUserDevice(CALLER_LEG, USER)).resolves.toEqual({
+      bridged: false,
+      reason: 'no_registered_leg',
+    });
+
+    expect(prisma.telephonyTokenLog.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ expires_at: { gt: expect.any(Date) } }),
+      }),
+    );
+    expect(callControl.dialSipEndpoint).not.toHaveBeenCalled();
+  });
+
   it('reports no registered leg without dialling (Spec 014 RF-10)', async () => {
     const { service, prisma, callControl } = harness();
     prisma.telephonyTokenLog.findFirst.mockResolvedValue(null);
@@ -110,5 +127,56 @@ describe('DeviceSipBridgeService (Spec 017 RF-8, Spec 008 RF-12)', () => {
       reason: 'no_registered_leg',
     });
     expect(callControl.dialSipEndpoint).not.toHaveBeenCalled();
+  });
+
+  it('settles the wait and leaves the caller alive when the device leg drops while ringing', async () => {
+    const { service, callControl, activeCall } = harness();
+
+    const pending = service.bridgeCallerToUserDevice(CALLER_LEG, USER, {
+      answerTimeoutMs: 30_000,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    await service.notifyDeviceLegHangup(DEVICE_LEG);
+
+    await expect(pending).resolves.toEqual({
+      bridged: false,
+      reason: 'device_unanswered',
+    });
+    // The leg is already gone, and the caller is still on the line for the
+    // mailbox, so neither of them is hung up here.
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
+    expect(activeCall.finalizeUserHangup).not.toHaveBeenCalled();
+  });
+
+  it('never fires the answer watchdog after the device leg already ended', async () => {
+    const { service, callControl } = harness();
+
+    const pending = service.bridgeCallerToUserDevice(CALLER_LEG, USER, {
+      answerTimeoutMs: 30_000,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    await service.notifyDeviceLegHangup(DEVICE_LEG);
+    await pending;
+
+    callControl.hangupCall.mockClear();
+    // Well past the old deadline: the settled wait must not come back to life.
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(callControl.hangupCall).not.toHaveBeenCalled();
+  });
+
+  it('reports a caller hangup instead of waiting for the dial to time out', async () => {
+    const { service } = harness();
+
+    const pending = service.bridgeCallerToUserDevice(CALLER_LEG, USER, {
+      answerTimeoutMs: 30_000,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    await service.endRingingDeviceLeg(CALLER_LEG);
+
+    await expect(pending).resolves.toEqual({
+      bridged: false,
+      reason: 'caller_hangup',
+    });
   });
 });

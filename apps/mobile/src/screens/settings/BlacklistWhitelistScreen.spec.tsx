@@ -1,39 +1,63 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Contact } from 'expo-contacts';
 
-import type {
-  PersonalListEntry,
-  PersonalListKind,
-} from '@moshimoshi/shared';
+import type { PersonalListKind } from '@moshimoshi/shared';
 
 import type {
+  ContactNameUpdate,
   ListMutationResult,
+  LocalPersonalListEntry,
   PersonalListStore,
 } from '../../services/lists/personal-list-store';
 import { BlacklistWhitelistScreen } from './BlacklistWhitelistScreen';
+import { resetContactIndexForTests } from '../../services/lists/contact-index';
 
-const ALLOW_ENTRY: PersonalListEntry = {
+const ALLOW_ENTRY: LocalPersonalListEntry = {
   phoneNumber: '+51999999999',
   list: 'ALLOW',
   addedAt: new Date(2026, 9, 1, 12, 0, 0).toISOString(),
 };
 
-const BLOCK_ENTRY: PersonalListEntry = {
+const BLOCK_ENTRY: LocalPersonalListEntry = {
   phoneNumber: '+51888888888',
   list: 'BLOCK',
   addedAt: new Date(2026, 9, 2, 12, 0, 0).toISOString(),
 };
 
-function fixture(allow: PersonalListEntry[] = [], block: PersonalListEntry[] = []) {
-  const entries: Record<PersonalListKind, PersonalListEntry[]> = { ALLOW: allow, BLOCK: block };
+function fixture(allow: LocalPersonalListEntry[] = [], block: LocalPersonalListEntry[] = []) {
+  const entries: Record<PersonalListKind, LocalPersonalListEntry[]> = { ALLOW: allow, BLOCK: block };
 
   const store = {
-    list: jest.fn(async (kind: PersonalListKind) => [...entries[kind]]),
-    add: jest.fn(async (): Promise<ListMutationResult> => ({ ok: true, removedFrom: null })),
+    // SQLite returns fresh row objects; a copy keeps `memo` on the row honest.
+    list: jest.fn(async (kind: PersonalListKind) =>
+      entries[kind].map((entry) => ({ ...entry })),
+    ),
+    add: jest.fn(async (kind: PersonalListKind, phoneNumber: string) => {
+      entries[kind] = [
+        { phoneNumber, list: kind, addedAt: new Date().toISOString() },
+        ...entries[kind],
+      ];
+      return { ok: true, removedFrom: null } as ListMutationResult;
+    }),
     update: jest.fn(async (): Promise<ListMutationResult> => ({ ok: true, removedFrom: null })),
     remove: jest.fn(async (kind: PersonalListKind, phoneNumber: string) => {
       entries[kind] = entries[kind].filter((entry) => entry.phoneNumber !== phoneNumber);
     }),
+    applyDisplayNames: jest.fn(
+      async (updates: readonly ContactNameUpdate[]) => {
+        for (const update of updates) {
+          for (const entry of entries[update.kind]) {
+            if (entry.phoneNumber === update.phoneNumber) {
+              if (update.displayName.length > 0) {
+                entry.displayName = update.displayName;
+              } else {
+                delete entry.displayName;
+              }
+            }
+          }
+        }
+      },
+    ),
   } satisfies PersonalListStore;
 
   return { store, entries };
@@ -48,6 +72,8 @@ async function renderScreen(store: PersonalListStore, onBack = jest.fn()) {
 describe('BlacklistWhitelistScreen (Spec 015 RF-1 through RF-7, RF-19 through RF-21)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (Contact.getAllDetails as jest.Mock).mockResolvedValue([]);
+    resetContactIndexForTests();
   });
 
   it('shows both lists with counts and the date each entry was added (RF-2)', async () => {
@@ -116,6 +142,116 @@ describe('BlacklistWhitelistScreen (Spec 015 RF-1 through RF-7, RF-19 through RF
 
     await waitFor(() => expect(screen.getByText('Ana Torres')).toBeTruthy());
     expect(screen.getByText('+51988887777')).toBeTruthy();
+  });
+
+  it('keeps the contact import available on both tabs (RF-8)', async () => {
+    const { store } = fixture();
+
+    await renderScreen(store);
+    expect(screen.getByTestId('lists-import-button')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('lists-tab-BLOCK'));
+
+    expect(screen.getByTestId('lists-import-button')).toBeTruthy();
+  });
+
+  it('imports contacts into the blacklist when that tab is selected (RF-8)', async () => {
+    (Contact.getAllDetails as jest.Mock).mockResolvedValueOnce([
+      {
+        id: 'contact-1',
+        fullName: 'Ana Torres',
+        phones: [{ id: 'phone-1', number: '+51988887777' }],
+      },
+    ]);
+    const { store } = fixture();
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-tab-BLOCK'));
+    fireEvent.press(screen.getByTestId('lists-import-button'));
+
+    await waitFor(() => expect(screen.getByText('Ana Torres')).toBeTruthy());
+    expect(screen.getByText('Importar a la lista negra')).toBeTruthy();
+
+    fireEvent.press(screen.getByText('Ana Torres'));
+    fireEvent.press(screen.getByText('Añadir seleccionados'));
+
+    await waitFor(() =>
+      expect(store.add).toHaveBeenCalledWith('BLOCK', '+51988887777'),
+    );
+  });
+
+  it('filters the import list by name and by number (Spec 015)', async () => {
+    (Contact.getAllDetails as jest.Mock).mockResolvedValue([
+      {
+        id: 'contact-1',
+        fullName: 'José Pérez',
+        phones: [{ id: 'p1', number: '+51911111111' }],
+      },
+      {
+        id: 'contact-2',
+        fullName: 'Ana Torres',
+        phones: [{ id: 'p2', number: '+51922222222' }],
+      },
+    ]);
+    const { store } = fixture();
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-import-button'));
+    await waitFor(() => expect(screen.getByText('José Pérez')).toBeTruthy());
+
+    fireEvent.changeText(screen.getByTestId('lists-import-search'), 'jose');
+    expect(screen.getByText('José Pérez')).toBeTruthy();
+    expect(screen.queryByText('Ana Torres')).toBeNull();
+
+    fireEvent.changeText(screen.getByTestId('lists-import-search'), '9222');
+    expect(screen.getByText('Ana Torres')).toBeTruthy();
+    expect(screen.queryByText('José Pérez')).toBeNull();
+  });
+
+  it('fills and overwrites stored names from the agenda after painting (Spec 015)', async () => {
+    (Contact.getAllDetails as jest.Mock).mockResolvedValue([
+      {
+        id: 'contact-1',
+        fullName: 'Ana Torres',
+        phones: [{ id: 'p1', number: '+51999999999' }],
+      },
+    ]);
+    const { store } = fixture([
+      { ...ALLOW_ENTRY, displayName: 'Nombre viejo' },
+    ]);
+
+    await renderScreen(store);
+
+    await waitFor(() =>
+      expect(store.applyDisplayNames).toHaveBeenCalledWith([
+        {
+          kind: 'ALLOW',
+          phoneNumber: '+51999999999',
+          displayName: 'Ana Torres',
+        },
+      ]),
+    );
+  });
+
+  it('names a manually added number without reloading the app (Spec 015)', async () => {
+    (Contact.getAllDetails as jest.Mock).mockResolvedValue([
+      {
+        id: 'contact-1',
+        fullName: 'Ana Torres',
+        phones: [{ id: 'p1', number: '+51999999999' }],
+      },
+    ]);
+    const { store } = fixture();
+
+    await renderScreen(store);
+    fireEvent.press(screen.getByTestId('lists-add-button'));
+    fireEvent.changeText(screen.getByTestId('list-number-input'), '+51999999999');
+    fireEvent.press(screen.getByTestId('list-save-button'));
+
+    await waitFor(() => expect(screen.getByText('Ana Torres')).toBeTruthy());
+    expect(store.applyDisplayNames).toHaveBeenCalledWith([
+      { kind: 'ALLOW', phoneNumber: '+51999999999', displayName: 'Ana Torres' },
+    ]);
   });
 
   it('normalizes the input before storing it (RF-1)', async () => {

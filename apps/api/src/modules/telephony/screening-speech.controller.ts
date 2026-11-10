@@ -63,6 +63,12 @@ export class ScreeningSpeechController {
           throw new NotFoundException('La llamada no existe o no está en screening.');
         case 'not_screening':
           throw new ConflictException('La llamada ya no está en screening.');
+        case 'name_stage':
+          throw new ConflictException('Espera a que termine la pregunta del nombre.');
+        case 'awaiting_reply':
+          throw new ConflictException(
+            'Espera la respuesta del llamante antes de enviar otra frase.',
+          );
         case 'invalid_text':
           throw new BadRequestException('El texto no es válido.');
         case 'synthesis_failed':

@@ -79,7 +79,45 @@ describe('telecom call port (Spec 014 Task 2)', () => {
 
       await port.presentIncomingCall(payload);
 
-      expect(module.presentIncomingCall).toHaveBeenCalledWith(CALL_ID, CALLER, 1234);
+      expect(module.presentIncomingCall).toHaveBeenCalledWith(
+        CALL_ID,
+        CALLER,
+        1234,
+        null,
+        null,
+        null,
+      );
+    });
+
+    it('carries the screening context to the native presenter (Spec 018, 016, 009)', async () => {
+      const { module } = fakeNativeModule();
+      const port = createNativeTelecomCallPort(module);
+
+      await port.presentIncomingCall({
+        ...payload,
+        nameMatch: 'MATCH',
+        callerIdentity: {
+          carrier: 'Movistar Perú',
+          lineType: 'MOBILE',
+          riskScore: 12,
+          riskLevel: 'LOW',
+        },
+        deadlineAtMs: 99_999,
+      });
+
+      expect(module.presentIncomingCall).toHaveBeenCalledWith(
+        CALL_ID,
+        CALLER,
+        1234,
+        'MATCH',
+        JSON.stringify({
+          carrier: 'Movistar Perú',
+          lineType: 'MOBILE',
+          riskScore: 12,
+          riskLevel: 'LOW',
+        }),
+        99_999,
+      );
     });
 
     it('passes dismissal and hangup through to the native module', async () => {
@@ -110,8 +148,61 @@ describe('telecom call port (Spec 014 Task 2)', () => {
       expect(module.answerIncomingCall).toHaveBeenCalledWith(CALL_ID);
     });
 
-    it('forwards platform call events to the subscriber', () => {
-      const { module, emit } = fakeNativeModule();
+    it('rebuilds the screening context from the launch intent (Spec 018, 016, 009)', async () => {
+      const { module } = fakeNativeModule();
+      module.consumeLaunchOffer.mockResolvedValue({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1234,
+        autoAnswer: false,
+        nameMatch: 'MATCH',
+        callerIdentity: JSON.stringify({
+          carrier: 'Claro Perú',
+          lineType: 'MOBILE',
+          riskScore: 3,
+          riskLevel: 'LOW',
+        }),
+        deadlineAtMs: 55_000,
+      });
+      const port = createNativeTelecomCallPort(module);
+
+      await expect(port.consumeLaunchOffer()).resolves.toEqual({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1234,
+        autoAnswer: false,
+        nameMatch: 'MATCH',
+        callerIdentity: {
+          carrier: 'Claro Perú',
+          lineType: 'MOBILE',
+          riskScore: 3,
+          riskLevel: 'LOW',
+        },
+        deadlineAtMs: 55_000,
+      });
+    });
+
+    it('drops a malformed identity instead of failing the launch', async () => {
+      const { module } = fakeNativeModule();
+      module.consumeLaunchOffer.mockResolvedValue({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1234,
+        autoAnswer: false,
+        nameMatch: 'MAYBE',
+        callerIdentity: 'not-json',
+      });
+      const port = createNativeTelecomCallPort(module);
+
+      await expect(port.consumeLaunchOffer()).resolves.toEqual({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1234,
+        autoAnswer: false,
+      });
+    });
+
+    it('forwards platform call events to the subscriber', () => {      const { module, emit } = fakeNativeModule();
       const port = createNativeTelecomCallPort(module);
       const listener = jest.fn();
 

@@ -72,6 +72,13 @@ export function buildFcmData(
       startedAtMs: String(payload.data.startedAtMs),
       deadlineAt: String(payload.data.deadlineAt),
       actions: JSON.stringify(payload.data.actions),
+      // Spec 018, Spec 016, Spec 021: the device needs these to render the name
+      // result, the caller identity and the phrase controls when it adopts the
+      // offer from the notification instead of the realtime frame.
+      ...(payload.data.nameMatch ? { nameMatch: payload.data.nameMatch } : {}),
+      ...(payload.data.callerIdentity
+        ? { callerIdentity: payload.data.callerIdentity }
+        : {}),
     };
   }
   if (payload.type === 'direct_call_ringing') {

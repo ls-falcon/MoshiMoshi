@@ -37,13 +37,31 @@ export function getDatabase(open: () => Promise<SqliteExecutor>): Promise<Sqlite
 
 async function openDatabase(open: () => Promise<SqliteExecutor>): Promise<SqliteExecutor> {
   const db = await open();
-  const { allSchemaStatements } = await import('./schema');
+  const { allSchemaStatements, LOCAL_BLACKLIST_TABLE, LOCAL_WHITELIST_TABLE } =
+    await import('./schema');
 
   for (const statement of allSchemaStatements()) {
     await db.execAsync(statement);
   }
 
+  // Spec 015: `CREATE TABLE IF NOT EXISTS` cannot add a column to a database
+  // created before it existed, so the display name is added on first open.
+  for (const table of [LOCAL_WHITELIST_TABLE, LOCAL_BLACKLIST_TABLE]) {
+    await ensureDisplayNameColumn(db, table);
+  }
+
   return db;
+}
+
+async function ensureDisplayNameColumn(
+  db: SqliteExecutor,
+  table: string,
+): Promise<void> {
+  const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+  if (columns.some((column) => column.name === 'display_name')) {
+    return;
+  }
+  await db.execAsync(`ALTER TABLE ${table} ADD COLUMN display_name TEXT`);
 }
 
 /** Test seam: forgets the memoized connection. */

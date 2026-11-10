@@ -153,8 +153,10 @@ Backend tables and fields must strictly adhere to the names and types defined be
 
 The device database stores the following entities. All tables are created and queried through `expo-sqlite`. None of them decides a call: the lists are the editing and keyed-sync source, and the exception/profile rows are the local mirror used by the screens and the retry.
 
-* **`LOCAL_WHITELIST`**: `whitelist_id` (PK), `phone_number` (UK, Indexed), `created_at`.
-* **`LOCAL_BLACKLIST`**: `block_id` (PK), `phone_number` (UK, Indexed), `block_reason`, `blocked_at`.
+* **`LOCAL_WHITELIST`**: `whitelist_id` (PK), `phone_number` (UK, Indexed), `created_at`, `display_name` (string, nullable).
+* **`LOCAL_BLACKLIST`**: `block_id` (PK), `phone_number` (UK, Indexed), `block_reason`, `blocked_at`, `display_name` (string, nullable).
+
+  `display_name` is the device contact name shown next to a listed number. It is written from the agenda at import or by a background refresh, never synced, and never sent to the API; the cloud only ever receives the keyed hash.
 
   The user's "Contactos Permitidos". An imported contact is copied here, so removing the contact from the agenda does not remove the entry. A number appears in at most one of the two lists. The raw number never leaves the device: the app derives its HMAC-SHA256 under a per-user key (HKDF from the backend secret) and syncs only that hash. The backend evaluates the keyed membership at signalling; the device does not.
   **Development aid:** `DISABLE_PERSONAL_LISTS=true` in the API bypasses both lists so another feature can be tested in isolation. It disables a security control and must not be set in a deployed environment.

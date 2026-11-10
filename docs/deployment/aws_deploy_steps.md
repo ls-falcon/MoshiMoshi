@@ -2,10 +2,10 @@
 
 Infrastructure and release runbook for `apps/api`, from an empty AWS account to a
 pull-request-gated continuous deployment. It complements
-[`docs/deployment/tls-and-alb.md`](./deployment/tls-and-alb.md), which defines the
+[`docs/deployment/tls-and-alb.md`](./tls-and-alb.md), which defines the
 TLS policy this setup uses.
 
-**Console version:** [`docs/awsdeploy-console.md`](./awsdeploy-console.md) contains
+**Console version:** [`docs/aws_deploy_steps_console_version.md`](./aws_deploy_steps_console_version.md) contains
 the same procedure done entirely from the AWS Management Console, without a local
 AWS CLI.
 
@@ -411,7 +411,7 @@ metadata.
 
 ## Part 6 — ALB, ACM and DNS
 
-Follow [`docs/deployment/tls-and-alb.md`](./deployment/tls-and-alb.md) for the
+Follow [`docs/deployment/tls-and-alb.md`](./tls-and-alb.md) for the
 rationale. Concretely:
 
 1. Request an ACM certificate for `$API_HOST` in `$AWS_REGION`, validate it by DNS.
@@ -959,6 +959,15 @@ Minimum before real users:
 Rough MVP cost (us-east-1): `t3.small` ≈ $15/month, `db.t4g.micro` ≈ $12, ALB
 ≈ $18, ECR storage ≈ $1, plus data transfer. A NAT Gateway adds ≈ $32; that is
 the price of keeping the instance private.
+
+---
+
+## Part 15 — Pausing the deployment
+
+To park the deployment without destroying it: stop the EC2 instance, stop the RDS
+instance, and delete the load balancer, which cannot be stopped. The full
+procedure, the restore steps and the DNS update are **Part 16 — Park and restore**
+in the [console guide](./aws_deploy_steps_console_version.md#part-16--park-and-restore).
 
 ---
 

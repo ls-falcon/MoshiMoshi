@@ -371,6 +371,19 @@ export class WebRtcCallManager {
     await this.teardown();
   }
 
+  /**
+   * Spec 014: releases the registration when the signed-in session ends.
+   *
+   * Not a hangup: an idle device has no call to end, but it does hold a Telnyx
+   * client registered with the user's credential, and leaving it alive would make
+   * the next client a second session on the same credential.
+   */
+  async release(): Promise<void> {
+    this.endReason = null;
+    this.endBanner = null;
+    await this.teardown();
+  }
+
   /** RF-13: the caller hung up first. */
   async notifyCallerEnded(): Promise<void> {
     if (this.active === null && this.pending === null) {

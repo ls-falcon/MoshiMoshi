@@ -57,45 +57,51 @@ class ScreeningCallReceiver : BroadcastReceiver() {
   }
 
   private fun presentCall(context: Context, extras: android.os.Bundle) {
-    val callControlId = extras.getString("callControlId").orEmpty()
-    val callerNumber = extras.getString("callerNumber").orEmpty()
-    if (callControlId.isBlank() || callerNumber.isBlank()) {
+    val offer = readOffer(extras) ?: run {
       Log.w(TAG, "takeover push without ids; ignored")
       return
     }
 
-    val startedAtMs = extras.getString("startedAtMs")?.toLongOrNull()
-      ?: System.currentTimeMillis()
-
-    Log.i(TAG, "native takeover push for $callControlId")
-    TelecomCallPresenter.present(
-      context.applicationContext,
-      callControlId,
-      callerNumber,
-      startedAtMs
-    )
+    Log.i(TAG, "native takeover push for ${offer.callControlId}")
+    TelecomCallPresenter.present(context.applicationContext, offer)
   }
 
   private fun presentDirectCall(context: Context, extras: android.os.Bundle) {
-    val callControlId = extras.getString("callControlId").orEmpty()
-    val callerNumber = extras.getString("callerNumber").orEmpty()
-    if (callControlId.isBlank() || callerNumber.isBlank()) {
+    val offer = readOffer(extras) ?: run {
       Log.w(TAG, "direct-ring push without ids; ignored")
       return
     }
 
-    val startedAtMs = extras.getString("startedAtMs")?.toLongOrNull()
-      ?: System.currentTimeMillis()
-
     // Spec 017 RF-2: hold the process for the ring before drawing it, so the SIP
     // registration the headless task establishes is not reclaimed mid-ring.
     DirectRingService.start(context)
-    Log.i(TAG, "native direct-ring push for $callControlId")
-    TelecomCallPresenter.present(
-      context.applicationContext,
-      callControlId,
-      callerNumber,
-      startedAtMs
+    Log.i(TAG, "native direct-ring push for ${offer.callControlId}")
+    TelecomCallPresenter.present(context.applicationContext, offer)
+  }
+
+  /**
+   * Reads the offer out of the FCM data map.
+   *
+   * Every value is a string because FCM data has no types (Spec 009 RF-10). The
+   * screening context — name result, identity, deadline — is carried too, so an
+   * app that adopts this offer shows the same screen it would have shown from the
+   * realtime frame.
+   */
+  private fun readOffer(extras: android.os.Bundle): PendingIncomingOffer? {
+    val callControlId = extras.getString("callControlId").orEmpty()
+    val callerNumber = extras.getString("callerNumber").orEmpty()
+    if (callControlId.isBlank() || callerNumber.isBlank()) {
+      return null
+    }
+
+    return PendingIncomingOffer(
+      callControlId = callControlId,
+      callerNumber = callerNumber,
+      startedAtMs = extras.getString("startedAtMs")?.toLongOrNull()
+        ?: System.currentTimeMillis(),
+      nameMatch = extras.getString("nameMatch"),
+      callerIdentity = extras.getString("callerIdentity"),
+      deadlineAtMs = extras.getString("deadlineAt")?.toLongOrNull()
     )
   }
 

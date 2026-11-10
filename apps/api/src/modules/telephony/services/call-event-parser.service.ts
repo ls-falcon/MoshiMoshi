@@ -80,6 +80,8 @@ const ANONYMOUS_TOKENS = new Set([
 /** What the ingestion service and the routing guard need from a webhook. */
 export interface ParsedCallEvent {
   eventType: string;
+  /** Telnyx `data.id`: stable across a retried delivery, different per event. */
+  eventId?: string;
   /** True only for a supported event that also carries a call control id. */
   supported: boolean;
   callControlId: string | null;
@@ -96,11 +98,21 @@ export interface ParsedCallEvent {
   recording?: ParsedRecording;
   /** Spec 006: present only for the two deepfake webhooks. */
   deepfake?: ParsedDeepfake;
+  /**
+   * Spec 021 (diagnostic): the `client_state` the carrier echoed back for the
+   * command that produced this event, decoded. Absent when the event carried
+   * none; `null` when it carried something that is not base64 JSON.
+   */
+  clientState?: Record<string, unknown> | null;
+  /** Spec 021 (diagnostic): `payload.status`, as reported on `call.speak.ended`. */
+  speakStatus?: string | null;
 }
 
 interface TelnyxCallControlEnvelope {
   data?: {
     event_type?: unknown;
+    /** Event identity: a retried delivery repeats it, a new event does not. */
+    id?: unknown;
     occurred_at?: unknown;
     payload?: {
       call_control_id?: unknown;
@@ -122,6 +134,9 @@ interface TelnyxCallControlEnvelope {
       score?: unknown;
       consistency?: unknown;
       error_message?: unknown;
+      /// Spec 021 (diagnostic): echoed by the carrier on the command's events.
+      client_state?: unknown;
+      status?: unknown;
     };
   };
 }
@@ -155,11 +170,10 @@ export class CallEventParserService {
       callControlId !== null &&
       (SUPPORTED_CALL_EVENTS as readonly string[]).includes(eventType);
 
-    return {
+    const parsed: ParsedCallEvent = {
       eventType,
       supported,
-      callControlId,
-      originNumber: this.normalizeOrigin(payload.from),
+      callControlId,      originNumber: this.normalizeOrigin(payload.from),
       destinationNumber: this.normalizeDestination(payload.to),
       direction: this.parseDirection(payload.direction),
       startedAt: this.parseTimestamp(
@@ -179,6 +193,47 @@ export class CallEventParserService {
         payload.error_message,
       ),
     };
+
+    // Only set when the event actually carried them, so the shape of an event
+    // without them is unchanged.
+    if (typeof data.id === 'string' && data.id.length > 0) {
+      parsed.eventId = data.id;
+    }
+    const clientState = this.parseClientState(payload.client_state);
+    if (clientState !== undefined) {
+      parsed.clientState = clientState;
+    }
+    if (typeof payload.status === 'string') {
+      parsed.speakStatus = payload.status;
+    }
+
+    return parsed;
+  }
+
+  /**
+   * Spec 021 (diagnostic): decodes the `client_state` a command was sent with.
+   *
+   * Telnyx echoes it on the command's webhooks, which is the only field that can
+   * tell an interrupted utterance apart from the one that replaced it. The value
+   * is opaque to the parser: anything that is not base64 JSON comes back as
+   * `null` (present but unusable) rather than throwing, and a missing field as
+   * `undefined` (nothing to report).
+   */
+  private parseClientState(
+    raw: unknown,
+  ): Record<string, unknown> | null | undefined {
+    if (typeof raw !== 'string' || raw.length === 0) {
+      return undefined;
+    }
+    try {
+      const decoded: unknown = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+      if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) {
+        return null;
+      }
+      return decoded as Record<string, unknown>;
+    } catch {
+      return null;
+    }
   }
 
   /**

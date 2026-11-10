@@ -11,7 +11,7 @@ and without losing the screening session.
 
 - **User on the screening screen**: chooses a quick reply or types a message.
 - **Caller**: hears the phrase in the assistant's voice.
-- **System**: validates, sanitizes, synthesizes and resumes the script.
+- **System**: validates, sanitizes, synthesizes and keeps the answer window open.
 
 ## User Stories
 
@@ -29,12 +29,12 @@ and without losing the screening session.
 - RF-4: WHEN the user submits free text, THE SYSTEM shall synthesize it on the active call.
 - RF-5: WHEN the user submits text while the assistant is speaking, THE SYSTEM shall stop the current
   utterance before synthesizing the submitted text.
-- RF-6: WHEN an informational phrase ends, THE SYSTEM shall resume the screening script by repeating the
-  question that was interrupted.
+- RF-6: WHEN an informational phrase ends, THE SYSTEM shall not repeat the question it interrupted; the caller
+  keeps the floor.
 - RF-7: WHEN a terminal phrase ends, THE SYSTEM shall hand the call to the voicemail flow.
 - RF-8: THE SYSTEM shall treat "Llame más tarde" as terminal and every other quick reply as informational.
-- RF-9: IF the user submits text before the previous phrase ends, THEN THE SYSTEM shall discard the pending
-  phrase and synthesize only the most recent submission.
+- RF-9: WHILE a phrase is awaiting the caller's reply, THE SYSTEM shall refuse another submission and report
+  that it must wait for the reply.
 - RF-10: IF the call is not in screening, THEN THE SYSTEM shall refuse the submission and report it,
   without altering the call.
 - RF-11: THE SYSTEM shall trim, collapse whitespace and remove control characters from free text before
@@ -48,6 +48,17 @@ and without losing the screening session.
 - RF-16: IF synthesis fails, THEN THE SYSTEM shall report the failure and keep the screening active.
 - RF-17: IF the requester is not the owner of the call, THEN THE SYSTEM shall refuse the submission.
 - RF-18: THE SYSTEM shall present the quick replies, the field and all feedback in Spanish.
+- RF-22: THE SYSTEM shall accept a submission only while the reason stage is active, and shall refuse it while
+  the name question is being asked or answered. The name stage is mandatory and cannot be overridden from the
+  screening screen.
+- RF-23: WHEN an informational phrase interrupts the reason question, THE SYSTEM shall open the reason answer
+  window without speaking the question again.
+- RF-24: THE SYSTEM shall consider the caller's reply complete only after the phrase has ended and at least one
+  caller transcript fragment has arrived, or after 10 seconds of silence once the phrase has ended — the user
+  may then speak again. A fragment that arrives while the phrase is still playing does not complete the reply on
+  its own.
+- RF-25: IF live transcription is unavailable, THEN THE SYSTEM shall not wait for a caller's reply before
+  accepting another submission.
 
 ## Non-Functional Requirements
 
@@ -61,10 +72,13 @@ and without losing the screening session.
 - **Call ends while the phrase is being synthesized**: the call is recorded under its terminal outcome and
   no error is surfaced.
 - **Text submitted during the mailbox**: refused (RF-10); the mailbox is not a screening session.
-- **Repeated identical quick reply**: the pending phrase is replaced, not queued (RF-9).
+- **Repeated identical quick reply**: refused until the caller replies, not queued or replaced (RF-9).
 - **Text that is only emoji or punctuation**: empty after sanitization, refused (RF-12).
-- **Interruption while the caller is answering**: the assistant's question is repeated afterwards (RF-6),
-  so the caller is never left without context.
+- **Interruption while the caller is answering**: the caller keeps the floor after the phrase; the question is
+  not repeated (RF-6), and the answer window stays open (RF-23).
+- **Submission during the name question**: refused (RF-22). Decline and Voicemail remain available, so the user
+  is never blocked from ending the call.
+- **Live transcription unavailable**: the reply never arrives, so the wait is not applied (RF-25).
 
 ## Out of Scope
 
@@ -75,9 +89,11 @@ and without losing the screening session.
 
 ## Completion Criteria
 
-- RF-1 through RF-21 verified by automated tests.
-- A manual call where the assistant is interrupted mid-question, the phrase is heard, and the question is
-  repeated.
+- RF-1 through RF-25 verified by automated tests.
+- A manual call where the reason question is interrupted: the caller hears the phrase and no repeat, and the
+  transcript keeps growing.
+- A manual call where a second phrase is refused until the caller replies.
+- A manual call where a phrase is refused during the name question.
 - A manual call where "Llame más tarde" ends in the mailbox.
 - No two utterances ever overlap.
 

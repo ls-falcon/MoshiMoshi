@@ -59,13 +59,29 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       ensurePhoneAccount()
     }
 
-    AsyncFunction("presentIncomingCall") Coroutine { callControlId: String, callerNumber: String, startedAtMs: Double ->
-      presentIncomingCall(callControlId, callerNumber, startedAtMs)
+    AsyncFunction("presentIncomingCall") Coroutine { callControlId: String, callerNumber: String, startedAtMs: Double, nameMatch: String?, callerIdentity: String?, deadlineAtMs: Double? ->
+      presentIncomingCall(
+        PendingIncomingOffer(
+          callControlId = callControlId,
+          callerNumber = callerNumber,
+          startedAtMs = startedAtMs.toLong(),
+          nameMatch = nameMatch,
+          callerIdentity = callerIdentity,
+          deadlineAtMs = deadlineAtMs?.toLong()
+        )
+      )
     }
 
     AsyncFunction("dismissIncomingCall") Coroutine { callControlId: String ->
       withContext(Dispatchers.Main) {
+        // Spec 014 RF-19: the coordinator dismisses the surface on answer,
+        // decline, voicemail and timeout. A foreground offer has no native
+        // connection, so this is the only place its ring can be stopped.
+        CallRinger.stop()
         TelecomConnectionService.dismissFromApp(callControlId)
+        // A foreground offer promoted to a notification also has no connection to
+        // tear down, and its notification must not outlive the offer.
+        IncomingCallNotification.cancel(context)
       }
     }
 
@@ -104,18 +120,10 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
     TelecomCallPresenter.ensurePhoneAccount(context)
   }
 
-  private suspend fun presentIncomingCall(
-    callControlId: String,
-    callerNumber: String,
-    startedAtMs: Double
-  ): Boolean = withContext(Dispatchers.Main) {
-    TelecomCallPresenter.present(
-      context,
-      callControlId,
-      callerNumber,
-      startedAtMs.toLong()
-    )
-  }
+  private suspend fun presentIncomingCall(offer: PendingIncomingOffer): Boolean =
+    withContext(Dispatchers.Main) {
+      TelecomCallPresenter.present(context, offer)
+    }
 
   /**
    * Reads and clears the offer carried by the notification's launch intent.
@@ -135,6 +143,9 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       intent.removeExtra(IncomingCallNotification.EXTRA_CALL_CONTROL_ID)
       intent.removeExtra(IncomingCallNotification.EXTRA_CALLER_NUMBER)
       intent.removeExtra(IncomingCallNotification.EXTRA_STARTED_AT_MS)
+      intent.removeExtra(IncomingCallNotification.EXTRA_NAME_MATCH)
+      intent.removeExtra(IncomingCallNotification.EXTRA_CALLER_IDENTITY)
+      intent.removeExtra(IncomingCallNotification.EXTRA_DEADLINE_AT_MS)
       intent.removeExtra(IncomingCallNotification.EXTRA_AUTO_ANSWER)
     }
 
@@ -146,6 +157,12 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       putString("callerNumber", offer.callerNumber)
       putDouble("startedAtMs", offer.startedAtMs.toDouble())
       putBoolean("autoAnswer", autoAnswer)
+      // Spec 018, Spec 016, Spec 021: the screening context follows the offer, so
+      // the screen opened from the notification is the same one the realtime frame
+      // would have drawn.
+      offer.nameMatch?.let { putString("nameMatch", it) }
+      offer.callerIdentity?.let { putString("callerIdentity", it) }
+      offer.deadlineAtMs?.let { putDouble("deadlineAtMs", it.toDouble()) }
     }
   }
 
@@ -166,7 +183,12 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
     return PendingIncomingOffer(
       callControlId = callControlId,
       callerNumber = callerNumber,
-      startedAtMs = intent.getLongExtra(IncomingCallNotification.EXTRA_STARTED_AT_MS, 0L)
+      startedAtMs = intent.getLongExtra(IncomingCallNotification.EXTRA_STARTED_AT_MS, 0L),
+      nameMatch = intent.getStringExtra(IncomingCallNotification.EXTRA_NAME_MATCH),
+      callerIdentity = intent.getStringExtra(IncomingCallNotification.EXTRA_CALLER_IDENTITY),
+      deadlineAtMs = intent
+        .takeIf { it.hasExtra(IncomingCallNotification.EXTRA_DEADLINE_AT_MS) }
+        ?.getLongExtra(IncomingCallNotification.EXTRA_DEADLINE_AT_MS, 0L)
     )
   }
 

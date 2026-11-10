@@ -25,6 +25,7 @@ import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx
 import { RealtimeServer } from '../../src/modules/telephony/realtime.server';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { FakeCallControl } from '../support/fake-call-control';
 
 /**
  * Spec 008 integration suite (RF-1 through RF-20, backend half).
@@ -49,58 +50,6 @@ const CREDENTIAL_ID = '5432345678901234567';
 /** The device's own WebRTC identity, as Telnyx reports it. */
 const SIP_USERNAME = 'gencred_e2e_user';
 
-class FakeCallControl {
-  readonly dials: Array<{ connectionId: string; to: string; from?: string }> = [];
-  readonly bridges: Array<{ callControlId: string; destination: string }> = [];
-  readonly playbacks: Array<{ callControlId: string; url: string }> = [];
-  readonly stopped: string[] = [];
-  readonly hangups: string[] = [];
-
-  async dialSipEndpoint(
-    connectionId: string,
-    to: string,
-    from?: string,
-  ): Promise<string | null> {
-    this.dials.push({ connectionId, to, from });
-    return DEVICE_LEG_ID;
-  }
-
-  async bridgeCall(callControlId: string, destination: string): Promise<boolean> {
-    this.bridges.push({ callControlId, destination });
-    return true;
-  }
-
-  async startPlayback(
-    callControlId: string,
-    options: { audioUrl: string; loop?: number },
-  ): Promise<boolean> {
-    this.playbacks.push({ callControlId, url: options.audioUrl });
-    return true;
-  }
-
-  async stopPlayback(callControlId: string): Promise<boolean> {
-    this.stopped.push(callControlId);
-    return true;
-  }
-
-  async hangupCall(callControlId: string): Promise<boolean> {
-    this.hangups.push(callControlId);
-    return true;
-  }
-
-  async answerCall(): Promise<boolean> {
-    return true;
-  }
-
-  async startStreaming(): Promise<boolean> {
-    return true;
-  }
-
-  async rejectCall(): Promise<boolean> {
-    return true;
-  }
-}
-
 class FakeWebRtc {
   async getCredentialSipUsername(credentialId: string): Promise<string> {
     return credentialId === CREDENTIAL_ID ? SIP_USERNAME : '';
@@ -117,6 +66,9 @@ describe('Spec 008 active call controls (e2e)', () => {
   beforeEach(async () => {
     prisma = new InMemoryPrisma();
     callControl = new FakeCallControl();
+    // The bridge is correlated by the leg id this returns, so it has to be the
+    // id the answered webhook carries.
+    callControl.dialResult = DEVICE_LEG_ID;
     const user = prisma.seedUser({
       email: 'active@example.com',
       is_verified: true,

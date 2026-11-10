@@ -5,6 +5,7 @@ import {
 } from '../database/schema';
 import {
   addPersonalEntry,
+  applyContactNames,
   deletePersonalEntry,
   listPersonalEntries,
   updatePersonalEntry,
@@ -47,13 +48,27 @@ class FakeListDatabase implements SqliteExecutor {
       return { changes: before - this.tables[table].length };
     }
 
-    const update = /^UPDATE (\w+) SET phone_number = \? WHERE phone_number = \?/i.exec(sql);
+    const update = /^UPDATE (\w+) SET phone_number = \?, display_name = NULL WHERE phone_number = \?/i.exec(sql);
     if (update) {
       const [, table] = update;
       let changes = 0;
       for (const row of this.tables[table]) {
         if (row.phone_number === params[1]) {
           row.phone_number = params[0];
+          row.display_name = null;
+          changes += 1;
+        }
+      }
+      return { changes };
+    }
+
+    const updateName = /^UPDATE (\w+) SET display_name = \? WHERE phone_number = \?/i.exec(sql);
+    if (updateName) {
+      const [, table] = updateName;
+      let changes = 0;
+      for (const row of this.tables[table]) {
+        if (row.phone_number === params[1]) {
+          row.display_name = params[0] ?? null;
           changes += 1;
         }
       }
@@ -95,6 +110,7 @@ class FakeListDatabase implements SqliteExecutor {
       .map((row) => ({
         phone_number: row.phone_number,
         added_at: row[dateColumn],
+        display_name: row.display_name ?? null,
       })) as T[];
   }
 
@@ -278,6 +294,37 @@ describe('personal list store (Spec 015 RF-1 through RF-7, RF-23)', () => {
         '+51888888888',
         '+51999999999',
       ]);
+    });
+  });
+
+  describe('display names (Spec 015)', () => {
+    it('stores and clears the device-only name', async () => {
+      await addPersonalEntry(db, 'BLOCK', '+51999999999');
+
+      await applyContactNames(db, [
+        { kind: 'BLOCK', phoneNumber: '+51999999999', displayName: 'Ana Torres' },
+      ]);
+      let entries = await listPersonalEntries(db, 'BLOCK');
+      expect(entries[0].displayName).toBe('Ana Torres');
+
+      await applyContactNames(db, [
+        { kind: 'BLOCK', phoneNumber: '+51999999999', displayName: '' },
+      ]);
+      entries = await listPersonalEntries(db, 'BLOCK');
+      expect(entries[0].displayName).toBeUndefined();
+    });
+
+    it('clears the name when the number is edited', async () => {
+      await addPersonalEntry(db, 'ALLOW', '+51999999999');
+      await applyContactNames(db, [
+        { kind: 'ALLOW', phoneNumber: '+51999999999', displayName: 'Ana' },
+      ]);
+
+      await updatePersonalEntry(db, 'ALLOW', '+51999999999', '+51888888888');
+
+      const entries = await listPersonalEntries(db, 'ALLOW');
+      expect(entries[0].phoneNumber).toBe('+51888888888');
+      expect(entries[0].displayName).toBeUndefined();
     });
   });
 });

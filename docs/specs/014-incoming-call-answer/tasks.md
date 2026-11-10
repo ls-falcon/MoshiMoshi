@@ -111,6 +111,23 @@ Tasks 1, 2 and 3 are independent and may be built in any order. Task 4 needs all
 
 ---
 
+### Task 8: Ring and vibrate the offer, in every path
+- **Covers**: RF-19
+- **Scope**:
+  - Add `CallRinger` to the native module: a looping ringtone plus a repeating vibration, both driven by the device's ringer mode, the "vibrate when ringing" setting and the interruption filter. A 30 s cap so a leaked start cannot ring forever.
+  - Start it from `TelecomCallPresenter` before the foreground branch, so the in-app overlay rings too (it posts no notification). Stop it on answer, on reject, on teardown and on `dismissIncomingCall`, which the coordinator already calls on every exit.
+  - Bump the notification channel to `incoming_screened_calls_v2`, delete the legacy channel and make the new one silent: the sound is a one-shot that Android freezes at creation, which is why later calls were silent.
+  - Declare `android.permission.VIBRATE` in `app.json`.
+  - Post the standing offer as a notification when the user leaves the app mid-ring,
+    so a foreground offer stays answerable; cancel it with the offer, and let the
+    notification's Decline settle the offer through `TelecomCallBus` when there is
+    no native connection.
+- **Estimated Time**: 1 h
+- **Done when**: a call rings and vibrates with the app in the foreground, backgrounded and locked; the ring stops on answer, decline and deadline; silent mode vibrates only; DND is respected.
+- **Verified**: pending a device build (`expo prebuild` + dev client).
+
+---
+
 ## Coverage Check
 
 | RF | Task |
@@ -133,6 +150,7 @@ Tasks 1, 2 and 3 are independent and may be built in any order. Task 4 needs all
 | RF-16 | 4, 5 |
 | RF-17 | 3 |
 | RF-18 | 4 (existing `JwtAuthGuard`, Spec 009 RF-27) |
+| RF-19 | 8 |
 
 Every RF is claimed by at least one task. RF-18 is satisfied by the existing authenticated endpoints; the plan only asserts the device cannot act on another account's call.
 

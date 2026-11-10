@@ -12,6 +12,7 @@ import { PrismaService } from '../../src/prisma/prisma.service';
 import { TokenService } from '../../src/modules/auth/services/token.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { FakeCallControl } from '../support/fake-call-control';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
 /**
@@ -35,41 +36,6 @@ const ALLOWED_ORIGIN = '+51900000000';
 
 const CALL_CONTROL_ID = 'v3:prefix-e2e-1';
 const BLOCKED_CALL_CONTROL_ID = 'v3:prefix-e2e-blocked';
-
-class FakeCallControl {
-  readonly rejects: Array<{ callControlId: string; cause: string }> = [];
-  readonly answers: string[] = [];
-  readonly streams: string[] = [];
-  readonly hangups: string[] = [];
-
-  async rejectCall(callControlId: string, cause: string): Promise<boolean> {
-    this.rejects.push({ callControlId, cause });
-    return true;
-  }
-
-  async answerCall(callControlId: string): Promise<boolean> {
-    this.answers.push(callControlId);
-    return true;
-  }
-
-  async startStreaming(callControlId: string): Promise<boolean> {
-    this.streams.push(callControlId);
-    return true;
-  }
-
-  async hangupCall(callControlId: string): Promise<boolean> {
-    this.hangups.push(callControlId);
-    return true;
-  }
-
-  async startPlayback(): Promise<boolean> {
-    return true;
-  }
-
-  async stopPlayback(): Promise<boolean> {
-    return true;
-  }
-}
 
 function envelope(origin: string, callControlId: string) {
   return {
@@ -287,7 +253,9 @@ describe('Spec 007 prefix blocking (e2e)', () => {
       expect(response.status).toBe(200);
       expect(callControl.rejects).toContainEqual({
         callControlId: BLOCKED_CALL_CONTROL_ID,
-        cause: 'CALL_REJECTED',
+        // Spec 007 RF-9: a called-party refusal (486), not a routing failure (403),
+        // which wholesale carriers answer by re-presenting the call another way.
+        cause: 'USER_BUSY',
       });
       // Never answered and never streamed: the handset cannot ring.
       expect(callControl.answers).not.toContain(BLOCKED_CALL_CONTROL_ID);

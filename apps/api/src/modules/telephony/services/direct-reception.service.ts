@@ -6,6 +6,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { ActiveCallService } from './active-call.service';
 import { CallComfortAudioService } from './call-comfort-audio.service';
 import { DeviceSipBridgeService } from './device-sip-bridge.service';
+import { TERMINAL_CALL_STATUSES } from './inbound-call.service';
 import { VoicemailService } from './voicemail.service';
 
 /** The caller behind a ringing device leg, as the device needs to show it. */
@@ -67,7 +68,7 @@ export const DEFAULT_REGISTER_DELAY_MS = 1_500;
 /** RF-8: how long the device rings before the caller goes to the mailbox. */
 export const DIRECT_RING_TIMEOUT_MS = 30_000;
 
-export type DirectReceptionOutcome = 'bridged' | 'voicemail' | 'already_active';
+export type DirectReceptionOutcome = 'bridged' | 'voicemail' | 'already_active' | 'caller_hangup';
 /**
  * A single ringing direct call per account (RF-12): a second whitelisted caller
  * arriving while the first is still ringing goes to the mailbox instead of
@@ -162,14 +163,24 @@ export class DirectReceptionService {
         return 'bridged';
       }
 
+      if (result.reason === 'caller_hangup') {
+        // The caller gave up while the phone was ringing: there is nobody left to
+        // hand over, and the call is a miss rather than a completed conversation.
+        this.logger.log(
+          `Direct call ${callControlId}: the caller hung up while the device was ringing.`,
+        );
+        await this.recordDirectOutcome(callId, 'MISSED', { markMissed: true });
+        return 'caller_hangup';
+      }
+
       this.logger.warn(
         `Direct call ${callControlId} could not reach the device (${
           result.reason ?? 'unknown'
         }); handing the caller to the mailbox.`,
       );
       await this.recordDirectOutcome(callId, 'MISSED');
-      await this.handToVoicemail(callControlId, userId, callId);
-      return 'voicemail';
+      const handedOver = await this.handToVoicemail(callControlId, userId, callId);
+      return handedOver ? 'voicemail' : 'caller_hangup';
     } finally {
       this.activeCalls.delete(callControlId);
       this.settledCalls.add(callControlId);
@@ -308,8 +319,14 @@ export class DirectReceptionService {
    * Spec 017 RF-5: the device accepted a call that was ringing directly.
    *
    * There is no offer to settle, and the bridge is already under way — answering
-   * the invite produces the `call.answered` the bridge waits for. This only records
-   * the verdict, so the accept the user already made is not answered with a 404.
+   * the invite produces the `call.answered` the bridge waits for. This only
+   * confirms ownership, so the accept the user already made is not answered with a
+   * 404.
+   *
+   * It deliberately does **not** mark the call answered: tapping Answer is consent,
+   * not a conversation. `start` records ANSWERED once the carrier confirms the two
+   * legs are joined, so a call whose media never came up cannot be stored as one
+   * the user spoke on.
    */
   async acceptRinging(callerCallControlId: string, userId: number): Promise<boolean> {
     try {
@@ -317,12 +334,7 @@ export class DirectReceptionService {
         where: { telnyx_call_control_id: callerCallControlId, user_id: userId },
         select: { call_id: true },
       });
-      if (!call) {
-        return false;
-      }
-      await this.activeCall.markAnswered(callerCallControlId).catch(() => undefined);
-      await this.recordDirectOutcome(call.call_id, 'ANSWERED');
-      return true;
+      return call !== null;
     } catch (error) {
       this.logger.error(
         `Direct accept failed for ${callerCallControlId}: ${(error as Error).message}`,
@@ -331,12 +343,27 @@ export class DirectReceptionService {
     }
   }
 
-  /** Spec 017 RF-16: records how the direct-ring call ended, beside its status. */
+  /**
+   * Spec 017 RF-16: records how the direct-ring call ended, beside its status.
+   *
+   * `markMissed` is for the paths where no mailbox follows (the caller gave up
+   * while the phone rang): the call never happened, so it must not stay in a
+   * status that claims it completed.
+   */
   private async recordDirectOutcome(
     callId: number,
     outcome: 'ANSWERED' | 'DECLINED' | 'MISSED',
+    options: { markMissed?: boolean } = {},
   ): Promise<void> {
     try {
+      if (options.markMissed === true) {
+        await this.prisma.call.updateMany({
+          where: { call_id: callId, final_status: { notIn: [...TERMINAL_CALL_STATUSES] } },
+          data: { direct_outcome: outcome, final_status: 'MISSED', ended_at: new Date() },
+        });
+        return;
+      }
+
       await this.prisma.call.update({
         where: { call_id: callId },
         data: { direct_outcome: outcome },
@@ -353,20 +380,48 @@ export class DirectReceptionService {
    *
    * The caller is still connected, so the mailbox takes over rather than hanging
    * up; the greeting replaces the ringback, which `VoicemailService` stops itself.
+   *
+   * A caller who already hung up is not handed anywhere: starting a mailbox on a
+   * dead leg used to leave a message row and a push for audio that never existed.
    */
   private async handToVoicemail(
     callControlId: string,
     userId: number,
     callId: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
+      if (!(await this.callerStillConnected(callId))) {
+        this.logger.warn(
+          `Direct call ${callControlId}: the caller is already gone; no mailbox handoff.`,
+        );
+        return false;
+      }
       await this.voicemail.start(callControlId, userId, callId);
+      return true;
     } catch (error) {
       this.logger.error(
         `Mailbox handoff failed for ${callControlId}: ${(error as Error).message}`,
       );
       await this.comfortAudio.stopRingback(callControlId).catch(() => undefined);
       await this.deviceSipBridge.endRingingDeviceLeg(callControlId).catch(() => undefined);
+      return false;
+    }
+  }
+
+  /** True while the stored row still describes a caller on the line. */
+  private async callerStillConnected(callId: number): Promise<boolean> {
+    try {
+      const call = await this.prisma.call.findUnique({
+        where: { call_id: callId },
+        select: { ended_at: true, final_status: true },
+      });
+      if (call === null) {
+        return false;
+      }
+      return call.ended_at === null && !TERMINAL_CALL_STATUSES.has(call.final_status);
+    } catch {
+      // Fail open: the mailbox is the safer fallback for a lookup that fails.
+      return true;
     }
   }
 }

@@ -62,6 +62,17 @@ const REMOTE_ENDED_STATES = new Set(['ended', 'hangup', 'hangupReceived']);
 /** SDK call states that mean the media path was lost rather than hung up. */
 const NETWORK_DROPPED_STATES = new Set(['dropped', 'disconnected', 'reconnectFailed']);
 
+/**
+ * Spec 014 diagnostics: three lines that make a failed answer readable.
+ *
+ * Without them a live call that never bridges looks identical to one the carrier
+ * refused, and the only trace is the SDK's own firehose. Kept to the invite, the
+ * answer and the end, so a normal call adds almost nothing to the log.
+ */
+function debug(message: string): void {
+  console.log(`[voice] ${message}`);
+}
+
 export class TelnyxVoiceSession implements VoiceSessionPort {
   private readonly session: TelnyxSession;
 
@@ -186,14 +197,16 @@ export class TelnyxVoiceSession implements VoiceSessionPort {
       if (generation !== this.inviteGeneration) {
         throw new Error('Waiting for the device invite was cancelled.');
       }
+      // The backend dials the device, so Telnyx reports the leg with
+      // `display_direction: 'outbound'`; filtering on `direction` dropped the very
+      // invite this wait exists for. Only a finished call is excluded.
       const candidates = this.session.activeCalls.filter(
-        (entry) =>
-          entry.direction === 'inbound' &&
-          entry.state !== 'ended' &&
-          entry.state !== 'dropped',
+        (entry) => !REMOTE_ENDED_STATES.has(entry.state ?? '') &&
+          !NETWORK_DROPPED_STATES.has(entry.state ?? ''),
       );
       const invite = candidates.find((entry) => this.hasCallControlId(entry)) ?? candidates[0];
       if (invite) {
+        debug(`invite ${invite.id} state=${invite.state ?? 'unknown'} adopted`);
         return invite;
       }
       await sleep(LEG_POLL_MS);
@@ -223,8 +236,10 @@ export class TelnyxVoiceSession implements VoiceSessionPort {
     this.answeredInvites.add(call.id);
     try {
       await call.answer();
+      debug(`answer sent for ${call.id}`);
     } catch (error) {
       this.answeredInvites.delete(call.id);
+      debug(`answer failed for ${call.id}: ${(error as Error).message}`);
       throw error;
     }
   }
@@ -286,14 +301,33 @@ export class TelnyxVoiceSession implements VoiceSessionPort {
       handler(notification as never);
     }
 
-    const callState = (notification as { call?: { state?: unknown } } | null)?.call?.state;
-    if (typeof callState === 'string') {
+    const notificationType = (notification as { type?: unknown } | null)?.type;
+    if (notificationType === 'clientError') {
+      debug('the Telnyx socket dropped');
+      this.state = {
+        connectionState: this.call === null ? 'idle' : 'disconnected',
+        localTracksEnabled: true,
+      };
+      if (this.call !== null) {
+        // Spec 008 RF-14: a socket that dies mid-call is a network drop.
+        for (const handler of this.networkDroppedHandlers) {
+          handler();
+        }
+      }
+      return;
+    }
+
+    const call = (notification as { call?: { id?: unknown; state?: unknown } } | null)?.call;
+    const callState = call?.state;
+    if (typeof callState === 'string' && this.isLiveCall(call?.id)) {
       if (REMOTE_ENDED_STATES.has(callState)) {
+        debug(`call ${String(call?.id)} ended by the peer (${callState})`);
         this.state = { connectionState: 'disconnected', localTracksEnabled: true };
         for (const handler of this.remoteEndedHandlers) {
           handler();
         }
       } else if (NETWORK_DROPPED_STATES.has(callState)) {
+        debug(`call ${String(call?.id)} lost its media path (${callState})`);
         this.state = { connectionState: 'disconnected', localTracksEnabled: true };
         for (const handler of this.networkDroppedHandlers) {
           handler();
@@ -302,6 +336,24 @@ export class TelnyxVoiceSession implements VoiceSessionPort {
     }
 
     this.answerDeliveredInvite(notification);
+  }
+
+  /**
+   * A terminal state is only this session's business when it belongs to the call
+   * this session adopted.
+   *
+   * Before a call is adopted nothing is live, so an earlier call ending must not
+   * tear down the invite being waited for — that is how an answered call used to
+   * be dropped a second after the tap.
+   */
+  private isLiveCall(id: unknown): boolean {
+    if (this.call === null) {
+      return false;
+    }
+    // The SDK always carries an id on state changes; a payload without one is
+    // still attributed to the adopted call, as the raw notification shape is not
+    // ours to pin.
+    return id === undefined || id === this.call.id;
   }
 
   /**

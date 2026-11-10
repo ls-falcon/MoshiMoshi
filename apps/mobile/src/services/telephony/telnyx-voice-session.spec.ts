@@ -30,7 +30,7 @@ const LEG_ID = 'v3:device-leg-1';
 class InboundInviteStub {
   id = 'invite-1';
   telnyxCallControlId: string | null = null;
-  direction = 'inbound' as const;
+  direction: 'inbound' | 'outbound' = 'inbound';
   state = 'ringing';
   hangup = jest.fn();
   mute = jest.fn();
@@ -370,5 +370,75 @@ describe('TelnyxVoiceSession (Spec 014 Task 3, backend-dialled device leg)', () 
     client.emit('telnyx.notification', { type: 'somethingElse' });
 
     expect(onRemoteEnded).not.toHaveBeenCalled();
+  });
+
+  it('adopts a leg Telnyx labels as outbound (the backend dialled it to us)', async () => {
+    const { voice, client } = harness();
+    const invite = new InboundInviteStub();
+    // Observed on a live device leg: `display_direction: 'outbound'`, because the
+    // cloud placed the call towards the device.
+    invite.direction = 'outbound';
+    client.invite = invite;
+
+    await voice.connect();
+    await voice.acceptIncomingCall();
+
+    expect(invite.answer).toHaveBeenCalledTimes(1);
+    expect(voice.getState().connectionState).toBe('connected');
+  });
+
+  it('does not let an earlier call ending tear down the live one', async () => {
+    const { voice, client } = harness();
+    client.invite = new InboundInviteStub();
+    const onRemoteEnded = jest.fn();
+    voice.onRemoteEnded(onRemoteEnded);
+    await voice.connect();
+    await voice.acceptIncomingCall();
+
+    // A stale invite from a previous attempt ends while this call is live.
+    client.emit('telnyx.notification', { call: { id: 'previous-call', state: 'ended' } });
+
+    expect(onRemoteEnded).not.toHaveBeenCalled();
+    expect(voice.getState().connectionState).toBe('connected');
+  });
+
+  it('ends a live call when the SDK socket drops (RF-14)', async () => {
+    const { voice, client } = harness();
+    client.invite = new InboundInviteStub();
+    const onNetworkDropped = jest.fn();
+    voice.onNetworkDropped(onNetworkDropped);
+    await voice.connect();
+    await voice.acceptIncomingCall();
+
+    client.emit('telnyx.client.error', new Error('Software caused connection abort'));
+
+    expect(onNetworkDropped).toHaveBeenCalledTimes(1);
+    expect(voice.getState().connectionState).toBe('disconnected');
+  });
+
+  it('goes idle when the socket drops with no call in progress', async () => {
+    const { voice, client } = harness();
+    const onNetworkDropped = jest.fn();
+    voice.onNetworkDropped(onNetworkDropped);
+    await voice.connect();
+
+    client.emit('telnyx.client.error', new Error('Software caused connection abort'));
+
+    expect(onNetworkDropped).not.toHaveBeenCalled();
+    expect(voice.getState().connectionState).toBe('idle');
+  });
+
+  it('ignores an ended notification that arrives before any call is adopted', async () => {    const { voice, client } = harness();
+    client.invite = new InboundInviteStub();
+    const onRemoteEnded = jest.fn();
+    voice.onRemoteEnded(onRemoteEnded);
+    await voice.connect();
+
+    client.emit('telnyx.notification', { call: { id: 'previous-call', state: 'ended' } });
+
+    expect(onRemoteEnded).not.toHaveBeenCalled();
+    // The ringing invite is still there to be answered.
+    await voice.acceptIncomingCall();
+    expect(voice.getState().connectionState).toBe('connected');
   });
 });

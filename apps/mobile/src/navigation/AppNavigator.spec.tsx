@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react';
 import { loginAccount, signOut } from '../api/auth';
 import { declineCall, fetchCallDetail, fetchCallHistory } from '../api/calls';
 import { fetchUserProfile } from '../api/user';
+import { resetLiveCallManagerForTests } from '../services/telephony/live-call-manager';
 import { AppNavigator } from './AppNavigator';
 
 jest.mock('../api/auth', () => ({
@@ -22,6 +23,7 @@ jest.mock('../api/calls', () => ({
   fetchCallDetail: jest.fn(),
   declineCall: jest.fn(),
   sendToVoicemail: jest.fn(),
+  fetchActiveScreening: jest.fn(async () => null),
 }));
 jest.mock('../api/device-token', () => ({
   registerDeviceToken: jest.fn(async () => undefined),
@@ -317,6 +319,9 @@ describe('AppNavigator session restore and realtime offer (Spec 008 RF-1, Spec 0
     tokenStorageMock.getUserId.mockResolvedValue(null);
     fetchCallHistoryMock.mockResolvedValue([]);
     declineCallMock.mockResolvedValue({ outcome: 'declined' });
+    // The live-call manager is a process registry (one Telnyx client per process),
+    // so each test starts without one.
+    resetLiveCallManagerForTests();
   });
 
   it('restores a stored session on boot without asking the user to sign in', async () => {
@@ -389,6 +394,7 @@ describe('AppNavigator session restore and realtime offer (Spec 008 RF-1, Spec 0
       toggleMute: jest.fn(),
       toggleSpeaker: jest.fn(),
       hangUp: jest.fn(),
+      release: jest.fn(async () => undefined),
       isMuted: false,
       isSpeakerOn: false,
       muteLabel: 'Silenciar',

@@ -50,6 +50,7 @@ export {
   ANSWER_OFFER_DEADLINE_MS,
 } from './call/answer-offer';
 export type {
+  ActiveScreeningSnapshot,
   AnswerOffer,
   AnswerOfferState,
   AnswerAction,

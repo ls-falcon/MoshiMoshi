@@ -71,12 +71,13 @@ class TelecomConnectionService : ConnectionService() {
     }
 
     /** Rejects the ringing call from the notification's Decline action. */
-    fun rejectFromApp(callControlId: String?) {
-      val connection = currentConnection ?: return
+    fun rejectFromApp(callControlId: String?): Boolean {
+      val connection = currentConnection ?: return false
       if (callControlId != null && connection.callControlId != callControlId) {
-        return
+        return false
       }
       connection.rejectFromApp()
+      return true
     }
 
     /** Ends an already-active call. */
@@ -114,6 +115,7 @@ class TelecomConnectionService : ConnectionService() {
     // The platform refused the call (quota, disabled account). Surface it as a
     // disconnect so the JS side can stop waiting; nothing to show.
     Log.w(TAG, "onCreateIncomingConnectionFailed")
+    CallRinger.stop()
     currentConnection = null
     PendingIncomingOfferStore.clear()
     cancelNotification()
@@ -165,6 +167,8 @@ class TelecomConnectionService : ConnectionService() {
         return
       }
       answered = true
+      // Spec 014 RF-19: the ring belongs to the offer, not to the call.
+      CallRinger.stop()
       setActive()
       TelecomConnectionService.cancelNotification()
       TelecomCallBus.answered(callControlId)
@@ -172,6 +176,7 @@ class TelecomConnectionService : ConnectionService() {
 
     override fun onReject() {
       // The user declined on the system UI (Spec 014 RF-7).
+      CallRinger.stop()
       TelecomCallBus.declined(callControlId)
       tearDown(DisconnectCause(DisconnectCause.REJECTED))
     }
@@ -194,6 +199,8 @@ class TelecomConnectionService : ConnectionService() {
       if (currentConnection === this) {
         currentConnection = null
       }
+      // Spec 014 RF-19: however the offer ends, the ring ends with it.
+      CallRinger.stop()
       // The offer is dead once the native call is gone; a later app launch must
       // not adopt it. The notification goes with it.
       PendingIncomingOfferStore.clear()

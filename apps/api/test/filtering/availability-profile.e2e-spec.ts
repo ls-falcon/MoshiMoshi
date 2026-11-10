@@ -12,6 +12,7 @@ import { PrismaService } from '../../src/prisma/prisma.service';
 import { TokenService } from '../../src/modules/auth/services/token.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { FakeCallControl } from '../support/fake-call-control';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
 /**
@@ -27,63 +28,6 @@ const WEBHOOK = '/webhooks/telnyx/call-control';
 const VIRTUAL_NUMBER = '+18005550100';
 const UNKNOWN_ORIGIN = '+51900000000';
 const CALL_CONTROL_ID = 'v3:profile-e2e-1';
-
-class FakeCallControl {
-  readonly answers: string[] = [];
-  readonly hangups: string[] = [];
-  readonly spoken: string[] = [];
-  readonly recordings: string[] = [];
-  readonly transcriptions: string[] = [];
-
-  async answerCall(callControlId: string): Promise<boolean> {
-    this.answers.push(callControlId);
-    return true;
-  }
-
-  async hangupCall(callControlId: string): Promise<boolean> {
-    this.hangups.push(callControlId);
-    return true;
-  }
-
-  async speak(callControlId: string, text: string): Promise<boolean> {
-    this.spoken.push(`${callControlId}:${text}`);
-    return true;
-  }
-
-  async startRecording(callControlId: string): Promise<boolean> {
-    this.recordings.push(callControlId);
-    return true;
-  }
-
-  async stopRecording(): Promise<boolean> {
-    return true;
-  }
-
-  async startTranscription(callControlId: string): Promise<boolean> {
-    this.transcriptions.push(callControlId);
-    return true;
-  }
-
-  async stopTranscription(): Promise<boolean> {
-    return true;
-  }
-
-  async rejectCall(): Promise<boolean> {
-    return true;
-  }
-
-  async startPlayback(): Promise<boolean> {
-    return true;
-  }
-
-  async stopPlayback(): Promise<boolean> {
-    return true;
-  }
-
-  async bridgeCall(): Promise<boolean> {
-    return true;
-  }
-}
 
 function initiated(callControlId: string, from: string) {
   return {

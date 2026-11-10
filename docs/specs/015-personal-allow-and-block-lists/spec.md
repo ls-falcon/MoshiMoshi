@@ -35,8 +35,9 @@ precedence over every adaptive, reputational or AI-based rule.
 - US-1: As a registered user, I want to add, list, edit and delete numbers in my
   "Contactos Permitidos" and "Números Bloqueados" lists, so that I control who
   bypasses the assistant and who is permanently rejected.
-- US-2: As a registered user, I want to import my device contacts into the
-  whitelist, so that I do not have to type the people I trust one by one.
+- US-2: As a registered user, I want to import my device contacts into the list I am
+  viewing, so that I do not have to type the people I trust, or the ones I block, one
+  by one.
 - US-3: As a registered user, I want whitelisted numbers to ring my phone directly,
   so that trusted people never hear the assistant.
 - US-4: As a registered user, I want blacklisted numbers cut silently at signaling,
@@ -64,8 +65,8 @@ precedence over every adaptive, reputational or AI-based rule.
   THE SYSTEM shall remove it from the other list in the same operation, so that a
   number is never a member of both lists.
 - RF-8: WHEN the user starts a contact import, THE SYSTEM shall offer the device
-  contacts that are absent from both lists, and shall add to the whitelist only the
-  contacts the user confirms.
+  contacts that are absent from both lists, and shall add to the list currently shown
+  only the contacts the user confirms.
 - RF-9: THE SYSTEM shall perform the contact import entirely on the device and shall
   never transmit contact names, contact metadata, or the imported entries.
 - RF-10: IF the user cancels or abandons a contact import, THEN THE SYSTEM shall add
@@ -113,18 +114,30 @@ precedence over every adaptive, reputational or AI-based rule.
   reconstructing the list contents.
 - RF-25: WHEN the device has no connectivity, THE SYSTEM shall keep the lists editable and queue the
   change locally, applying it to call evaluation once the keyed sync succeeds.
+- RF-26: THE SYSTEM shall display the device contact name that corresponds to a listed number, stored only
+  in the device database and refreshed from the agenda in the background, and shall never transmit that
+  name or any contact metadata.
 
 ## Edge Cases
 
 - **Number typed in national format, with spaces, hyphens or a leading zero**:
   normalized to E.164 under RF-1 before any comparison.
-- **Contact imported while the same number is blacklisted**: not offered by the
-  import (RF-8) and never added, preserving mutual exclusivity (RF-7).
+- **Contact already in either list**: not offered by the import (RF-8) and never
+  added, preserving mutual exclusivity (RF-7).
+- **Contact renamed or created after the number was listed**: the next background
+  refresh overwrites the stored name (RF-26). A contact deleted from the agenda
+  leaves the last known name on the row.
 - **Contact deleted from the device agenda after being imported**: the whitelist
   entry remains until the user removes it; the import is a copy, not a live link.
 - **Blacklist change made while offline**: queued on the device and effective at cloud signalling once
   the sync succeeds (RF-13); a call arriving in the interim is still evaluated by the cloud's previous
   membership state.
+- **What the blocked caller hears**: the carrier's own rejection announcement, because the
+  call is refused before it is answered (RF-15, RF-16). The system speaks nothing to the
+  caller and must not answer the call to do so.
+- **A carrier that re-routes a refused call**: the refusal is a called-party answer, so an
+  upstream carrier is not invited to re-present the same dial over another route. Each leg
+  it does create is a separate call and is recorded separately (RF-17).
 - **List change while a call from that number is ringing**: applies only to
   subsequent calls (RF-20).
 - **Duplicate submission from a retried request**: rejected as a duplicate (RF-6)

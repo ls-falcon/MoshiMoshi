@@ -68,7 +68,9 @@ membership itself is owned by Spec 015.
 - RF-15: IF the invitation is delivered more than once or the user accepts more than
   once, THEN THE SYSTEM shall connect the call only once.
 - RF-16: THE SYSTEM shall record the call outcome as answered, declined-to-voicemail
-  or missed-to-voicemail.
+  or missed-to-voicemail, and shall record it as answered only once the caller and the
+  user are actually joined; a consent whose media path never came up shall be recorded
+  as missed.
 - RF-17: THE SYSTEM shall not present a whitelisted call as a screened call, shall
   not show a screening transcript for it, and shall not consume the screening offer
   deadline.
@@ -94,6 +96,11 @@ membership itself is owned by Spec 015.
 
 - **Device unreachable at signaling**: the caller is handed to voicemail (RF-12)
   rather than rejected.
+- **The device leg ends before it ever answers** (the app drops the invitation, the
+  device loses media, or the user dismisses it off-screen): the caller is still on the
+  line, so the mailbox takes over under RF-12 and the call is recorded as missed under
+  RF-16. The device leg ending must never end the caller with it, and the tap that
+  consented is not a conversation.
 - **User declines while the caller is already hanging up**: no voicemail is recorded
   and the call ends as missed (RF-11, RF-14).
 - **Ring timeout fires while the user is accepting**: the first outcome that

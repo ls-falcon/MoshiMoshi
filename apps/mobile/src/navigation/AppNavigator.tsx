@@ -17,7 +17,7 @@ import type { UserProfile, VoicemailSummary } from '@moshimoshi/shared';
 
 import type { AuthenticatedSession, RegistrationSession } from '../api/auth';
 import { signOut } from '../api/auth';
-import { declineCall, sendToVoicemail } from '../api/calls';
+import { declineCall, fetchActiveScreening, sendToVoicemail } from '../api/calls';
 import { setSessionRefreshedHandler, setUnauthorizedHandler } from '../api/client';
 import { clearDeviceToken, registerDeviceToken } from '../api/device-token';
 import { fetchUserProfile } from '../api/user';
@@ -39,6 +39,10 @@ import { telecomCall } from '../modules/telecom/telecom-call-port';
 import { RealtimeClient } from '../realtime/realtime-client';
 import { TakeoverCoordinator } from '../services/telephony/takeover-coordinator';
 import type { WebRtcCallManager } from '../services/telephony/webrtc-call-manager';
+import {
+  liveCallManager,
+  releaseLiveCallManager,
+} from '../services/telephony/live-call-manager';
 import { DeviceTokenSync } from '../services/notifications/device-token.service';
 import { firebaseMessaging, subscribeToForegroundMessages } from '../services/notifications/firebase-messaging';
 import {
@@ -196,6 +200,21 @@ export function AppNavigator({
   }, [onAnswerOffer, createCallManager]);
 
   /**
+   * The session's single live-call manager (Spec 014, Spec 017).
+   *
+   * Delegated to the process registry so the FCM handler that pre-warms the
+   * registration and this navigator drive the same Telnyx client:
+   * `null` only means no factory was injected, so there is no media path to drive.
+   */
+  const liveManager = useCallback((accessToken: string): WebRtcCallManager | null => {
+    const factory = createCallManagerRef.current;
+    if (!factory) {
+      return null;
+    }
+    return liveCallManager(accessToken, factory);
+  }, []);
+
+  /**
    * The single session-ending routine. Spec 012's unauthorized response and
    * Spec 013's user-initiated sign-out both call it, so there is exactly one
    * place that clears the session, the offer, the cache, and the route, and the
@@ -222,6 +241,9 @@ export function AppNavigator({
     // or remount calls `stop()` instead, which leaves the row intact.
     void deviceTokenSyncRef.current?.forget().catch(() => undefined);
     deviceTokenSyncRef.current = null;
+    // Spec 014: the registration belongs to the session, so signing out releases
+    // it instead of leaving a client registered for a user who left.
+    releaseLiveCallManager();
     void clearSession().catch(() => undefined);
     void clearCachedProfile(current.userId).catch(() => undefined);
   }, []);
@@ -332,18 +354,18 @@ export function AppNavigator({
         return;
       }
 
-      const factory = createCallManagerRef.current;
-      if (!factory) {
+      const manager = liveManager(accessToken);
+      if (manager === null) {
         return;
       }
 
       const offer = toDirectRingOffer(data);
-      factory(accessToken).beginOffer(offer);
+      manager.beginOffer(offer);
       void coordinatorRef.current?.presentOffer(offer);
     });
 
     return unsubscribe;
-  }, [accessToken]);
+  }, [accessToken, liveManager]);
 
   const exceptionPort = useMemo<ExceptionMirrorPort>(
     () => ({ activate: mirrorActivation, cancel: mirrorCancel }),
@@ -388,11 +410,10 @@ export function AppNavigator({
           return;
         }
 
-        const factory = createCallManagerRef.current;
-        if (!factory) {
+        const manager = liveManager(current.accessToken);
+        if (manager === null) {
           return;
         }
-        const manager = factory(current.accessToken);
         manager.beginOffer({
           callControlId: next.callControlId,
           callerNumber: next.callerNumber,
@@ -408,7 +429,7 @@ export function AppNavigator({
       detach();
       coordinatorRef.current = null;
     };
-  }, [accessToken, deviceDb]);
+  }, [accessToken, deviceDb, liveManager]);
 
   /**
    * Spec 014: the notification is the background surface, and it hands the
@@ -485,6 +506,16 @@ export function AppNavigator({
             callControlId: pending.callControlId,
             callerNumber: pending.callerNumber,
             startedAtMs: pending.startedAtMs,
+            // Spec 018, 016, 009: the notification carries the screening context
+            // too, so the screen it opens is the one the realtime frame would
+            // have drawn — name result, identity and the real deadline.
+            ...(pending.nameMatch !== undefined ? { nameMatch: pending.nameMatch } : {}),
+            ...(pending.callerIdentity !== undefined
+              ? { callerIdentity: pending.callerIdentity }
+              : {}),
+            ...(pending.deadlineAtMs !== undefined
+              ? { deadlineAtMs: pending.deadlineAtMs }
+              : {}),
           };
           coordinator.adoptOffer(next);
 
@@ -494,6 +525,31 @@ export function AppNavigator({
               .catch(() => undefined)
               .then(() => coordinator.answer());
           }
+        })
+        .catch(() => undefined);
+
+      // Spec 009 RF-8: the realtime frames are live broadcasts, so a socket that
+      // was down when the offer was provisioned — or an app launched from the
+      // notification — has no name result, no reason and no real deadline. The
+      // snapshot is the catch-up read that completes the surface.
+      void fetchActiveScreening(accessToken)
+        .then((snapshot) => {
+          if (cancelled || snapshot === null) {
+            return;
+          }
+          const current = coordinatorRef.current;
+          if (current === null) {
+            return;
+          }
+          current.adoptOffer({
+            callControlId: snapshot.callControlId,
+            callerNumber: snapshot.callerNumber,
+            startedAtMs: snapshot.startedAtMs,
+            deadlineAtMs: snapshot.deadlineAtMs,
+            ...(snapshot.nameMatch ? { nameMatch: snapshot.nameMatch } : {}),
+            ...(snapshot.callerIdentity ? { callerIdentity: snapshot.callerIdentity } : {}),
+            ...(snapshot.transcript.length > 0 ? { transcript: snapshot.transcript } : {}),
+          });
         })
         .catch(() => undefined);
     };

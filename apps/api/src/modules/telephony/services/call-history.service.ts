@@ -33,12 +33,21 @@ export function toCallHistoryItem(
   },
   extras: { hasTranscript?: boolean; blockedRange?: string | null } = {},
 ): CallHistoryItem {
+  const startedAt = new Date(call.started_at);
+  // A call rejected at signalling is stamped "ended" with the server clock while
+  // `started_at` is the carrier's, so the two can disagree by milliseconds. The
+  // projection never lets a call end before it began.
+  const endedAt =
+    call.ended_at === null || call.ended_at === undefined
+      ? null
+      : new Date(Math.max(new Date(call.ended_at).getTime(), startedAt.getTime()));
+
   return {
     callId: call.call_id,
     originNumber: call.origin_number,
-    startedAt: new Date(call.started_at).toISOString(),
-    endedAt: call.ended_at ? new Date(call.ended_at).toISOString() : null,
-    durationSeconds: call.duration_seconds,
+    startedAt: startedAt.toISOString(),
+    endedAt: endedAt === null ? null : endedAt.toISOString(),
+    durationSeconds: Math.max(0, call.duration_seconds),
     status: call.final_status,
     statusLabel: callStatusLabel(call.final_status),
     hasTranscript: extras.hasTranscript === true,

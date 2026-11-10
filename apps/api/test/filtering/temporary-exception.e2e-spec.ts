@@ -13,6 +13,7 @@ import { TokenService } from '../../src/modules/auth/services/token.service';
 import { PersonalListSignalingFilterService } from '../../src/modules/filtering/services/personal-list-signaling-filter.service';
 import { TelnyxCallControlService } from '../../src/modules/telephony/services/telnyx-call-control.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { FakeCallControl } from '../support/fake-call-control';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
 /**
@@ -34,37 +35,6 @@ const WEBHOOK = '/webhooks/telnyx/call-control';
 const VIRTUAL_NUMBER = '+18005550100';
 const PREFIX_BLOCKED_ORIGIN = '+51149876543';
 const BLACKLISTED_ORIGIN = '+51911111111';
-
-class FakeCallControl {
-  readonly rejects: Array<{ callControlId: string; cause: string }> = [];
-  readonly answers: string[] = [];
-
-  async rejectCall(callControlId: string, cause: string): Promise<boolean> {
-    this.rejects.push({ callControlId, cause });
-    return true;
-  }
-
-  async answerCall(callControlId: string): Promise<boolean> {
-    this.answers.push(callControlId);
-    return true;
-  }
-
-  async startStreaming(): Promise<boolean> {
-    return true;
-  }
-
-  async hangupCall(): Promise<boolean> {
-    return true;
-  }
-
-  async startPlayback(): Promise<boolean> {
-    return true;
-  }
-
-  async stopPlayback(): Promise<boolean> {
-    return true;
-  }
-}
 
 function envelope(origin: string, callControlId: string) {
   return {

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -8,20 +8,25 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ListRenderItem } from 'react-native';
-import { Contact, ContactField, requestPermissionsAsync } from 'expo-contacts';
 import { ArrowLeft, Check, ListChecks, Plus } from 'lucide-react-native';
 
 import {
   parseListNumber,
   PERSONAL_LIST_ERROR_MESSAGES,
 } from '@moshimoshi/shared';
-import type { PersonalListEntry, PersonalListKind } from '@moshimoshi/shared';
+import type { PersonalListKind } from '@moshimoshi/shared';
 
 import { Text } from '../../components/AppText';
 import { TextInput } from '../../components/AppTextInput';
 import { localSyncedPersonalListStore } from '../../services/lists/personal-list-sync';
+import {
+  getCachedContactName,
+  loadContactIndex,
+} from '../../services/lists/contact-index';
 import type {
+  ContactNameUpdate,
   ListMutationResult,
+  LocalPersonalListEntry,
   PersonalListStore,
 } from '../../services/lists/personal-list-store';
 import { formatAddedDate } from './formatListDate';
@@ -50,9 +55,13 @@ const CANCEL_LABEL = 'Cancelar';
 const EDIT_LABEL = 'Editar';
 const DELETE_LABEL = 'Eliminar';
 const IMPORT_LABEL = 'Importar contactos';
-const IMPORT_TITLE = 'Importar a la lista blanca';
+const IMPORT_TITLES: Readonly<Record<PersonalListKind, string>> = Object.freeze({
+  ALLOW: 'Importar a la lista blanca',
+  BLOCK: 'Importar a la lista negra',
+});
 const IMPORT_HINT = 'Selecciona los contactos que quieras añadir. Solo se ofrecen los que no están en ninguna lista.';
 const IMPORT_EMPTY = 'No hay contactos disponibles para importar.';
+const IMPORT_NO_MATCH = 'No hay contactos que coincidan.';
 const IMPORT_ADD_LABEL = 'Añadir seleccionados';
 const IMPORT_PERMISSION_DENIED = 'No se pudo acceder a los contactos.';
 const IMPORT_READ_FAILED = 'No pudimos leer tus contactos. Inténtalo de nuevo.';
@@ -85,16 +94,29 @@ type ContactImportItem = {
 
 type EditorState = { mode: 'add' } | { mode: 'edit'; currentNumber: string };
 
-type EntriesByKind = Record<PersonalListKind, PersonalListEntry[]>;
+type EntriesByKind = Record<PersonalListKind, LocalPersonalListEntry[]>;
 
 const EMPTY_ENTRIES: EntriesByKind = { ALLOW: [], BLOCK: [] };
+
+/** Case- and accent-insensitive, so `jose` matches `José`. */
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function digitsOnly(value: string): string {
+  return value.replace(/\D/g, '');
+}
 
 function movedNotice(removedFrom: PersonalListKind): string {
   return `Se movió desde ${LIST_NAMES[removedFrom]}.`;
 }
 
 interface RowProps {
-  entry: PersonalListEntry;
+  entry: LocalPersonalListEntry;
   onEdit: (phoneNumber: string) => void;
   onDelete: (phoneNumber: string) => void;
 }
@@ -110,8 +132,8 @@ const PersonalListRow = memo(function PersonalListRow({
       className="mb-2 rounded-card border border-line bg-card px-4 py-3"
     >
       <View className="flex-row items-center justify-between">
-        <Text className="text-[17px] font-semibold text-ink">
-          {entry.phoneNumber}
+        <Text className="flex-1 text-[17px] font-semibold text-ink" numberOfLines={1}>
+          {entry.displayName || entry.phoneNumber}
         </Text>
         <View className="flex-row">
           <Pressable
@@ -135,7 +157,9 @@ const PersonalListRow = memo(function PersonalListRow({
         </View>
       </View>
       <Text className="mt-1 text-[13px] text-muted">
-        {`Agregado el ${formatAddedDate(entry.addedAt)}`}
+        {entry.displayName
+          ? `${entry.phoneNumber} · Agregado el ${formatAddedDate(entry.addedAt)}`
+          : `Agregado el ${formatAddedDate(entry.addedAt)}`}
       </Text>
     </View>
   );
@@ -157,6 +181,7 @@ export function BlacklistWhitelistScreen({
   const [saving, setSaving] = useState(false);
   const [importVisible, setImportVisible] = useState(false);
   const [importItems, setImportItems] = useState<ContactImportItem[]>([]);
+  const [importQuery, setImportQuery] = useState('');
   const [selectedImports, setSelectedImports] = useState<Record<string, boolean>>({});
   const [importLoading, setImportLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -205,6 +230,64 @@ export function BlacklistWhitelistScreen({
     setNotice(null);
   };
 
+  /**
+   * Spec 015: names are refreshed after the screen is painted, never before it.
+   *
+   * The list shows the stored `display_name` immediately; this pass reads the
+   * agenda (once, cached for two minutes) and overwrites any name that changed,
+   * because the agenda is the source of truth.
+   */
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+    // Nothing listed means nothing to name; wait until a list has entries so the
+    // first read happens only when it can change something.
+    if (entries.ALLOW.length === 0 && entries.BLOCK.length === 0) {
+      return;
+    }
+
+    let active = true;
+    void (async () => {
+      try {
+        // `loadContactIndex` returns the cached agenda when it is still fresh, so
+        // this also names a number added after the last import without another
+        // read. It runs again whenever the entries change, and stops once the
+        // stored names match the agenda.
+        const index = await loadContactIndex();
+        if (!active || index === null) {
+          return;
+        }
+        const updates: ContactNameUpdate[] = [];
+        for (const listKind of ['ALLOW', 'BLOCK'] as const) {
+          for (const entry of entries[listKind]) {
+            const name = index.names.get(entry.phoneNumber);
+            if (name !== undefined && name !== entry.displayName) {
+              updates.push({
+                kind: listKind,
+                phoneNumber: entry.phoneNumber,
+                displayName: name,
+              });
+            }
+          }
+        }
+        if (updates.length === 0) {
+          return;
+        }
+        await store.applyDisplayNames(updates);
+        if (active) {
+          await reload();
+        }
+      } catch {
+        // A failed refresh leaves the stored names in place; it is cosmetic.
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [entries, loading, reload, store]);
+
   const openAdd = () => {
     setEditor({ mode: 'add' });
     setNumberInput('');
@@ -217,58 +300,51 @@ export function BlacklistWhitelistScreen({
     setImportLoading(true);
     setImportError(null);
     setImportItems([]);
+    setImportQuery('');
     setSelectedImports({});
     setNotice(null);
 
     try {
-      const { status } = await requestPermissionsAsync();
-      if (status !== 'granted') {
+      // Spec 015: one cached agenda read powers both the import list and the
+      // names shown next to stored numbers. Null means no permission and no cache.
+      const index = await loadContactIndex();
+      if (index === null) {
         setImportError(IMPORT_PERMISSION_DENIED);
         return;
       }
 
-      // Spec 015: only the display name and the phone numbers are read, the two
-      // fields the import list shows. `getAllDetails` is the bulk replacement for
-      // the removed `getContactsAsync`.
-      const contacts = await Contact.getAllDetails([
-        ContactField.FULL_NAME,
-        ContactField.PHONES,
-      ]);
-
       const existing = new Set(
-        [...entries.ALLOW, ...entries.BLOCK].map((e) => e.phoneNumber),
+        [...entries.ALLOW, ...entries.BLOCK].map((entry) => entry.phoneNumber),
       );
-      const items: ContactImportItem[] = [];
 
-      for (const contact of contacts) {
-        const numbers = contact.phones ?? [];
-        for (const phone of numbers) {
-          const raw = phone.number ?? '';
-          const parsed = parseListNumber(raw);
-          if (!parsed.ok) {
-            continue;
-          }
-          if (existing.has(parsed.e164)) {
-            continue;
-          }
-          if (items.some((i) => i.e164 === parsed.e164)) {
-            continue;
-          }
-          items.push({
-            id: `${contact.id}-${parsed.e164}`,
-            name: contact.fullName || parsed.e164,
-            e164: parsed.e164,
-          });
-        }
-      }
-
-      setImportItems(items);
+      setImportItems(
+        index.items
+          .filter((item) => !existing.has(item.e164))
+          .map((item) => ({
+            id: item.id,
+            name: item.name.length > 0 ? item.name : item.e164,
+            e164: item.e164,
+          })),
+      );
     } catch {
       setImportError(IMPORT_READ_FAILED);
     } finally {
       setImportLoading(false);
     }
   }, [entries.ALLOW, entries.BLOCK]);
+
+  const filteredImportItems = useMemo(() => {
+    const query = normalizeSearchText(importQuery);
+    if (query.length === 0) {
+      return importItems;
+    }
+    const digits = digitsOnly(importQuery);
+    return importItems.filter(
+      (item) =>
+        normalizeSearchText(item.name).includes(query) ||
+        (digits.length > 0 && digitsOnly(item.e164).includes(digits)),
+    );
+  }, [importItems, importQuery]);
 
   const toggleImport = useCallback((id: string) => {
     setSelectedImports((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -285,7 +361,7 @@ export function BlacklistWhitelistScreen({
     setImportError(null);
     try {
       for (const item of toAdd) {
-        const result = await store.add('ALLOW', item.e164);
+        const result = await store.add(kind, item.e164);
         if (!result.ok && result.reason === 'LIST_FULL') {
           break;
         }
@@ -299,7 +375,7 @@ export function BlacklistWhitelistScreen({
     } finally {
       setImportSaving(false);
     }
-  }, [importItems, reload, selectedImports, store]);
+  }, [importItems, kind, reload, selectedImports, store]);
 
   const closeImport = useCallback(() => {
     setImportVisible(false);
@@ -366,6 +442,14 @@ export function BlacklistWhitelistScreen({
         return;
       }
 
+      // Spec 015: the display name comes from the agenda cache. Editing a number
+      // cleared the old name in the store, so this applies the one for the new
+      // number when the agenda knows it.
+      const displayName = getCachedContactName(parsed.e164) ?? '';
+      await store
+        .applyDisplayNames([{ kind, phoneNumber: parsed.e164, displayName }])
+        .catch(() => undefined);
+
       setEditor(null);
       setNotice(result.removedFrom ? movedNotice(result.removedFrom) : null);
       setLoadError(null);
@@ -377,7 +461,7 @@ export function BlacklistWhitelistScreen({
     }
   };
 
-  const renderItem: ListRenderItem<PersonalListEntry> = useCallback(
+  const renderItem: ListRenderItem<LocalPersonalListEntry> = useCallback(
     ({ item }) => (
       <PersonalListRow entry={item} onEdit={openEdit} onDelete={deleteEntry} />
     ),
@@ -507,6 +591,10 @@ export function BlacklistWhitelistScreen({
         }
       />
 
+      {/*
+        Spec 015 RF-8 (2026-11-06): the import fills the list currently shown, so
+        the button follows the tab and the dialog names the destination.
+      */}
       <Pressable
         testID="lists-import-button"
         accessibilityRole="button"
@@ -538,7 +626,7 @@ export function BlacklistWhitelistScreen({
         <View className="flex-1 justify-center bg-ink/50 p-6">
           <View className="rounded-panel bg-card p-5" style={{ maxHeight: '80%' }}>
             <Text className="mb-1 text-lg font-bold text-ink">
-              {IMPORT_TITLE}
+              {IMPORT_TITLES[kind]}
             </Text>
             <Text className="mb-4 text-[13px] text-muted">
               {IMPORT_HINT}
@@ -557,15 +645,29 @@ export function BlacklistWhitelistScreen({
             ) : null}
 
             {!importLoading && !importError ? (
-              <FlatList
-                data={importItems}
-                keyExtractor={(item) => item.id}
-                className="max-h-[280px]"
-                ListEmptyComponent={
-                  <Text className="py-4 text-center text-sm text-muted">
-                    {IMPORT_EMPTY}
-                  </Text>
-                }
+              <>
+                <TextInput
+                  testID="lists-import-search"
+                  accessibilityLabel="Buscar contacto"
+                  value={importQuery}
+                  onChangeText={setImportQuery}
+                  placeholder="Buscar por nombre o número"
+                  placeholderTextColor="#6f6a7a"
+                  autoCorrect={false}
+                  className="mb-3 rounded-input border border-line-strong px-3 py-2.5 text-sm text-ink"
+                />
+                <FlatList
+                  data={filteredImportItems}
+                  keyExtractor={(item) => item.id}
+                  className="max-h-[280px]"
+                  initialNumToRender={20}
+                  windowSize={7}
+                  keyboardShouldPersistTaps="handled"
+                  ListEmptyComponent={
+                    <Text className="py-4 text-center text-sm text-muted">
+                      {importQuery.trim().length > 0 ? IMPORT_NO_MATCH : IMPORT_EMPTY}
+                    </Text>
+                  }
                 renderItem={({ item }) => {
                   const selected = !!selectedImports[item.id];
                   return (
@@ -595,7 +697,8 @@ export function BlacklistWhitelistScreen({
                     </Pressable>
                   );
                 }}
-              />
+                />
+              </>
             ) : null}
 
             <View className="mt-4 flex-row justify-end">

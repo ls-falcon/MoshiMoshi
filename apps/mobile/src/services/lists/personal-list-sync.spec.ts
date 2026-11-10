@@ -315,6 +315,36 @@ describe('createSyncingPersonalListStore', () => {
     expect(runtime.flush).toHaveBeenCalled();
   });
 
+  it('never queues a device-only display name', async () => {
+    const applyDisplayNames = jest.fn().mockResolvedValue(undefined);
+    const base = {
+      list: jest.fn(),
+      add: jest.fn(),
+      update: jest.fn(),
+      remove: jest.fn(),
+      applyDisplayNames,
+    } as unknown as PersonalListStore;
+    const db = new FakeDb();
+    const runtime = {
+      loadSession: jest.fn().mockResolvedValue(SESSION),
+      openDatabase: () => Promise.resolve(db),
+      flush: jest.fn().mockResolvedValue(true),
+    };
+
+    const store = createSyncingPersonalListStore(base, runtime);
+    await store.applyDisplayNames([
+      { kind: 'ALLOW', phoneNumber: '+51999999999', displayName: 'Ana Torres' },
+    ]);
+
+    expect(applyDisplayNames).toHaveBeenCalledWith([
+      { kind: 'ALLOW', phoneNumber: '+51999999999', displayName: 'Ana Torres' },
+    ]);
+    expect(
+      db.executed.filter((sql) => /INSERT INTO .*PENDING_LIST_SYNC/i.test(sql)),
+    ).toHaveLength(0);
+    expect(runtime.flush).not.toHaveBeenCalled();
+  });
+
   it('queues an edit as a removal plus an addition', async () => {
     const base = {
       list: jest.fn(),

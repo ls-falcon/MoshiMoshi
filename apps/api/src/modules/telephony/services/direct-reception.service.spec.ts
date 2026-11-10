@@ -36,8 +36,14 @@ function harness() {
   const prisma = {
     call: {
       findFirst: jest.fn().mockResolvedValue({ call_id: CALL_ROW_ID, origin_number: '+51999999999', started_at: new Date() }),
-      findUnique: jest.fn().mockResolvedValue({ origin_number: '+51999999999', started_at: new Date() }),
+      findUnique: jest.fn().mockResolvedValue({
+        origin_number: '+51999999999',
+        started_at: new Date(),
+        ended_at: null,
+        final_status: 'RINGING',
+      }),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
 
@@ -143,8 +149,41 @@ describe('DirectReceptionService (Spec 017 Task 1)', () => {
     );
   });
 
-  it('sends a second simultaneous call to the mailbox instead of stealing the ringing one (RF-12)', async () => {
-    const { service, deviceSipBridge, voicemail } = harness();
+  it('records a caller hangup without opening a mailbox (RF-16)', async () => {
+    const { service, deviceSipBridge, voicemail, prisma } = harness();
+    deviceSipBridge.bridgeCallerToUserDevice.mockResolvedValue({
+      bridged: false,
+      reason: 'caller_hangup',
+    });
+
+    expect(await service.start(CALL_ID, USER_ID, CALL_ROW_ID)).toBe('caller_hangup');
+    expect(voicemail.start).not.toHaveBeenCalled();
+    expect(prisma.call.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ final_status: 'MISSED', direct_outcome: 'MISSED' }),
+      }),
+    );
+  });
+
+  it('does not open a mailbox after the caller already hung up (RF-12)', async () => {
+    const { service, deviceSipBridge, voicemail, prisma } = harness();
+    deviceSipBridge.bridgeCallerToUserDevice.mockResolvedValue({
+      bridged: false,
+      reason: 'device_unanswered',
+    });
+    // The row was already concluded: this is the stale-watchdog shape that used to
+    // leave a voicemail row and a push for audio that never existed.
+    prisma.call.findUnique.mockResolvedValue({
+      started_at: new Date(),
+      ended_at: new Date(),
+      final_status: 'CALLER_HANGUP',
+    });
+
+    expect(await service.start(CALL_ID, USER_ID, CALL_ROW_ID)).toBe('caller_hangup');
+    expect(voicemail.start).not.toHaveBeenCalled();
+  });
+
+  it('sends a second simultaneous call to the mailbox instead of stealing the ringing one (RF-12)', async () => {    const { service, deviceSipBridge, voicemail } = harness();
     let release: (value: { bridged: boolean }) => void = () => undefined;
     deviceSipBridge.bridgeCallerToUserDevice.mockReturnValueOnce(
       new Promise((resolve) => {

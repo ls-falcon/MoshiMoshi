@@ -14,6 +14,7 @@ import { TelnyxCallControlService } from '../../src/modules/telephony/services/t
 import { TelnyxWebRtcService } from '../../src/modules/telephony/services/telnyx-webrtc.service';
 import { TokenService } from '../../src/modules/auth/services/token.service';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { FakeCallControl } from '../support/fake-call-control';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
 /**
@@ -35,75 +36,6 @@ const WHITELISTED_ORIGIN = '+51987654321';
 const CALLER_LEG_ID = 'v3:direct-e2e-caller';
 const DEVICE_LEG_ID = 'v3:direct-e2e-device';
 const SIP_USERNAME = 'gencred_direct_e2e';
-
-class FakeCallControl {
-  readonly spokenText: string[] = [];
-
-  async speak(callControlId: string, text: string): Promise<boolean> {
-    this.spokenText.push(callControlId + ':' + text);
-    return true;
-  }
-
-  readonly answers: string[] = [];
-  readonly hangups: string[] = [];
-  readonly playbacks: string[] = [];
-  readonly dials: Array<{ connectionId: string; to: string; from?: string }> = [];
-  readonly bridges: Array<{ deviceLegId: string; callerLegId: string }> = [];
-  readonly recordings: string[] = [];
-  readonly transcriptions: string[] = [];
-  dialResult: string | null = DEVICE_LEG_ID;
-
-  async answerCall(callControlId: string): Promise<boolean> {
-    this.answers.push(callControlId);
-    return true;
-  }
-
-  async hangupCall(callControlId: string): Promise<boolean> {
-    this.hangups.push(callControlId);
-    return true;
-  }
-
-  async startPlayback(callControlId: string): Promise<boolean> {
-    this.playbacks.push(callControlId);
-    return true;
-  }
-
-  async stopPlayback(): Promise<boolean> {
-    return true;
-  }
-
-  async dialSipEndpoint(
-    connectionId: string,
-    to: string,
-    from?: string,
-  ): Promise<string | null> {
-    this.dials.push({ connectionId, to, from });
-    return this.dialResult;
-  }
-
-  async bridgeCall(deviceLegId: string, callerLegId: string): Promise<boolean> {
-    this.bridges.push({ deviceLegId, callerLegId });
-    return true;
-  }
-
-  async startRecording(callControlId: string): Promise<boolean> {
-    this.recordings.push(callControlId);
-    return true;
-  }
-
-  async stopRecording(): Promise<boolean> {
-    return true;
-  }
-
-  async startTranscription(callControlId: string): Promise<boolean> {
-    this.transcriptions.push(callControlId);
-    return true;
-  }
-
-  async deleteRecording(): Promise<boolean> {
-    return true;
-  }
-}
 
 function envelope(eventType: string, payload: Record<string, unknown>) {
   return {
@@ -133,6 +65,9 @@ describe('Spec 017 direct reception (e2e)', () => {
   beforeEach(async () => {
     prisma = new InMemoryPrisma();
     callControl = new FakeCallControl();
+    // The bridge is correlated by the leg id this returns, so it has to be the
+    // id the answered webhook carries.
+    callControl.dialResult = DEVICE_LEG_ID;
 
     const user = prisma.seedUser({
       email: 'direct@example.com',
@@ -211,7 +146,7 @@ describe('Spec 017 direct reception (e2e)', () => {
     await waitForDial();
 
     expect(callControl.answers).toContain(CALLER_LEG_ID);
-    expect(callControl.playbacks).toContain(CALLER_LEG_ID);
+    expect(callControl.playbackLegs).toContain(CALLER_LEG_ID);
     expect(callControl.dials).toEqual([
       {
         connectionId: expect.any(String),
@@ -231,8 +166,8 @@ describe('Spec 017 direct reception (e2e)', () => {
 
     await waitFor(() => callControl.bridges.length, (length) => length === 1, 'the bridge');
     expect(callControl.bridges[0]).toEqual({
-      deviceLegId: DEVICE_LEG_ID,
-      callerLegId: CALLER_LEG_ID,
+      callControlId: DEVICE_LEG_ID,
+      destination: CALLER_LEG_ID,
     });
     expect(prisma.calls[0].final_status).toBe('ANSWERED');
   });

@@ -23,6 +23,7 @@ import {
   TELNYX_TIMESTAMP_HEADER,
 } from '../../src/modules/telephony/guards/telnyx-webhook.guard';
 import { InMemoryPrisma } from '../support/in-memory-prisma';
+import { FakeCallControl } from '../support/fake-call-control';
 import { signTelnyxWebhook } from '../support/telnyx-webhook-key';
 
 /**
@@ -56,89 +57,6 @@ const SIP_USERNAME = 'gencred_e2e_user';
 // waits for the five-second goodbye window.
 jest.setTimeout(20_000);
 
-class FakeCallControl {
-  readonly spokenText: string[] = [];
-
-  async speak(callControlId: string, text: string): Promise<boolean> {
-    this.spokenText.push(callControlId + ':' + text);
-    return true;
-  }
-
-  readonly dials: Array<{ connectionId: string | undefined; to: string; from?: string }> = [];
-  readonly bridges: Array<{ callControlId: string; destination: string }> = [];
-  readonly playbacks: Array<{ callControlId: string; url: string }> = [];
-  readonly stopped: string[] = [];
-  readonly hangups: string[] = [];
-  readonly recordings: string[] = [];
-  readonly transcriptions: string[] = [];
-
-  async startRecording(callControlId: string): Promise<boolean> {
-    this.recordings.push(callControlId);
-    return true;
-  }
-
-  async stopRecording(): Promise<boolean> {
-    return true;
-  }
-
-  async startTranscription(callControlId: string): Promise<boolean> {
-    this.transcriptions.push(callControlId);
-    return true;
-  }
-
-  async deleteRecording(): Promise<boolean> {
-    return true;
-  }
-
-  async dialSipEndpoint(
-    connectionId: string,
-    to: string,
-    from?: string,
-  ): Promise<string | null> {
-    this.dials.push({ connectionId, to, from });
-    return DEVICE_LEG_ID;
-  }
-
-  async bridgeCall(callControlId: string, destination: string): Promise<boolean> {
-    this.bridges.push({ callControlId, destination });
-    return true;
-  }
-
-  async startPlayback(
-    callControlId: string,
-    options: { audioUrl: string; loop?: number },
-  ): Promise<boolean> {
-    this.playbacks.push({ callControlId, url: options.audioUrl });
-    return true;
-  }
-
-  async stopPlayback(callControlId: string): Promise<boolean> {
-    this.stopped.push(callControlId);
-    return true;
-  }
-
-  async hangupCall(callControlId: string): Promise<boolean> {
-    this.hangups.push(callControlId);
-    return true;
-  }
-
-  async stopTranscription(_callControlId: string): Promise<boolean> {
-    return true;
-  }
-
-  async answerCall(): Promise<boolean> {
-    return true;
-  }
-
-  async startStreaming(): Promise<boolean> {
-    return true;
-  }
-
-  async rejectCall(): Promise<boolean> {
-    return true;
-  }
-}
-
 class FakeWebRtc {
   async getCredentialSipUsername(credentialId: string): Promise<string> {
     return credentialId === CREDENTIAL_ID ? SIP_USERNAME : '';
@@ -161,6 +79,9 @@ describe('Spec 009 answer offer (e2e)', () => {
   beforeEach(async () => {
     prisma = new InMemoryPrisma();
     callControl = new FakeCallControl();
+    // The bridge is correlated by the leg id this returns, so it has to be the
+    // id the answered webhook carries.
+    callControl.dialResult = DEVICE_LEG_ID;
     const user = prisma.seedUser({
       email: 'offer@example.com',
       is_verified: true,

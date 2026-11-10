@@ -2,11 +2,14 @@ import { CallEventParserService, type ParsedCallEvent } from './services/call-ev
 import { InboundCallService } from './services/inbound-call.service';
 import { TelephonyWebhookController } from './telephony-webhook.controller';
 
+/** The call control id every parsed event in this suite carries. */
+const CALL_ID = 'v3:1';
+
 function parsed(overrides: Partial<ParsedCallEvent> = {}): ParsedCallEvent {
   return {
     eventType: 'call.initiated',
     supported: true,
-    callControlId: 'v3:1',
+    callControlId: CALL_ID,
     originNumber: '+51999999999',
     destinationNumber: '+18005550100',
     direction: 'incoming',
@@ -24,6 +27,7 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
   };
   let controller: TelephonyWebhookController;
   let prefixFilter: { evaluate: jest.Mock; record: jest.Mock };
+  let personalListFilter: { evaluate: jest.Mock; record: jest.Mock };
   let callControl: { rejectCall: jest.Mock; answerCall: jest.Mock };
   let comfortAudio: { playRingbackTone: jest.Mock; stopRingback: jest.Mock };
   let answerOffer: { handleCallerHangup: jest.Mock; beginScreening: jest.Mock };
@@ -63,6 +67,10 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       playRingbackTone: jest.fn().mockResolvedValue(true),
       stopRingback: jest.fn().mockResolvedValue(true),
     };
+    personalListFilter = {
+      evaluate: jest.fn().mockResolvedValue({ verdict: null }),
+      record: jest.fn().mockResolvedValue(undefined),
+    };
     answerOffer = {
       handleCallerHangup: jest.fn().mockResolvedValue(false),
       beginScreening: jest.fn().mockResolvedValue(undefined),
@@ -98,10 +106,7 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       inbound as unknown as InboundCallService,
       prefixFilter as never,
       // Spec 015: no personal-list verdict, so the Spec 007 path is unchanged.
-      {
-        evaluate: jest.fn().mockResolvedValue({ verdict: null }),
-        record: jest.fn().mockResolvedValue(undefined),
-      } as never,
+      personalListFilter as never,
       // Spec 020: no exception window, so every call follows the normal path.
       { activeMode: jest.fn().mockResolvedValue(null) } as never,
       // Spec 022: AVAILABLE, so the screening path is the one under test.
@@ -236,6 +241,26 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     expect(assistantScreening.start).not.toHaveBeenCalled();
     expect(answerOffer.beginScreening).not.toHaveBeenCalled();
     expect(comfortAudio.playRingbackTone).not.toHaveBeenCalled();
+  });
+
+  it('refuses a blocked prefix as a called-party answer, not a routing failure', async () => {
+    // SIP 403 makes a wholesale carrier re-route the call, which re-presents one
+    // dial as several legs; 486 ends the hunt and is the tone the caller expects.
+    parser.parse.mockReturnValue(parsed());
+    prefixFilter.evaluate.mockResolvedValue({ blocked: true, prefixId: 1 });
+
+    await controller.handleCallControl({});
+
+    expect(callControl.rejectCall).toHaveBeenCalledWith(CALL_ID, 'USER_BUSY');
+  });
+
+  it('refuses a blacklisted number with the same cause (Spec 015 RF-15)', async () => {
+    parser.parse.mockReturnValue(parsed());
+    personalListFilter.evaluate.mockResolvedValue({ verdict: 'BLOCK' });
+
+    await controller.handleCallControl({});
+
+    expect(callControl.rejectCall).toHaveBeenCalledWith(CALL_ID, 'USER_BUSY');
   });
 
   it('stops the hold tone and withdraws the offer on hangup (Spec 009 RF-7, RF-12, RF-28)', async () => {

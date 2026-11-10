@@ -92,7 +92,8 @@ const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
     `CREATE TABLE IF NOT EXISTS ${LOCAL_WHITELIST_TABLE} (` +
       'whitelist_id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
       'phone_number TEXT NOT NULL UNIQUE, ' +
-      'created_at TEXT NOT NULL' +
+      'created_at TEXT NOT NULL, ' +
+      'display_name TEXT' +
       ')',
     `CREATE INDEX IF NOT EXISTS ${LOCAL_WHITELIST_NUMBER_INDEX} ` +
       `ON ${LOCAL_WHITELIST_TABLE} (phone_number)`,
@@ -102,7 +103,8 @@ const STATEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
       'block_id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
       'phone_number TEXT NOT NULL UNIQUE, ' +
       "block_reason TEXT NOT NULL DEFAULT 'USER', " +
-      'blocked_at TEXT NOT NULL' +
+      'blocked_at TEXT NOT NULL, ' +
+      'display_name TEXT' +
       ')',
     `CREATE INDEX IF NOT EXISTS ${LOCAL_BLACKLIST_NUMBER_INDEX} ` +
       `ON ${LOCAL_BLACKLIST_TABLE} (phone_number)`,

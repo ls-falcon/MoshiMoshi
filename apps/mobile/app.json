@@ -28,11 +28,13 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.VIBRATE",
         "android.permission.READ_CONTACTS"
       ]
     },
     "plugins": [
       "./plugins/with-main-activity-intent",
+      "./plugins/with-gradle-jvmargs",
       "@react-native-firebase/app",
       [
         "expo-build-properties",

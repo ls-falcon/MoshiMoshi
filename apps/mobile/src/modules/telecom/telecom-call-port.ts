@@ -1,6 +1,10 @@
 import { requireOptionalNativeModule } from 'expo';
 
-import type { ActiveCallTakeoverPayload, TakeoverScreenLauncher } from './call-intent';
+import type {
+  ActiveCallTakeoverPayload,
+  TakeoverScreenLauncher,
+} from './call-intent';
+import type { CallerIdentity } from '@moshimoshi/shared';
 
 /**
  * Spec 014 Task 2: the one seam between JS policy and the native self-managed
@@ -31,9 +35,26 @@ export type TelecomCallUnsubscribe = () => void;
  * An offer the native notification handed back when it launched the app. The
  * `autoAnswer` flag is true only for the notification's Answer action; tapping
  * the notification body adopts the offer into the in-app overlay instead.
+ *
+ * It now carries the same screening context the realtime frame does — name
+ * result, caller identity and deadline — because the notification is the only
+ * transport when the socket is down.
  */
 export interface TelecomLaunchOffer extends ActiveCallTakeoverPayload {
   autoAnswer: boolean;
+}
+
+/** What the native intent actually carries: a Bundle of primitives. */
+interface NativeLaunchOffer {
+  callControlId: string;
+  callerNumber: string;
+  startedAtMs: number;
+  autoAnswer: boolean;
+  /** `nameMatch` as a string; anything else is dropped on the way in. */
+  nameMatch?: string | null;
+  /** The identity as JSON, because a Bundle cannot carry an object. */
+  callerIdentity?: string | null;
+  deadlineAtMs?: number | null;
 }
 
 /** The shape the port exposes to the rest of the app. */
@@ -72,10 +93,13 @@ interface NativeTelecomCallModule {
     callControlId: string,
     callerNumber: string,
     startedAtMs: number,
+    nameMatch: string | null,
+    callerIdentity: string | null,
+    deadlineAtMs: number | null,
   ): Promise<boolean>;
   dismissIncomingCall(callControlId: string): Promise<void>;
   answerIncomingCall(callControlId: string): Promise<void>;
-  consumeLaunchOffer(): Promise<TelecomLaunchOffer | null>;
+  consumeLaunchOffer(): Promise<NativeLaunchOffer | null>;
   consumeLaunchVoicemail(): Promise<number | null>;
   endCall(): Promise<void>;
   addListener(
@@ -111,12 +135,18 @@ export function createNativeTelecomCallPort(
         payload.callControlId,
         payload.callerNumber,
         payload.startedAtMs,
+        payload.nameMatch ?? null,
+        payload.callerIdentity ? JSON.stringify(payload.callerIdentity) : null,
+        payload.deadlineAtMs ?? null,
       ),
     dismissIncomingCall: (callControlId) =>
       nativeModule.dismissIncomingCall(callControlId),
     answerIncomingCall: (callControlId) =>
       nativeModule.answerIncomingCall(callControlId),
-    consumeLaunchOffer: () => nativeModule.consumeLaunchOffer(),
+    consumeLaunchOffer: async () => {
+      const raw = await nativeModule.consumeLaunchOffer();
+      return raw === null ? null : toLaunchOffer(raw);
+    },
     consumeLaunchVoicemail: () => nativeModule.consumeLaunchVoicemail(),
     endCall: () => nativeModule.endCall(),
     addListener: (event, listener) => {
@@ -124,6 +154,66 @@ export function createNativeTelecomCallPort(
       return () => subscription.remove();
     },
   };
+}
+
+const NAME_MATCHES = new Set(['MATCH', 'MISMATCH', 'UNKNOWN']);
+const LINE_TYPES = new Set(['MOBILE', 'FIXED', 'VOIP', 'UNKNOWN']);
+const RISK_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH']);
+
+/**
+ * Rebuilds the typed offer from the primitives the intent carried.
+ *
+ * Every field is validated: the intent is a launch surface, and a malformed
+ * identity must degrade to "no identity" rather than throw on the way to the
+ * screening screen.
+ */
+export function toLaunchOffer(raw: NativeLaunchOffer): TelecomLaunchOffer {
+  const nameMatch =
+    typeof raw.nameMatch === 'string' && NAME_MATCHES.has(raw.nameMatch)
+      ? (raw.nameMatch as 'MATCH' | 'MISMATCH' | 'UNKNOWN')
+      : undefined;
+  const callerIdentity = parseCallerIdentity(raw.callerIdentity);
+  const deadlineAtMs =
+    typeof raw.deadlineAtMs === 'number' && raw.deadlineAtMs > 0
+      ? raw.deadlineAtMs
+      : undefined;
+
+  return {
+    callControlId: raw.callControlId,
+    callerNumber: raw.callerNumber,
+    startedAtMs: raw.startedAtMs,
+    autoAnswer: raw.autoAnswer === true,
+    ...(nameMatch !== undefined ? { nameMatch } : {}),
+    ...(callerIdentity !== undefined ? { callerIdentity } : {}),
+    ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
+  };
+}
+
+function parseCallerIdentity(raw: string | null | undefined): CallerIdentity | undefined {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return undefined;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<CallerIdentity> | null;
+    if (parsed === null || typeof parsed !== 'object') {
+      return undefined;
+    }
+    return {
+      carrier: typeof parsed.carrier === 'string' ? parsed.carrier : null,
+      lineType:
+        typeof parsed.lineType === 'string' && LINE_TYPES.has(parsed.lineType)
+          ? (parsed.lineType as CallerIdentity['lineType'])
+          : 'UNKNOWN',
+      riskScore: typeof parsed.riskScore === 'number' ? parsed.riskScore : 0,
+      riskLevel:
+        typeof parsed.riskLevel === 'string' && RISK_LEVELS.has(parsed.riskLevel)
+          ? (parsed.riskLevel as CallerIdentity['riskLevel'])
+          : 'LOW',
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Picks the native port when the module is present, otherwise the no-op one. */

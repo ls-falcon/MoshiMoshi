@@ -66,11 +66,20 @@ spec.
 ## Non-Functional Requirements
 
 - RF-23: THE SYSTEM shall deliver the push notification within 2 seconds of the human classification verdict.
-- RF-24: THE SYSTEM shall enforce an exact answer timeout of 20 seconds, restarting it when the assistant's reason prompt ends and when the first reason fragment arrives, and shall then hand the caller to the mailbox.
+- RF-24: THE SYSTEM shall enforce an exact answer timeout of 20 seconds, restarting it when the assistant's
+  reason prompt ends, when the first reason fragment arrives, and — once the user has spoken through the
+  assistant — when that phrase starts, when it ends, and on every caller fragment accepted into the transcript,
+  and shall then hand the caller to the mailbox.
 - RF-25: THE SYSTEM shall present all client-facing messages and actions in Spanish (`Contestar`, `Rechazar`, `No se pudo conectar`), while preserving English for internal statuses and telemetry.
 - RF-26: THE SYSTEM shall not count the answer offer against the 300 ms pre-answer filter budget.
 - RF-27: THE SYSTEM shall authenticate every Answer and Decline action so that one user cannot act on another user's call.
 - RF-28: THE SYSTEM shall terminate the hold tone within 500 milliseconds of the user answering or declining.
+- RF-29: THE SYSTEM shall cap total screening and assistant interaction at 3 minutes measured from the offer. At
+  the cap the caller is handed to the mailbox. A call the user answers is settled and carries no deadline, so the
+  cap never applies to a conversation.
+- RF-30: WHEN a device connects or returns to the foreground while an offer is still open, THE SYSTEM shall hand
+  it the offer and its screening context — name result, caller identity, reason transcript and the exact expiry —
+  instead of leaving it with a bare prompt.
 
 ## Edge Cases
 
@@ -78,6 +87,7 @@ spec.
 - **Codec corruption during scoring**: Spec 006 RF-7 treats the originator as human, so the call is offered rather than dropped.
 - **User taps Answer while the notification is being dismissed by the caller hangup**: the outcome is final once written; the later action is a no-op.
 - **Notification delivered to a device that then loses network before the user acts**: the 20-second timeout concludes the call; no silent retry is attempted.
+- **Device connects after the offer was broadcast** (dead socket, cold start from the notification): the client reads the open offer and its screening context on connect and on foreground, so the screen is complete even though it missed the live frames (RF-30).
 - **Caller hangs up while the goodbye audio plays**: the call is already recorded as missed; the termination command is a no-op and the outcome is not rewritten.
 - **Goodbye asset is unavailable or rejected by the carrier**: the caller hears silence and the call is terminated immediately rather than held open.
 - **Hold tone still playing when the call is terminated**: playback is stopped on every exit path so no audio resource outlives the call.

@@ -41,6 +41,10 @@ Spec 008 and Spec 009 define the offer lifecycle for a screened call: once an in
 - RF-17: THE SYSTEM shall connect the call audio exclusively using the short-lived ephemeral credential of Spec 003, and shall never expose the master Telnyx API key to the device.
 - RF-18: THE SYSTEM shall authenticate every answer and decline action so that one user cannot act on another user's call.
 
+## Ring and Vibration
+
+- RF-19: WHILE a call is offered, THE SYSTEM shall ring and vibrate according to the device's ringer mode and interruption state, both while the app is in the foreground and while it is backgrounded or the device is locked, and shall stop the ring when the offer is answered, declined, or expires.
+
 ## Edge Cases
 
 - **App force-stopped by the user**: no incoming-call surface can be presented; the offer expires and the call follows the unanswered path (Spec 009 RF-8).
@@ -52,6 +56,16 @@ Spec 008 and Spec 009 define the offer lifecycle for a screened call: once an in
 - **Two calls offered to the same user concurrently**: each call is presented and concluded with its own outcome (Spec 009 RF-13).
 - **User answers, then the device screen locks**: the call is not guaranteed to persist; see Out of Scope.
 - **User is signed out while an offer is being presented**: the offer is dismissed and no call is connected (RF-14).
+- **Device is in silent mode**: the offer vibrates without sound, which is what a
+  normal incoming call does; the app never forces the ringer on (RF-19).
+- **User leaves the app while the in-app offer is ringing**: the offer is posted as
+  a notification (Answer, Decline, full-screen intent), so the call stays
+  answerable; it is posted once, and it is dismissed with the offer (RF-19).
+- **Do Not Disturb is on**: the offer is silent unless the user has allowed it. The
+  app does not request notification-policy access to bypass DND (RF-19).
+- **Ringer muted by the user per channel**: irrelevant to the ring, because the app
+  plays the ringtone and the vibration itself rather than through a notification
+  channel (RF-19).
 
 ## Out of Scope
 
@@ -66,6 +80,8 @@ Spec 008 and Spec 009 define the offer lifecycle for a screened call: once an in
 
 - On a physical Android phone: with the device locked, a call placed to the user's Telnyx virtual number presents the system incoming-call screen; the user answers and holds a two-way conversation with the caller.
 - The decline, offer-timeout, and caller-hangup paths each dismiss the incoming-call screen.
+- The offer rings and vibrates in the foreground and in the background, and the ring
+  stops on answer, on decline, and at the offer deadline (RF-19).
 - The in-app offer screen appears instead when the system incoming-call screen cannot be presented.
 - Exactly one incoming-call surface is shown per offered call, and the call is connected at most once.
 - The app's in-call screen shows the caller number and a running duration once connected.

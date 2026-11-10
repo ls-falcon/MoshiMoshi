@@ -291,6 +291,9 @@ export function createSyncingPersonalListStore(
         { phoneNumber, listType: kind, action: 'REMOVE' },
       ]);
     },
+
+    // Spec 015: display names are device-only, so this never touches the outbox.
+    applyDisplayNames: (updates) => base.applyDisplayNames(updates),
   };
 }
 

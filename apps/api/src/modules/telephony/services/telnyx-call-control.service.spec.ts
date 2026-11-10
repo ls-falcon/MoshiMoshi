@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   DEEPFAKE_DETECTION_RTP_TIMEOUT_SECONDS,
   DEEPFAKE_DETECTION_TIMEOUT_SECONDS,
+  DIAL_RETRY_DELAY_MS,
   TelnyxCallControlService,
 } from './telnyx-call-control.service';
 
@@ -88,6 +89,43 @@ describe('TelnyxCallControlService answer (Spec 006)', () => {
 });
 
 /**
+ * Spec 021 (diagnostic): the speak command's `client_state` is what the carrier
+ * echoes on `call.speak.ended`. The encoding is asserted here because a wrong
+ * one fails silently: the event simply arrives without a usable token and the
+ * correlation question stays unanswered.
+ */
+describe('TelnyxCallControlService speak (Spec 021)', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('encodes the client state as base64 of the JSON it was given', async () => {
+    const { service, calls } = harness();
+
+    await expect(
+      service.speak(CALL_ID, 'Hola', { clientState: { k: 'inject', n: 4 } }),
+    ).resolves.toBe(true);
+
+    expect(calls[0].body).toMatchObject({
+      payload: 'Hola',
+      language: 'es',
+      client_state: Buffer.from(JSON.stringify({ k: 'inject', n: 4 })).toString('base64'),
+    });
+  });
+
+  it('omits the field when the caller did not provide a token', async () => {
+    const { service, calls } = harness();
+
+    await service.speak(CALL_ID, 'Hola');
+
+    expect(calls[0].body).not.toHaveProperty('client_state');
+  });
+});
+
+/**
  * Spec 019 RF-5: the mailbox greeting says "deja tu mensaje después del tono", so
  * the recording command must ask the carrier for that tone. It was sent as
  * `play_beep: false`, which left the prompt promising a sound that never played.
@@ -113,5 +151,89 @@ describe('TelnyxCallControlService startRecording (Spec 019 RF-5)', () => {
       max_length: 120,
       recording_track: 'inbound',
     });
+  });
+});
+
+describe('TelnyxCallControlService dial (Spec 014 RF-19)', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  interface DialResponse {
+    status: number;
+    detail?: string;
+    legId?: string;
+  }
+
+  function dialHarness(responses: DialResponse[]) {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchMock = jest.fn(async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      const next = responses.shift() ?? { status: 200, legId: 'v3:leg' };
+      const ok = next.status >= 200 && next.status < 300;
+      return {
+        ok,
+        status: next.status,
+        json: async () =>
+          ok
+            ? { data: { call_control_id: next.legId } }
+            : { errors: [{ detail: next.detail }] },
+      };
+    });
+
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const config = { get: jest.fn().mockReturnValue('test-key') } as unknown as ConfigService;
+    return { service: new TelnyxCallControlService(config), bodies, fetchMock };
+  }
+
+  const TO = 'sip:gencred-1@sip.telnyx.com';
+  const FROM = '+13135403422';
+
+  it('retries once when the dialled identity is not resolvable yet (D11)', async () => {
+    jest.useFakeTimers();
+    const { service, fetchMock } = dialHarness([
+      {
+        status: 403,
+        detail: 'Destination Number is invalid D11. The destination number is invalid.',
+      },
+      { status: 200, legId: 'v3:leg-1' },
+    ]);
+
+    const pending = service.dialSipEndpoint('app-1', TO, FROM);
+    await jest.advanceTimersByTimeAsync(DIAL_RETRY_DELAY_MS + 10);
+
+    await expect(pending).resolves.toBe('v3:leg-1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a refusal that is not about the destination', async () => {
+    jest.useFakeTimers();
+    const { service, fetchMock } = dialHarness([
+      { status: 403, detail: 'Caller Origination Number is Invalid D35' },
+    ]);
+
+    const pending = service.dialSipEndpoint('app-1', TO, FROM);
+    await jest.advanceTimersByTimeAsync(0);
+
+    await expect(pending).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up after the single retry instead of looping', async () => {
+    jest.useFakeTimers();
+    const { service, fetchMock } = dialHarness([
+      { status: 403, detail: 'Destination Number is invalid D11' },
+      { status: 403, detail: 'Destination Number is invalid D11' },
+    ]);
+
+    const pending = service.dialSipEndpoint('app-1', TO, FROM);
+    await jest.advanceTimersByTimeAsync(DIAL_RETRY_DELAY_MS * 4);
+
+    await expect(pending).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

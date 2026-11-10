@@ -137,7 +137,12 @@ export class TelephonyWebhookController {
               );
 
           if (listDecision.verdict === 'BLOCK') {
-            await this.callControl.rejectCall(event.callControlId, 'CALL_REJECTED');
+            // Spec 015 RF-15: the refusal is a called-party answer, not a routing
+            // failure. `CALL_REJECTED` maps to SIP 403, which wholesale carriers
+            // treat as "this route failed" and re-present the call over the next
+            // one (nine legs observed for a single dial); `USER_BUSY` maps to 486,
+            // which is the same "busy" the caller already hears and ends the hunt.
+            await this.callControl.rejectCall(event.callControlId, 'USER_BUSY');
             await this.personalListFilter.record(ingested.call.call_id, listDecision);
             break;
           }
@@ -207,7 +212,9 @@ export class TelephonyWebhookController {
             );
 
             if (decision.blocked) {
-              await this.callControl.rejectCall(event.callControlId, 'CALL_REJECTED');
+              // Spec 007 RF-9: same refusal shape as the personal blacklist, for
+              // the same reason — a 403 invites a carrier to re-route the call.
+              await this.callControl.rejectCall(event.callControlId, 'USER_BUSY');
               await this.prefixFilter.record(ingested.call.call_id, decision);
               break;
             }
@@ -273,12 +280,25 @@ export class TelephonyWebhookController {
           break;
         }
         case 'call.speak.ended':
+          // Spec 021 (diagnostic): the carrier echoes the command's client_state
+          // on the event, and the events carry no per-utterance id, so this is the
+          // only field that can tell an interrupted prompt apart from the phrase
+          // that replaced it. Nothing branches on it yet: the first interrupted
+          // live call decides how the correlation is fixed.
+          //
+          // `id` distinguishes a retried delivery (same id) from two real events
+          // (different ids), which is the other half of that decision.
+          this.logger.log(
+            `call.speak.ended ${event.callControlId} id=${event.eventId ?? 'none'} at=${event.startedAt.toISOString()} state=${JSON.stringify(
+              event.clientState ?? null,
+            )} status=${event.speakStatus ?? 'unknown'}`,
+          );
           // Spec 019 RF-5: the mailbox greeting ended, so recording can start.
           if (await this.voicemail.handleSpeakEnded(event.callControlId)) {
             break;
           }
           // Spec 021 RF-6, RF-7: an injected phrase ended; resume or hand over.
-          if (await this.speech.handleSpeakEnded(event.callControlId)) {
+          if (await this.speech.handleSpeakEnded(event.callControlId, event.eventId)) {
             break;
           }
           // Spec 018: the assistant's prompt finished; open its answer window.

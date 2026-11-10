@@ -1,4 +1,4 @@
-# TODO  EKnown Problems, Gaps, and Pending Work
+# TODO: Known Problems, Gaps, and Pending Work
 
 Living list of everything that is **not** done, **not verified**, or knowingly
 imperfect. Newest entries first within each section.
@@ -8,6 +8,81 @@ Update this file in the same change that introduces or resolves an item.
 ---
 
 ## Verified since this file was created
+
+- **The notification carried a bare offer, and a late client could miss it entirely (2026-11-09).** A takeover
+  opened from the notification showed the three actions but no name result, no reason and no phrase controls: the
+  FCM projection dropped `nameMatch` and `callerIdentity`, the native receiver read only three strings, and the
+  screen gated the phrase panel on `nameMatch` (which the notification path never set). The offer now travels
+  whole — `buildFcmData` serialises both fields, `ScreeningCallReceiver` reads them plus `deadlineAt`,
+  `PendingIncomingOffer`/`IncomingCallNotification` carry them in the intent, and `TelecomCallModule` returns
+  them so `AppNavigator` adopts a complete payload. The phrase panel is gated only on "not a direct ring", because
+  every real offer exists after the name stage and Spec 021 RF-22 is enforced by the speech endpoint. A new
+  `GET /calls/screening/active` replays the open offer plus its transcript to any client that connects late or
+  returns to the foreground, and the app reads it on mount and on resume. Gates green (shared 133, API 731,
+  e2e 143, mobile 536). **Still unverified:** the notification path and the replay on a physical device — both
+  need the next APK build.
+
+- **A direct-ring dial could race the device's registration (2026-11-09).** A whitelisted call was refused by
+  Telnyx with `403 - Destination Number is invalid D11`, one second after the app had minted a fresh
+  credential (token log `issued_at 17:12:16.904`, dial `17:12:17`), so the caller went to the mailbox. The
+  fixed `DIRECT_RING_REGISTER_DELAY_MS` (1.5 s) assumes a warm app: a cold start spends that window fetching
+  the token and opening the socket, and Telnyx resolves the SIP identity at dial time. The dial now retries
+  once after 900 ms, but only for a D11 refusal — auth and transport failures stay final. In the same pass,
+  `latestSipUsername` now ignores expired credentials (`expires_at > now`) instead of dialling a dead one, and
+  `TelnyxSession.connected` now means "the socket is live" rather than "a client object exists": the SDK does
+  not reconnect after `telnyx.client.error` (`Software caused connection abort`, which the app had logged), so
+  the old check left the session looking registered for the rest of the process. A dead socket now rebuilds the
+  registration on the next `connect()`, and one lost mid-call is reported as a network drop. Gates green (API
+  725, e2e 143, mobile 533). **Still unverified:** a cold-start whitelist call on a device, and whether the retry
+  is enough for the slowest cold start.
+
+- **Incoming calls ring and vibrate (2026-11-08).** Two independent defects kept every offer
+  silent: the foreground path returned before presenting anything (no notification, so no sound
+  at all), and the background path depended on a notification channel whose sound Android freezes
+  at creation — a channel created by an earlier build, or muted by the user, stayed silent forever.
+  A channel sound is also a one-shot, not a ring. The ring is now owned by the app
+  (`CallRinger`): a looping ringtone plus a repeating vibration, started from the presenter before
+  the foreground branch, stopped on answer, reject, teardown and every coordinator dismissal, with
+  a 30 s cap. It follows the ringer mode ("vibrate when ringing", silent mode) and Do Not Disturb.
+  The channel moved to `incoming_screened_calls_v2` (legacy channel deleted) and is silent on
+  purpose, and `android.permission.VIBRATE` is now declared. Gates green (mobile 528). **Still
+  unverified:** every one of these paths needs a device build (`expo prebuild` + dev client) —
+  foreground ring, background ring, locked screen, silent mode, DND, and the stop on answer,
+  decline and deadline.
+
+- **Whitelisted call answered and then dropped, and a voicemail that never existed (2026-11-06).** The
+  backend log showed a direct-ring call concluded `USER_ANSWERED` one second after the tap, no
+  `call.answered` on the dialled leg, and 30 s later a mailbox handoff with `speak`/`record_start` both
+  422. The device logcat showed the cause: the app built a **second** `TelnyxRTC` client when the user
+  answered, which reattached the stored session, and the gateway answered the ringing leg with
+  `bye ... cause DESTINATION_OUT_OF_ORDER, sipCode 502` — the invitation was destroyed before the answer
+  could reach it. Fixed: one live-call manager per session, shared by the FCM pre-warm and the answer
+  (`AppNavigator`), call-scoped end-of-call notifications, and the dialled leg no longer filtered out by
+  `direction` (Telnyx reports it as `display_direction: 'outbound'`). Server side: the bridge's answer
+  wait is settled when the dialled leg ends, the caller is no longer hung up with a leg that never
+  answered, the mailbox is skipped for a caller who is already gone, no voicemail row or push is created
+  when the carrier refused the recording, the consent tap no longer marks the call answered, and a call
+  can no longer be projected as ending before it started. Gates green (API 721, e2e 143, mobile 524).
+  **Still unverified live:** a whitelisted call taken end to end after the fix.
+
+- **A blocked call was presented to Telnyx nine times for one dial (2026-11-06).** The portal showed nine
+  `call.initiated` deliveries, nine distinct SIP `Call-ID`s, from four different Peerless Network
+  interconnects, for a single attempt — the refusal was `CALL_REJECTED` (SIP 403), which a wholesale
+  carrier reads as a route failure and hunts around. The refusal on the blacklist and prefix paths is now
+  `USER_BUSY` (486), the same "busy" the caller already heard. Unbilled on the Telnyx side; the history
+  correctly recorded nine real legs. **Still unverified:** whether 486 ends the retry ladder, and what the
+  originating carrier bills for the re-routed attempts.
+
+- **Screening interaction corrected (2026-11-04).** The interrupted reason question is no longer
+  repeated; a phrase is refused during the name stage and held until the caller replies, or 10 s of
+  caller silence. The decision window restarts on each phrase and on every accepted caller fragment
+  once the assistant has been used, capped at three minutes from the offer; an answered call carries
+  no deadline. The name stage finalises 0.8 s after the transcript matches the profile, and the reason
+  question is spoken before the offer is provisioned, removing the ~6 s gap between the caller's name
+  and the question. The cancelled question's own `call.speak.ended` is told apart from the phrase's by
+  count and event id, because Telnyx stamps both with the latest `client_state`. Gates green
+  (shared 133, API 712, e2e 143, mobile 509). **Still unverified live:** the new windows, gates and
+  latency, and a real `real`/`fake` deepfake verdict.
 
 - **Offer window, mailbox handoff and recording download corrected (2026-11-02).** The decision window is now
   20 seconds and is restarted when the assistant's reason prompt ends and when the first reason fragment
@@ -165,48 +240,47 @@ Update this file in the same change that introduces or resolves an item.
 
 ---
 
-## Blocked  Eneeds credentials or hardware
+## Blocked: needs credentials or hardware
 
-These cannot be closed from this machine. Each one hides real risk.
+What remains here needs hardware, a live carrier verdict, or a device.
 
-### Telnyx live integration (highest value)
+### Telnyx live integration
 
-Every telephony assumption in Specs 004 E08 was verified against Telnyx's
-*documentation*, never against Telnyx itself. If any assumption is wrong, the
-failure surfaces in production rather than in CI.
+Verified on real calls (2026-11-04): signed webhooks pass the guard, `answer`, `speak`, `playback_start`,
+`bridge`, `hangup` and `reject` are accepted, a real inbound call produces a `Call` row in RDS, and the
+ringback tone is audible to the caller.
 
-- [ ] **A real Telnyx-signed webhook passes `TelnyxWebhookGuard`.** The Ed25519
-      scheme, the `{timestamp}|{rawBody}` payload, and the raw 32-byte base64
-      public key were all read from docs. Never exercised against a request
-      Telnyx actually signed.
-- [ ] **`answer`, `streaming_start`, `playback_start`, `bridge`, `hangup`,
-      `reject` are accepted**, and the JSON bodies this repo sends are correct.
-      `bridge` in particular (RF-3) is the least-verified call we make.
-- [ ] **Media streaming delivers the audio format assumed by the DSP.** The VAD,
-      tone detector, and acoustic extractor were tuned against synthesized PCM,
-      never against real carrier audio.
-- [ ] **A real inbound call produces a real `Call` row** end to end.
-- [ ] Ringback tone plays audibly to a real caller (RF-2).
-- [ ] **Needed:** `TELNYX_API_KEY`, `TELNYX_CONNECTION_ID`, an application ID, and
-      a test number that accepts inbound calls.
+- [ ] **A cold-start whitelist call has not been re-tested.** After the next mobile build (a release APK is the
+      honest test — Metro reloads are what produced the socket abort), call the whitelisted number with the app
+      definitely not running and confirm the device rings instead of the caller going to voicemail. Watch for a
+      second `dial` line in the API log: it means the retry fired.
+- [ ] **The call ring has not been heard on a device.** After the next build, walk the matrix from      Spec 014 RF-19: app in the foreground, app backgrounded, device locked, silent mode, Do Not
+      Disturb, then answer / decline / deadline and confirm the ring stops each time. One more
+      scenario: with the in-app offer ringing, press Home — the notification must appear once, its
+      Answer must connect, its Decline must reject without opening the app, and both the ring and
+      the notification must disappear at the deadline.
+- [ ] **The 486 refusal against a re-routing carrier is unverified.** Dial a blacklisted number once
+      after the deploy and count the `call.initiated` deliveries for that minute in
+      `Debugging → Webhook Deliveries`: one delivery means the ladder stopped, nine means Peerless
+      re-routes on 486 too and the caller needs to hear an announcement instead of a refusal.
+- [ ] **Carrier deepfake detection is unverified live.** The answer command carries the
+      `deepfake_detection` object with a 45 s `timeout` and 60 s `rtp_timeout`, and the result webhooks
+      are parsed, stored and applied. Only a `silence_timeout` has arrived; no `real` or `fake` verdict
+      has been observed. If the parameter is rejected the answer is retried without it, which is a
+      silent regression to "no detection" that only a log line records.
+- [ ] **Voicemail audio download has not been walked on a handset.** The provider reference and the
+      late-recording backfill are stored, but the device download, the `downloaded` confirmation and
+      the cloud-copy deletion have not been exercised end to end.
 
 ### Android device or emulator
 
-Three capabilities are implemented as seams with faithful fakes. The logic is
-tested; the native behaviour is not.
+What remains is native behaviour that only a real device can prove.
 
-- [ ] **The answer path is backend-dialled now  Eonly the live Telnyx path is
-      unverified (rewritten 2026-10-20, Spec 014).** The device no longer places
-      its own leg. `POST /calls/:id/answer` is consent only; the backend
-      recovers the user's WebRTC credential from `telephonyTokenLog`, dials
-      `sip:<gencred>@sip.telnyx.com` through the Call Control application
-      (`TELNYX_CALL_CONTROL_APP_ID`), and bridges once the dialled leg's
-      `call.answered` webhook arrives (`DeviceSipBridgeService`). On the device,
-      `TelnyxVoiceSession` registers, answers the genuine inbound invite that
-      arrives as the dial, and reports connected when its `telnyx_call_control_id`
-      is assigned; `beginOffer` pre-warms the registration to close the
-      dial-before-register race. What remains live-unverified: invite delivery to
-      a registered device and the two-way audio after the bridge.
+- [x] **Backend-dialled answer verified on a real call (2026-11-04).** `POST /calls/:id/answer` is
+      consent only; the backend dials the device's WebRTC identity and bridges on the dialled leg's
+      `call.answered`. A live call was answered, bridged and concluded `USER_ANSWERED`.
+- [ ] **Two-way audio quality.** One caller reported choppy audio mid-call. Not reproduced
+      deliberately; network, device and the bridge are all candidates.
 - [ ] **FCM background wake (Task 3, RF-1).** The JS is done
       (`@react-native-firebase/messaging` installed, background handler registered,
       device token registered), and the native self-managed `ConnectionService`
@@ -248,43 +322,31 @@ tested; the native behaviour is not.
       **speaker-route** switch (Spec 008 RF-9/RF-10). Also unverified: mute genuinely
       stopping outbound audio while inbound continues (RF-8, RF-16)  Easserted
       against a fake track, never heard.
-- [ ] `expo prebuild` has not been run since `app.json` gained the
-      `@react-native-firebase/app` plugin, `android.googleServicesFile`, the
-      `expo-notifications` plugin, and the four Android permissions. A prebuild is
-      required before the FCM native path can be tested.
+- [x] **`expo prebuild` runs and the app builds.** `android/` is generated from `app.json`, the
+      development client builds, and the Gradle heap comes from `plugins/with-gradle-jvmargs.js`.
+      The FCM native path still needs a device test.
 
 ### CI
 
-- [ ] **No workflow has ever run on GitHub.** `api.yml` and `mobile.yml` are
-      validated statically by `actionlint` and by running every command locally,
-      but never executed on a runner.
-- [ ] `gh` is not installed here, so run results cannot be inspected directly.
-
----
-
-## Known quality limits (not bugs, but honest ceilings)
-
-- [ ] **The energy VAD (Spec 005) fails on loud music.** It filters low-level line
-      hiss  Ethe spec's stated background-noise case  Ebut classifies music as
-      speech. A spectral or neural detector is the fix. Measured against Silero:
-      the neural model detects real speech and **ignores** this project's
-      synthetic `speechFrame()`, so adopting one requires replacing the fixtures.
-- [ ] **The robocall classifier (Spec 006) is calibrated against synthetic
-      signals**, whose degeneracy is known by construction. Real marketing audio
-      has some intonation and will score *lower* than the synthetic case, so the
-      0.80 threshold sits deliberately close to the boundary. Real calibration
-      needs labelled audio this repository does not have.
-- [ ] **The audio fixture is a synthesized voice.** `speech-zira-16k.wav` is
-      SAPI output; Silero registers only ~5 % of it as speech. A human recording
-      would be a materially stronger fixture.
-- [ ] **Robocall accuracy, ringtone fidelity, and audio distortion** need human
-      judgement. No amount of automation settles them.
+- [x] **Both workflows run on GitHub.** `api.yml` and `mobile.yml` execute on every push that touches
+      their paths; the API pipeline builds the image, pushes to ECR and deploys over SSM.
+- [ ] `gh` is installed but not authenticated on this machine, so runs are inspected in the browser.
 
 ---
 
 ## Design decisions taken without explicit sign-off
 
 Each is documented in the relevant `tasks.md` and was reversible at the time.
+
+- [x] **The assistant does not repeat an interrupted question (2026-11-04).** Spec 021 RF-6 was
+      revised: the caller keeps the floor, and the reason window opens when the phrase supersedes
+      the question.
+- [x] **The name stage is mandatory (2026-11-04).** A phrase is refused while the name question is
+      asked or answered; Decline and Voicemail stay available.
+- [x] **A reply gate with a silence escape (2026-11-04).** After a phrase the user waits for the
+      caller, or 10 s of silence, before sending another.
+- [x] **The decision window follows the exchange, capped at three minutes (2026-11-04).** Every
+      phrase and accepted caller fragment restarts it; an answered call has no deadline.
 
 - [ ] **Spec 008's bridge was originally wrong and has been corrected.** It
       resolved a `WEBRTC_CONNECTION_ID` setting and dialled

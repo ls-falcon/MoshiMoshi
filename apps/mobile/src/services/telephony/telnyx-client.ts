@@ -56,6 +56,11 @@ export interface TelnyxRtcClient {
   on(event: string, handler: (...args: unknown[]) => void): void;
   connect(): void | Promise<void>;
   disconnect(): void | Promise<void>;
+  /**
+   * The SDK's own socket state: `connection !== null && connection.isConnected`.
+   * Optional so a test double without it still counts as connected.
+   */
+  readonly connected?: boolean;
   getActiveCalls?(): TelnyxCall[];
   readonly calls?: Record<string, TelnyxCall> | Map<string, TelnyxCall>;
 }
@@ -115,8 +120,20 @@ export class TelnyxSession {
     this.now = dependencies.now ?? Date.now;
   }
 
+  /**
+   * True only while the client holds a live socket.
+   *
+   * It used to mean "a client object exists", which stayed true after a socket
+   * error — and the SDK never reconnects on its own, so the session looked
+   * registered for the rest of the process while every dial was refused as an
+   * unknown destination.
+   */
   get connected(): boolean {
-    return this.client !== null;
+    const client = this.client;
+    if (client === null) {
+      return false;
+    }
+    return client.connected ?? true;
   }
 
   /**
@@ -145,15 +162,22 @@ export class TelnyxSession {
   }
 
   /**
-   * Fetches (or reuses) a credential and establishes the registration. Calling
-   * it again while already connected is a no-op, so an in-progress call is
-   * never re-signalled (RF-9).
+   * Fetches (or reuses) a credential and establishes the registration. Calling it
+   * again on a live socket is a no-op, so an in-progress call is never re-signalled
+   * (RF-9); calling it after the socket died rebuilds the registration, because the
+   * SDK does not do that on its own.
    */
   async connect(accessToken: string): Promise<void> {
-    if (this.client) {
-      // Idempotent under the RF-9 reusable-registration contract: a second
-      // connect while a leg is settling must never re-open the WebSocket.
-      return;
+    if (this.client !== null) {
+      if (this.connected) {
+        // Idempotent under the RF-9 reusable-registration contract: a second
+        // connect while a leg is settling must never re-open the WebSocket.
+        return;
+      }
+      // The socket is gone. Release the dead client first: the SDK's `connect()`
+      // refuses to build a second connection, and two parallel sessions are what
+      // makes the gateway punt both.
+      await this.disconnect();
     }
 
     const grant = await this.obtainGrant(accessToken);
@@ -173,6 +197,16 @@ export class TelnyxSession {
       this.emit({ type: 'callUpdate', call: { id: callId, state: 'ended' } });
     });
     client.on('telnyx.error', (error) => this.emit(error));
+    // The SDK reports a dead socket and then waits for the consumer to act; it
+    // never reconnects by itself. Relay it so a live call ends cleanly, and so the
+    // next `connect()` knows to rebuild the registration.
+    client.on('telnyx.client.error', () => {
+      if (this.client !== client) {
+        // A deliberate disconnect; the error is the close we asked for.
+        return;
+      }
+      this.emit({ type: 'clientError' });
+    });
 
     this.client = client;
     await client.connect();

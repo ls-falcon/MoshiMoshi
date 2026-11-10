@@ -333,6 +333,16 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
       expect(voice.disconnect).toHaveBeenCalledTimes(1);
     });
+
+    it('releases the registration on sign-out even with no call (Spec 014)', async () => {
+      const { manager, voice } = harness();
+
+      await manager.release();
+
+      expect(voice.disconnect).toHaveBeenCalledTimes(1);
+      expect(manager.call).toBeNull();
+      expect(manager.lastEndReason).toBeNull();
+    });
   });
 
   describe('remote and network termination (RF-13, RF-14)', () => {

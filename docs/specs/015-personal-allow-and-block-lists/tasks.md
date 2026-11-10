@@ -176,16 +176,17 @@ outcome.
 - **Covers**: RF-8, RF-9, RF-10
 - **Scope**: Add `expo-contacts` through a config plugin (native module, prebuild),
   request permission, and present the contacts absent from both lists with
-  multi-select. Confirmed contacts are written to `LOCAL_WHITELIST` by Task 2's
-  repository. Nothing about the agenda or the selection leaves the device.
+  multi-select. Confirmed contacts are written to the list currently shown, whitelist
+  or blacklist, by Task 2's repository. Nothing about the agenda or the selection
+  leaves the device.
 - **Estimated Time**: 3 h
 - **Done when**: Importing adds only confirmed, absent contacts; cancelling adds
   nothing; a permission denial leaves the lists untouched; a network trace shows no
   contact payload.
 - **Implementation note - the agenda is a copy source only**: deleting a contact
-  afterwards leaves the whitelist entry intact (spec Edge Cases), so the import must
+  afterwards leaves the imported entry intact (spec Edge Cases), so the import must
   never hold a live reference to the agenda.
-- **Implementation**: Added `expo-contacts` dependency and plugin/`READ_CONTACTS` permission in `app.json`; added contact import modal to `BlacklistWhitelistScreen` (request permission, filter contacts absent from both lists, normalize with `parseListNumber`, deduplicate, multi-select, write to `LOCAL_WHITELIST` via store; permission denial leaves lists untouched). Jest mocked in setup. All gates pass.
+- **Implementation**: Added `expo-contacts` dependency and plugin/`READ_CONTACTS` permission in `app.json`; added contact import modal to `BlacklistWhitelistScreen` (request permission, filter contacts absent from both lists, normalize with `parseListNumber`, deduplicate, multi-select, write to the selected list via store; permission denial leaves lists untouched). Jest mocked in setup. All gates pass. The import target was the whitelist until 2026-11-06; RF-8 now follows the visible list.
 
 ### Task 6: Tests
 - **Status**: ✅ Complete
