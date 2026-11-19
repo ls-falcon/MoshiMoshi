@@ -368,9 +368,82 @@ export class TelnyxCallControlService {
     );
   }
 
-  /** Spec 019 RF-10: delete the provider copy after the device confirms the download. */
-  async deleteRecording(recordingId: string): Promise<boolean> {
+  /**
+   * Spec 019 RF-28: a fresh provider URL for an existing recording.
+   *
+   * The URL stored at `call.recording.saved` is a temporary provider link. The
+   * recording itself survives, so a device that downloads later asks for a new
+   * link by `recording_id` instead of failing on the expired one. A missing
+   * recording (404) is not an error: the cloud copy is genuinely gone.
+   */
+  async getRecordingUrl(recordingId: string): Promise<string | null> {
     if (!recordingId) {
+      return null;
+    }
+
+    try {
+      const response = await fetch(
+        `https://api.telnyx.com/v2/recordings/${encodeURIComponent(recordingId)}`,
+        {
+          headers: { Authorization: `Bearer ${this.apiKey}` },
+        },
+      );
+      if (!response.ok) {
+        if (response.status === 404) {
+          this.logger.debug(`Telnyx recording ${recordingId} is no longer available.`);
+        } else {
+          const detail = await this.readProviderDetail(response);
+          this.logger.warn(
+            `Telnyx recording ${recordingId} lookup failed: HTTP ${response.status}${
+              detail ? ` - ${detail}` : ''
+            }`,
+          );
+        }
+        return null;
+      }
+
+      const body = (await response.json()) as {
+        data?: {
+          public_recording_urls?: unknown;
+          download_urls?: unknown;
+        };
+      };
+
+      // `public_recording_urls` is the HTTP copy; `download_urls` is the other
+      // signed form. Both are temporary, and both are refreshed by this lookup.
+      return (
+        this.pickRecordingPlaybackUrl(body.data?.public_recording_urls) ??
+        this.pickRecordingPlaybackUrl(body.data?.download_urls)
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Telnyx recording ${recordingId} lookup failed: ${(error as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  private pickRecordingPlaybackUrl(raw: unknown): string | null {
+    if (typeof raw === 'string') {
+      return raw.startsWith('http://') || raw.startsWith('https://') ? raw : null;
+    }
+    if (raw && typeof raw === 'object') {
+      const urls = raw as Record<string, unknown>;
+      const candidates = [urls.mp3, urls.wav, ...Object.values(urls)];
+      for (const candidate of candidates) {
+        if (
+          typeof candidate === 'string' &&
+          (candidate.startsWith('http://') || candidate.startsWith('https://'))
+        ) {
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Spec 019 RF-10: delete the provider copy after the device confirms the download. */
+  async deleteRecording(recordingId: string): Promise<boolean> {    if (!recordingId) {
       return false;
     }
     try {

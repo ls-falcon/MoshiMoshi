@@ -40,6 +40,7 @@ The mobile application establishes bidirectional WebRTC/SIP audio sessions with 
 
 - **Token expires during an active WebRTC call**: Because Telnyx validates the ephemeral token during initial session handshake/signaling, calls established prior to token expiration remain active until caller or callee hangs up under RF-9.
 - **Client reconnects after network drop**: If the original ephemeral token has not exceeded 1 hour, the client reuses it to reconnect; if expired, the client requests a new ephemeral token under RF-1.
+- **App left open past the credential lifetime**: the socket outlives the one-hour credential, so before presenting an offer the client checks the expiry and re-registers with a fresh credential when it is within five minutes of lapsing. Reusing the stale one left the backend with nothing it could dial, and the whitelisted call fell through to the mailbox.
 - **Burst of token requests on incoming calls**: The rolling limit of 10 requests per 5 minutes prevents runaway loops from hammering Telnyx while providing sufficient headroom for legitimate re-connections.
 - **Provider API outage**: If Telnyx token endpoint is unreachable, the system fails closed under RF-7, returning an error to the client without exposing internal stack traces.
 

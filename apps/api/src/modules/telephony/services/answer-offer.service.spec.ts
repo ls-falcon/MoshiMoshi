@@ -2,6 +2,7 @@ import type { ScreeningHandoff } from './answer-offer.service';
 import { AnswerOfferRegistry } from './answer-offer.registry';
 import {
   AnswerOfferService,
+  CONNECT_WAIT_TEXT,
   MISSED_CALL_STATUS,
 } from './answer-offer.service';
 
@@ -184,6 +185,24 @@ describe('AnswerOfferService (Spec 009)', () => {
       );
       expect(h.activeCall.markAnswered).toHaveBeenCalledWith(CALL_ID);
       expect(h.registry.get(CALL_ID)?.state).toBe('answered');
+      expect(h.callControl.speak).toHaveBeenCalledWith(CALL_ID, CONNECT_WAIT_TEXT, {
+        stopCurrent: true,
+        clientState: { k: 'wait' },
+      });
+      expect(h.callControl.speak.mock.invocationCallOrder[0]).toBeLessThan(
+        h.deviceSipBridge.bridgeCallerToUserDevice.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('still answers when the wait phrase cannot be synthesized (RF-31)', async () => {
+      const h = harness();
+      h.callControl.speak.mockRejectedValue(new Error('tts unavailable'));
+      await h.service.beginScreening(handoff());
+
+      const result = await h.service.answer(CALL_ID, USER);
+
+      expect(result.outcome).toBe('answered');
+      expect(h.deviceSipBridge.bridgeCallerToUserDevice).toHaveBeenCalledWith(CALL_ID, USER);
     });
 
     it('performs the answer only once for a repeated action (RF-11)', async () => {
@@ -222,6 +241,7 @@ describe('AnswerOfferService (Spec 009)', () => {
 
       expect(result.outcome).toBe('declined');
       expect(h.comfortAudio.stopRingback).toHaveBeenCalledWith(CALL_ID);
+      expect(h.callControl.speak).not.toHaveBeenCalled();
       expect(h.callControl.hangupCall).toHaveBeenCalledTimes(1);
       expect(h.registry.get(CALL_ID)?.state).toBe('declined');
       expect(h.prisma.call.update).toHaveBeenCalledWith(
@@ -250,6 +270,7 @@ describe('AnswerOfferService (Spec 009)', () => {
 
       expect(result.outcome).toBe('voicemail');
       expect(h.callControl.hangupCall).not.toHaveBeenCalled();
+      expect(h.callControl.speak).not.toHaveBeenCalled();
       expect(h.voicemail.start).toHaveBeenCalledWith(CALL_ID, USER, 1);
       expect(h.prisma.call.update).toHaveBeenCalledWith(
         expect.objectContaining({

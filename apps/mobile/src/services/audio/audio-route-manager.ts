@@ -28,14 +28,16 @@ export class AudioRouteManager {
    *
    * A native failure must not throw: audio focus can legitimately be denied while
    * another app holds it, and the call is still live. The route is left
-   * unchanged so the UI does not claim a switch that did not happen.
+   * unchanged and the caller receives false, so the UI does not claim a switch
+   * that did not happen.
    */
-  async setSpeakerEnabled(enabled: boolean): Promise<void> {
+  async setSpeakerEnabled(enabled: boolean): Promise<boolean> {
     try {
       await this.port.setSpeakerEnabled(enabled);
       this.current = enabled ? 'speaker' : 'earpiece';
+      return true;
     } catch {
-      // Deliberately ignored; the previous route stands.
+      return false;
     }
   }
 

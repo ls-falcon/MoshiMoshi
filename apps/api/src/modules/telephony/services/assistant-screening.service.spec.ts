@@ -53,7 +53,10 @@ function harness(profileName = 'Ana Torres') {
     get: jest.fn().mockReturnValue(undefined),
   };
   const profiles = { getProfile: jest.fn().mockResolvedValue('AVAILABLE') };
-  const voicemail = { start: jest.fn().mockResolvedValue(undefined) };
+  const voicemail = {
+    start: jest.fn().mockResolvedValue(undefined),
+    setTranscriptionActive: jest.fn(),
+  };
 
   const service = new AssistantScreeningService(
     prisma as unknown as PrismaService,
@@ -98,14 +101,15 @@ describe('AssistantScreeningService (Spec 018)', () => {
   });
 
   it('starts transcription and speaks the name greeting', async () => {
-    const { service, callControl } = harness();
+    const { service, callControl, voicemail } = harness();
 
     await service.start(CALL_ID, USER_ID, 3);
 
     expect(callControl.startTranscription).toHaveBeenCalledWith(CALL_ID);
+    expect(voicemail.setTranscriptionActive).toHaveBeenCalledWith(CALL_ID, true);
     expect(callControl.speak).toHaveBeenCalledWith(
       CALL_ID,
-      expect.stringContaining('a quién quieres contactar'),
+      expect.stringContaining('nombre y apellido'),
       expect.objectContaining({
         clientState: expect.objectContaining({ k: 'prompt', s: 'name' }),
       }),
@@ -311,7 +315,7 @@ describe('AssistantScreeningService (Spec 018)', () => {
   });
 
   it('falls through to the offer when STT cannot start, never hangs up (Spec 005 RF-9)', async () => {
-    const { service, callControl, answerOffer } = harness();
+    const { service, callControl, answerOffer, voicemail } = harness();
     callControl.startTranscription.mockResolvedValue(false);
 
     await service.start(CALL_ID, USER_ID, 3);
@@ -321,6 +325,7 @@ describe('AssistantScreeningService (Spec 018)', () => {
     expect(answerOffer.beginScreening).toHaveBeenCalledWith(
       expect.objectContaining({ nameMatch: 'UNKNOWN' }),
     );
+    expect(voicemail.setTranscriptionActive).toHaveBeenCalledWith(CALL_ID, false);
     expect(callControl.hangupCall).not.toHaveBeenCalled();
   });
 

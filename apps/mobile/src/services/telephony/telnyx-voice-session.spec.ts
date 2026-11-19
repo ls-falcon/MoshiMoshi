@@ -321,6 +321,13 @@ describe('TelnyxVoiceSession (Spec 014 Task 3, backend-dialled device leg)', () 
     expect(voice.getState().connectionState).toBe('disconnected');
   });
 
+  it('reports a refused microphone change when no call is adopted', async () => {
+    const { voice } = harness();
+
+    await expect(voice.setLocalAudioEnabled(false)).resolves.toBe(false);
+    expect(voice.getState().localTracksEnabled).toBe(true);
+  });
+
   it('routes a peer hangup to the caller-ended handler (RF-9)', async () => {
     const { voice, client } = harness();
     client.invite = new InboundInviteStub();

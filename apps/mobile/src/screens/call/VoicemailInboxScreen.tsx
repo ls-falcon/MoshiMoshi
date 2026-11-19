@@ -15,6 +15,7 @@ import {
   markVoicemailRead,
 } from '../../api/voicemails';
 import { Text } from '../../components/AppText';
+import { downloadPendingVoicemails } from '../../services/voicemails/voicemail-downloads';
 import { formatRelativeCallTime } from './formatCallTime';
 
 export interface VoicemailInboxScreenProps {
@@ -49,6 +50,24 @@ export function VoicemailInboxScreen({
         setItems(result);
         setError(null);
         setLoading(false);
+
+        // Spec 019 RF-13: the audio is pulled in the background instead of
+        // waiting for the user to tap the row. A failed sweep leaves every row
+        // pending, so the retry action still works.
+        void downloadPendingVoicemails(accessToken)
+          .then((downloadedIds) => {
+            if (!active || downloadedIds.length === 0) {
+              return;
+            }
+            setItems((current) =>
+              current.map((entry) =>
+                downloadedIds.includes(entry.voicemailId)
+                  ? { ...entry, status: 'AVAILABLE' }
+                  : entry,
+              ),
+            );
+          })
+          .catch(() => undefined);
       })
       .catch((failure: unknown) => {
         if (!active) return;

@@ -13,9 +13,11 @@ import {
   type RemoteMessageLike,
   type TakeoverScreenLauncher,
 } from '../../modules/telecom/call-intent';
-import { isDirectRingPushPayload } from '@moshimoshi/shared';
+import { isDirectRingPushPayload, isVoicemailPushPayload } from '@moshimoshi/shared';
 import type { DirectRingBackgroundDeps } from '../telephony/background-direct-ring';
 import { runBackgroundDirectRing } from '../telephony/background-direct-ring';
+import { loadSession } from '../../auth/session';
+import { downloadPendingVoicemails } from '../voicemails/voicemail-downloads';
 import type { FcmMessagingPort } from './device-token.service';
 
 /**
@@ -90,6 +92,18 @@ export function registerBackgroundTakeoverHandler(
   const handle = createTakeoverIntentHandler(launcher);
   setBackgroundMessageHandler(messaging, async (message) => {
     const data = (message as RemoteMessageLike)?.data ?? {};
+
+    // Spec 019 RF-13: the native receiver has already drawn the voicemail
+    // notification. This headless pass downloads the audio while it is fresh;
+    // if the process cannot run the transfer, the row stays pending and the
+    // next foreground sweep retries it.
+    if (isVoicemailPushPayload(data)) {
+      const session = await loadSession().catch(() => null);
+      if (session !== null) {
+        await downloadPendingVoicemails(session.accessToken).catch(() => undefined);
+      }
+      return;
+    }
 
     // Spec 017 RF-2: a direct-ring call has no realtime frame, so the background
     // push is the only wake-up. The native receiver has already drawn the call

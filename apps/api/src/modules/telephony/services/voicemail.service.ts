@@ -33,6 +33,14 @@ export interface VoicemailPushPort {
 
 export const VOICEMAIL_PUSH_PORT = Symbol('VOICEMAIL_PUSH_PORT');
 
+function appendTranscript(current: string, fragment: string): string {
+  const transcript = current.trim();
+  if (transcript.endsWith(fragment)) {
+    return transcript;
+  }
+  return `${transcript} ${fragment}`.trim();
+}
+
 interface MailboxSession {
   userId: number;
   callId: number;
@@ -40,6 +48,8 @@ interface MailboxSession {
   recordingId: string | null;
   recordingUrl: string | null;
   durationSeconds: number;
+  voicemailId: number | null;
+  persistence: Promise<void>;
   startedAtMs: number;
   timer: NodeJS.Timeout | null;
   /** Spec 019 RF-5: recording waits for the spoken greeting to end. */
@@ -61,6 +71,8 @@ interface MailboxSession {
 export class VoicemailService {
   private readonly logger = new Logger(VoicemailService.name);
   private readonly sessions = new Map<string, MailboxSession>();
+  private readonly transcribingCalls = new Set<string>();
+  private readonly lateTranscriptWrites = new Map<string, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -76,6 +88,15 @@ export class VoicemailService {
 
   isActive(callControlId: string): boolean {
     return this.sessions.has(callControlId);
+  }
+
+  /** Records a transcription started by another stage of the same call. */
+  setTranscriptionActive(callControlId: string, active: boolean): void {
+    if (active) {
+      this.transcribingCalls.add(callControlId);
+    } else {
+      this.transcribingCalls.delete(callControlId);
+    }
   }
 
   async start(callControlId: string, userId: number, callId: number): Promise<void> {
@@ -95,6 +116,8 @@ export class VoicemailService {
       recordingId: null,
       recordingUrl: null,
       durationSeconds: 0,
+      voicemailId: null,
+      persistence: Promise.resolve(),
       startedAtMs: Date.now(),
       timer: null,
       greetingTimer: null,
@@ -130,7 +153,7 @@ export class VoicemailService {
   /** `call.speak.ended`: the greeting finished, so the mailbox starts recording. */
   async handleSpeakEnded(callControlId: string): Promise<boolean> {
     const session = this.sessions.get(callControlId);
-    if (!session || session.recordingStarted) {
+    if (!session || session.finishing || session.recordingStarted) {
       return false;
     }
     await this.beginRecording(callControlId);
@@ -139,7 +162,7 @@ export class VoicemailService {
 
   private async beginRecording(callControlId: string): Promise<void> {
     const session = this.sessions.get(callControlId);
-    if (!session || session.recordingStarted) {
+    if (!session || session.finishing || session.recordingStarted) {
       return;
     }
     session.recordingStarted = true;
@@ -151,7 +174,10 @@ export class VoicemailService {
 
     const recording = await this.callControl.startRecording(callControlId);
     session.recordingAccepted = recording;
-    await this.callControl.startTranscription(callControlId);
+    if (!this.transcribingCalls.has(callControlId)) {
+      const transcriptionStarted = await this.callControl.startTranscription(callControlId);
+      this.setTranscriptionActive(callControlId, transcriptionStarted);
+    }
 
     session.timer = setTimeout(() => {
       void this.finish(callControlId);
@@ -170,7 +196,56 @@ export class VoicemailService {
     if (session.transcript.endsWith(fragment)) {
       return;
     }
-    session.transcript = `${session.transcript} ${fragment}`.trim();
+    session.transcript = appendTranscript(session.transcript, fragment);
+    this.queueSessionPersistence(session);
+  }
+
+  /**
+   * Persists transcription webhooks that arrive after the mailbox session has
+   * been finalized. Telnyx may deliver the final fragments after `call.hangup`.
+   */
+  async handleLateTranscription(callControlId: string, text: string): Promise<void> {
+    const fragment = text.trim();
+    if (fragment.length === 0) {
+      return;
+    }
+
+    const previous = this.lateTranscriptWrites.get(callControlId) ?? Promise.resolve();
+    const write = previous
+      .catch(() => undefined)
+      .then(async () => {
+        const voicemail = await this.prisma.voicemail.findFirst({
+          where: { call: { telnyx_call_control_id: callControlId } },
+          select: { voicemail_id: true, transcript_text: true },
+        });
+        if (!voicemail) {
+          return;
+        }
+
+        const transcript = appendTranscript(voicemail.transcript_text, fragment);
+        if (transcript === voicemail.transcript_text.trim()) {
+          return;
+        }
+
+        await this.prisma.voicemail.update({
+          where: { voicemail_id: voicemail.voicemail_id },
+          data: { transcript_text: transcript },
+        });
+      })
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `Could not store a late voicemail transcript for ${callControlId}: ${(error as Error).message}`,
+        );
+      });
+
+    this.lateTranscriptWrites.set(callControlId, write);
+    try {
+      await write;
+    } finally {
+      if (this.lateTranscriptWrites.get(callControlId) === write) {
+        this.lateTranscriptWrites.delete(callControlId);
+      }
+    }
   }
 
   /**
@@ -201,11 +276,16 @@ export class VoicemailService {
   ): Promise<void> {
     const session = this.sessions.get(callControlId);
     if (session) {
-      session.recordingId = recordingId;
-      session.recordingUrl = recordingUrl;
+      if (recordingId !== null) {
+        session.recordingId = recordingId;
+      }
+      if (recordingUrl !== null) {
+        session.recordingUrl = recordingUrl;
+      }
       if (durationSeconds > 0) {
         session.durationSeconds = durationSeconds;
       }
+      this.queueSessionPersistence(session);
       return;
     }
 
@@ -240,7 +320,7 @@ export class VoicemailService {
         return;
       }
 
-      await this.prisma.voicemail.updateMany({
+      const result = await this.prisma.voicemail.updateMany({
         where: { call_id: call.call_id },
         data: {
           ...(recordingId !== null ? { recording_id: recordingId } : {}),
@@ -248,6 +328,12 @@ export class VoicemailService {
           ...(durationSeconds > 0 ? { duration_seconds: durationSeconds } : {}),
         },
       });
+      if (result.count === 0) {
+        this.logger.warn(
+          `Late recording for call ${call.call_id} arrived without a voicemail row.`,
+        );
+        return;
+      }
       this.logger.log(`Stored late recording reference for call ${call.call_id}.`);
     } catch (error) {
       this.logger.warn(
@@ -257,7 +343,11 @@ export class VoicemailService {
   }
 
   async handleHangup(callControlId: string): Promise<void> {
-    await this.finish(callControlId);
+    try {
+      await this.finish(callControlId);
+    } finally {
+      this.setTranscriptionActive(callControlId, false);
+    }
   }
 
   private async finish(callControlId: string): Promise<void> {
@@ -266,14 +356,18 @@ export class VoicemailService {
       return;
     }
     session.finishing = true;
-    this.sessions.delete(callControlId);
     if (session.timer) {
       clearTimeout(session.timer);
       session.timer = null;
     }
+    if (session.greetingTimer) {
+      clearTimeout(session.greetingTimer);
+      session.greetingTimer = null;
+    }
 
     await this.callControl.stopRecording(callControlId).catch(() => undefined);
     await this.callControl.stopTranscription(callControlId).catch(() => undefined);
+    this.setTranscriptionActive(callControlId, false);
 
     // Spec 019 RF-16: a mailbox that never recorded is not a message. When a
     // recording was attempted and the carrier refused it (observed: `speak` and
@@ -286,6 +380,7 @@ export class VoicemailService {
       this.logger.warn(
         `Mailbox for ${callControlId} ended before any recording was accepted; no message stored.`,
       );
+      this.sessions.delete(callControlId);
       await this.recordStoreFailure(session.callId);
       await this.callControl.hangupCall(callControlId).catch(() => undefined);
       return;
@@ -310,13 +405,16 @@ export class VoicemailService {
         update: {
           transcript_text: session.transcript,
           duration_seconds: duration,
-          recording_id: session.recordingId,
-          recording_url: session.recordingUrl,
+          ...(session.recordingId !== null ? { recording_id: session.recordingId } : {}),
+          ...(session.recordingUrl !== null ? { recording_url: session.recordingUrl } : {}),
         },
       });
 
+      session.voicemailId = voicemail.voicemail_id;
+      this.queueSessionPersistence(session);
+      await this.flushSessionPersistence(session);
       await this.recordVerdict(session.callId);
-      await this.notify(session.userId, voicemail.voicemail_id, voicemail.transcript_text, duration);
+      await this.notify(session.userId, voicemail.voicemail_id, session.transcript, duration);
     } catch (error) {
       this.logger.warn(
         `Voicemail store failed for call ${session.callId}: ${(error as Error).message}`,
@@ -324,12 +422,54 @@ export class VoicemailService {
       // Spec 017 RF-11: a message that could not be stored must not leave the
       // caller connected to a mailbox that will never answer.
       await this.recordStoreFailure(session.callId);
+    } finally {
+      await this.flushSessionPersistence(session);
+      this.sessions.delete(callControlId);
     }
 
     // Spec 019 RF-7: the mailbox ends at the caller's hangup or at the 120-second
     // cap. The cap stops the recording above, and this releases the leg; a
     // redelivered hangup is a no-op.
     await this.callControl.hangupCall(callControlId).catch(() => undefined);
+  }
+
+  private queueSessionPersistence(session: MailboxSession): void {
+    if (session.voicemailId === null) {
+      return;
+    }
+
+    const voicemailId = session.voicemailId;
+    session.persistence = session.persistence
+      .catch(() => undefined)
+      .then(async () => {
+        if (session.voicemailId !== voicemailId) {
+          return;
+        }
+        await this.prisma.voicemail.update({
+          where: { voicemail_id: voicemailId },
+          data: {
+            transcript_text: session.transcript,
+            ...(session.recordingId !== null ? { recording_id: session.recordingId } : {}),
+            ...(session.recordingUrl !== null ? { recording_url: session.recordingUrl } : {}),
+            ...(session.durationSeconds > 0 ? { duration_seconds: session.durationSeconds } : {}),
+          },
+        });
+      })
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `Could not update voicemail ${voicemailId}: ${(error as Error).message}`,
+        );
+      });
+  }
+
+  private async flushSessionPersistence(session: MailboxSession): Promise<void> {
+    while (true) {
+      const pending = session.persistence;
+      await pending;
+      if (pending === session.persistence) {
+        return;
+      }
+    }
   }
 
   /** Spec 017 RF-11: records the miss unless another stage already decided. */
@@ -454,6 +594,44 @@ export class VoicemailService {
     return this.prisma.voicemail.findFirst({
       where: { voicemail_id: voicemailId, call: { user_id: userId } },
     });
+  }
+
+  /**
+   * Spec 019 RF-28: the audio link handed to the owner.
+   *
+   * The stored provider URL expires after about an hour, so a message downloaded
+   * later would fail even though the recording still exists. When the
+   * `recording_id` is known, ask the provider for a fresh link and cache it; the
+   * stored URL remains the fallback if the refresh is unavailable.
+   */
+  async audioUrlFor(voicemailId: number, userId: number): Promise<string | null> {
+    const row = await this.getForUser(voicemailId, userId);
+    if (!row) {
+      return null;
+    }
+
+    if (row.recording_id) {
+      const fresh = await this.callControl.getRecordingUrl(row.recording_id);
+      if (fresh) {
+        try {
+          await this.prisma.voicemail.update({
+            where: { voicemail_id: voicemailId },
+            data: { recording_url: fresh },
+          });
+        } catch (error) {
+          // The fresh link is still returned; failing to cache it only means the
+          // next request asks the provider again.
+          this.logger.warn(
+            `Could not cache the refreshed recording URL for ${voicemailId}: ${
+              (error as Error).message
+            }`,
+          );
+        }
+        return fresh;
+      }
+    }
+
+    return row.recording_url;
   }
 
   /** RF-10: the device confirmed the download, so the cloud copy can go. */

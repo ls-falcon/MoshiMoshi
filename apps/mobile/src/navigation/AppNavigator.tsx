@@ -12,7 +12,7 @@ import { History, Settings2, UserRound, type LucideIcon } from 'lucide-react-nat
 
 import { Text as AppText } from '../components/AppText';
 
-import { isDirectRingPushPayload } from '@moshimoshi/shared';
+import { isDirectRingPushPayload, isVoicemailPushPayload } from '@moshimoshi/shared';
 import type { UserProfile, VoicemailSummary } from '@moshimoshi/shared';
 
 import type { AuthenticatedSession, RegistrationSession } from '../api/auth';
@@ -21,7 +21,7 @@ import { declineCall, fetchActiveScreening, sendToVoicemail } from '../api/calls
 import { setSessionRefreshedHandler, setUnauthorizedHandler } from '../api/client';
 import { clearDeviceToken, registerDeviceToken } from '../api/device-token';
 import { fetchUserProfile } from '../api/user';
-import { deleteLocalVoicemail, deleteVoicemail, fetchVoicemails } from '../api/voicemails';
+import { deleteLocalVoicemail, deleteVoicemail, ensureLocalVoicemail, fetchVoicemails } from '../api/voicemails';
 import { speakToCaller } from '../api/speech';
 import { mirrorActivation, mirrorCancel } from '../api/exception';
 import { getDatabase } from '../services/database/database';
@@ -44,6 +44,7 @@ import {
   releaseLiveCallManager,
 } from '../services/telephony/live-call-manager';
 import { DeviceTokenSync } from '../services/notifications/device-token.service';
+import { downloadPendingVoicemails } from '../services/voicemails/voicemail-downloads';
 import { firebaseMessaging, subscribeToForegroundMessages } from '../services/notifications/firebase-messaging';
 import {
   clearCachedProfile,
@@ -350,6 +351,13 @@ export function AppNavigator({
     }
 
     const unsubscribe = subscribeToForegroundMessages((data) => {
+      // Spec 019 RF-13: a voicemail announced while the app is in the foreground
+      // is downloaded now, not when the user eventually opens it.
+      if (isVoicemailPushPayload(data)) {
+        void downloadPendingVoicemails(accessToken).catch(() => undefined);
+        return;
+      }
+
       if (!isDirectRingPushPayload(data)) {
         return;
       }
@@ -456,15 +464,29 @@ export function AppNavigator({
       setTab('configuration');
       setConfigRoute('voicemails');
       void fetchVoicemails(accessToken)
-        .then((items) => {
+        .then(async (items) => {
           if (cancelled) {
             return;
           }
           const item = items.find((entry) => entry.voicemailId === voicemailId);
-          if (item) {
-            setVoicemailAutoPlay(true);
-            setVoicemailPlayer(item);
+          if (!item) {
+            return;
           }
+
+          try {
+            // Spec 019 RF-13: the player reads the local file only, so the
+            // notification must not open it before the audio exists.
+            await ensureLocalVoicemail(accessToken, item.voicemailId, item.status);
+          } catch {
+            // Stay in the inbox: the row keeps its pending state and retry.
+            return;
+          }
+
+          if (cancelled) {
+            return;
+          }
+          setVoicemailAutoPlay(true);
+          setVoicemailPlayer(item);
         })
         .catch(() => undefined);
     };
@@ -480,6 +502,10 @@ export function AppNavigator({
           () => undefined,
         );
       }
+
+      // Spec 019 RF-13: a message downloaded while the app was closed is retried
+      // as soon as the app is back, before the user opens the inbox.
+      void downloadPendingVoicemails(accessToken).catch(() => undefined);
 
       void telecomCall
         .consumeLaunchVoicemail()
@@ -516,6 +542,9 @@ export function AppNavigator({
             ...(pending.deadlineAtMs !== undefined
               ? { deadlineAtMs: pending.deadlineAtMs }
               : {}),
+            // Spec 017 RF-17: a whitelisted call keeps the plain incoming-call
+            // surface; the assistant is not part of that call.
+            ...(pending.directRing === true ? { directRing: true } : {}),
           };
           coordinator.adoptOffer(next);
 

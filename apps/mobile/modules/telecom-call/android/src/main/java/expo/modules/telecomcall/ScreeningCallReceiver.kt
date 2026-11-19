@@ -50,14 +50,17 @@ class ScreeningCallReceiver : BroadcastReceiver() {
     val extras = intent.extras ?: return
     when (extras.getString("type")) {
       "active_call_takeover" -> presentCall(context, extras)
-      "direct_call_ringing" -> presentCall(context, extras)
+      // Spec 017 RF-2: the direct-ring push also holds the process for the ring, so
+      // the SIP registration the headless task establishes is not reclaimed while
+      // the device is still ringing.
+      "direct_call_ringing" -> presentDirectCall(context, extras)
       "voicemail_ready" -> presentVoicemail(context, extras)
       else -> return
     }
   }
 
   private fun presentCall(context: Context, extras: android.os.Bundle) {
-    val offer = readOffer(extras) ?: run {
+    val offer = readOffer(extras, directRing = false) ?: run {
       Log.w(TAG, "takeover push without ids; ignored")
       return
     }
@@ -67,7 +70,7 @@ class ScreeningCallReceiver : BroadcastReceiver() {
   }
 
   private fun presentDirectCall(context: Context, extras: android.os.Bundle) {
-    val offer = readOffer(extras) ?: run {
+    val offer = readOffer(extras, directRing = true) ?: run {
       Log.w(TAG, "direct-ring push without ids; ignored")
       return
     }
@@ -87,7 +90,10 @@ class ScreeningCallReceiver : BroadcastReceiver() {
    * app that adopts this offer shows the same screen it would have shown from the
    * realtime frame.
    */
-  private fun readOffer(extras: android.os.Bundle): PendingIncomingOffer? {
+  private fun readOffer(
+    extras: android.os.Bundle,
+    directRing: Boolean
+  ): PendingIncomingOffer? {
     val callControlId = extras.getString("callControlId").orEmpty()
     val callerNumber = extras.getString("callerNumber").orEmpty()
     if (callControlId.isBlank() || callerNumber.isBlank()) {
@@ -101,7 +107,8 @@ class ScreeningCallReceiver : BroadcastReceiver() {
         ?: System.currentTimeMillis(),
       nameMatch = extras.getString("nameMatch"),
       callerIdentity = extras.getString("callerIdentity"),
-      deadlineAtMs = extras.getString("deadlineAt")?.toLongOrNull()
+      deadlineAtMs = extras.getString("deadlineAt")?.toLongOrNull(),
+      directRing = directRing
     )
   }
 

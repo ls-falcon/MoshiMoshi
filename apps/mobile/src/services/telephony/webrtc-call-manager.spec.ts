@@ -36,6 +36,7 @@ function session(initial: Partial<VoiceSessionState> = {}): jest.Mocked<VoiceSes
     }),
     setLocalAudioEnabled: jest.fn(async (enabled: boolean) => {
       state.localTracksEnabled = enabled;
+      return true;
     }),
     getState: jest.fn(() => ({ ...state })),
     onRemoteEnded: jest.fn(),
@@ -46,7 +47,7 @@ function session(initial: Partial<VoiceSessionState> = {}): jest.Mocked<VoiceSes
 
 function audioPort(): jest.Mocked<AudioRoutePort> {
   return {
-    setSpeakerEnabled: jest.fn().mockResolvedValue(undefined),
+    setSpeakerEnabled: jest.fn().mockResolvedValue(true),
   };
 }
 
@@ -244,13 +245,27 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
       expect(manager.muteLabel).toBe('Desactivar silencio');
     });
 
-    it('refuses to unmute when a session is not connected', async () => {
+    it('does not claim a mute the session refused', async () => {
       const { manager, voice } = harness();
+      await manager.acceptTakeover(CALL_ID, CALLER);
+      voice.setLocalAudioEnabled.mockResolvedValueOnce(false);
 
       await manager.toggleMute();
 
-      expect(manager.isMuted).toBe(true);
+      expect(manager.isMuted).toBe(false);
+      expect(manager.muteLabel).toBe('Silenciar');
       expect(voice.setLocalAudioEnabled).toHaveBeenCalledWith(false);
+    });
+
+    it('notifies subscribers when the microphone state changes', async () => {
+      const { manager } = harness();
+      await manager.acceptTakeover(CALL_ID, CALLER);
+      const listener = jest.fn();
+      manager.subscribe(listener);
+
+      await manager.toggleMute();
+
+      expect(listener).toHaveBeenCalled();
     });
   });
 
@@ -291,6 +306,29 @@ describe('WebRtcCallManager (Spec 008 RF-3, RF-5, RF-8, RF-11, RF-13, RF-14, RF-
 
       expect(audio.setSpeakerEnabled).toHaveBeenLastCalledWith(false);
       expect(manager.isSpeakerOn).toBe(false);
+    });
+
+    it('does not claim a route the native switch refused', async () => {
+      const { manager, audio } = harness();
+      await manager.acceptTakeover(CALL_ID, CALLER);
+      (audio.setSpeakerEnabled as jest.Mock).mockRejectedValueOnce(
+        new Error('route refused'),
+      );
+
+      await manager.toggleSpeaker();
+
+      expect(manager.isSpeakerOn).toBe(false);
+    });
+
+    it('notifies subscribers when the route changes', async () => {
+      const { manager } = harness();
+      await manager.acceptTakeover(CALL_ID, CALLER);
+      const listener = jest.fn();
+      manager.subscribe(listener);
+
+      await manager.toggleSpeaker();
+
+      expect(listener).toHaveBeenCalled();
     });
   });
 
@@ -527,7 +565,8 @@ describe('AudioRouteManager (Spec 008 RF-9, RF-10, RF-20)', () => {
     port.setSpeakerEnabled.mockRejectedValue(new Error('audio focus denied'));
     const manager = new AudioRouteManager(port);
 
-    await expect(manager.setSpeakerEnabled(true)).resolves.toBeUndefined();
+    await expect(manager.setSpeakerEnabled(true)).resolves.toBe(false);
+    expect(manager.route).toBe('earpiece');
   });
 
   it('exposes the Spanish control label (RF-20)', async () => {

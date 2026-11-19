@@ -16,7 +16,7 @@ export interface ScreeningTranscriptFragment {
   sequence: number;
 }
 
-export const ASSISTANT_NAME_GREETING = 'Hola, ¿a quién quieres contactar? Dime su nombre y apellido, por favor.';
+export const ASSISTANT_NAME_GREETING = 'Hola, por favor indica tu nombre. Luego, indícame el nombre y apellido de la persona a la que quieres contactar, por favor.';
 
 export const ASSISTANT_REASON_GREETING =
   'Gracias. Ahora dime, por favor, ¿cuál es el motivo de tu llamada? Tómate tu tiempo, te escucho.';

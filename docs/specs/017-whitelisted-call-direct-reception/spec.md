@@ -96,6 +96,10 @@ membership itself is owned by Spec 015.
 
 - **Device unreachable at signaling**: the caller is handed to voicemail (RF-12)
   rather than rejected.
+- **The user opens the app by tapping the call notification instead of answering**: the
+  surface is the plain incoming-call one — number and the three actions — because no
+  assistant is in a whitelisted call (RF-17). The screening transcript, the name result
+  and the assistant's phrase controls must not appear.
 - **The device leg ends before it ever answers** (the app drops the invitation, the
   device loses media, or the user dismisses it off-screen): the caller is still on the
   line, so the mailbox takes over under RF-12 and the call is recorded as missed under

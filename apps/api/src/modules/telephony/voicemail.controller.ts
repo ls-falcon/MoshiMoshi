@@ -48,14 +48,11 @@ export class VoicemailController {
     @Param('id', ParseIntPipe) id: number,
     @Req() request: AuthenticatedRequest,
   ): Promise<ApiEnvelope<{ url: string }>> {
-    const row = await this.voicemails.getForUser(id, request.user.user_id);
-    if (!row) {
-      throw new NotFoundException('El mensaje no existe.');
-    }
-    if (!row.recording_url) {
+    const url = await this.voicemails.audioUrlFor(id, request.user.user_id);
+    if (!url) {
       throw new NotFoundException('El audio ya no está disponible.');
     }
-    return { statusCode: 200, data: { url: row.recording_url }, message: 'Audio.' };
+    return { statusCode: 200, data: { url }, message: 'Audio.' };
   }
 
   @Post(':id/read')

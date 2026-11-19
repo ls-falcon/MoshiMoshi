@@ -50,6 +50,7 @@ object IncomingCallNotification {
   const val EXTRA_NAME_MATCH = "expo.modules.telecomcall.NOTIFICATION_NAME_MATCH"
   const val EXTRA_CALLER_IDENTITY = "expo.modules.telecomcall.NOTIFICATION_CALLER_IDENTITY"
   const val EXTRA_DEADLINE_AT_MS = "expo.modules.telecomcall.NOTIFICATION_DEADLINE_AT_MS"
+  const val EXTRA_DIRECT_RING = "expo.modules.telecomcall.NOTIFICATION_DIRECT_RING"
   const val EXTRA_AUTO_ANSWER = "expo.modules.telecomcall.NOTIFICATION_AUTO_ANSWER"
   const val ACTION_DECLINE = "expo.modules.telecomcall.ACTION_DECLINE"
 
@@ -98,6 +99,9 @@ object IncomingCallNotification {
     launch.putExtra(EXTRA_NAME_MATCH, offer.nameMatch)
     launch.putExtra(EXTRA_CALLER_IDENTITY, offer.callerIdentity)
     offer.deadlineAtMs?.let { launch.putExtra(EXTRA_DEADLINE_AT_MS, it) }
+    // Spec 017 RF-17: a whitelisted call has no assistant in it, so the surface it
+    // opens must be the plain incoming-call one, without the phrase controls.
+    launch.putExtra(EXTRA_DIRECT_RING, offer.directRing)
 
     val answerIntent = Intent(launch).putExtra(EXTRA_AUTO_ANSWER, true)
 
@@ -215,7 +219,12 @@ data class PendingIncomingOffer(
   /** Spec 016: the caller identity as JSON, because a Bundle carries primitives. */
   val callerIdentity: String? = null,
   /** Spec 009 RF-8: the instant the offer expires, so the device timer is exact. */
-  val deadlineAtMs: Long? = null
+  val deadlineAtMs: Long? = null,
+  /**
+   * Spec 017 RF-17: this is a whitelisted call, not a screening. The surface it
+   * opens must not offer the assistant's voice, because no assistant is in it.
+   */
+  val directRing: Boolean = false
 )
 
 object PendingIncomingOfferStore {

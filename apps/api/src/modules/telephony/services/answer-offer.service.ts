@@ -82,6 +82,14 @@ export const APOLOGY_WINDOW_MS = 4_000;
 export const CONNECT_FAILED_APOLOGY =
   'No pudimos conectar la llamada. Por favor, intenta de nuevo más tarde.';
 
+/**
+ * Spec 009 RF-31: spoken to the caller while the device leg is being established.
+ *
+ * Short on purpose. The bridge cuts it when the two legs join, and waiting for
+ * playback to finish would add back the seconds it exists to cover.
+ */
+export const CONNECT_WAIT_TEXT = 'Gracias. Por favor espera.';
+
 /** The outcome of an Answer, Decline or Voicemail action, for the controller to map. */
 export type AnswerActionResult =
   | { outcome: 'answered' }
@@ -217,6 +225,18 @@ export class AnswerOfferService implements ScreeningHandoffPort {
     // RF-7, RF-28: the caller must stop hearing the hold tone before the two
     // legs are connected, or the first thing the user hears is the ringback.
     await this.comfortAudio.stopRingback(callControlId);
+
+    // Spec 009 RF-31: dialling the device and joining the legs takes seconds.
+    // The phrase starts before that work so the caller is not left in silence,
+    // and it interrupts the assistant if the reason question is still playing.
+    // Only the carrier's acceptance is awaited: the bridge cuts the playback
+    // when the legs join, and a failed synthesis must not fail the answer.
+    await this.callControl
+      .speak(callControlId, CONNECT_WAIT_TEXT, {
+        stopCurrent: true,
+        clientState: { k: 'wait' },
+      })
+      .catch(() => false);
 
     // Spec 018: the assistant and its transcript end when the user takes over.
     await this.callControl.stopTranscription(callControlId).catch(() => undefined);

@@ -7,6 +7,7 @@ import {
   localVoicemailExists,
   markVoicemailRead,
 } from '../../api/voicemails';
+import { downloadPendingVoicemails } from '../../services/voicemails/voicemail-downloads';
 import { VoicemailInboxScreen } from './VoicemailInboxScreen';
 
 jest.mock('../../api/voicemails', () => ({
@@ -14,6 +15,10 @@ jest.mock('../../api/voicemails', () => ({
   localVoicemailExists: jest.fn(),
   downloadVoicemailAudio: jest.fn(),
   markVoicemailRead: jest.fn(),
+}));
+
+jest.mock('../../services/voicemails/voicemail-downloads', () => ({
+  downloadPendingVoicemails: jest.fn(),
 }));
 
 const fetchVoicemailsMock = fetchVoicemails as jest.MockedFunction<typeof fetchVoicemails>;
@@ -25,6 +30,9 @@ const downloadVoicemailAudioMock = downloadVoicemailAudio as jest.MockedFunction
 >;
 const markVoicemailReadMock = markVoicemailRead as jest.MockedFunction<
   typeof markVoicemailRead
+>;
+const downloadPendingVoicemailsMock = downloadPendingVoicemails as jest.MockedFunction<
+  typeof downloadPendingVoicemails
 >;
 
 const ACCESS_TOKEN = 'access-token';
@@ -51,6 +59,7 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
     localVoicemailExistsMock.mockResolvedValue(false);
     downloadVoicemailAudioMock.mockResolvedValue('file:///documents/voicemails/voicemail-1.mp3');
     markVoicemailReadMock.mockResolvedValue(undefined);
+    downloadPendingVoicemailsMock.mockResolvedValue([]);
   });
 
   it('loads the owner inbox with the bearer token (RF-14)', async () => {
@@ -77,6 +86,32 @@ describe('VoicemailInboxScreen (Spec 019)', () => {
     render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
 
     await waitFor(() => expect(screen.getByTestId('voicemail-inbox-empty')).toBeTruthy());
+  });
+
+  it('downloads pending messages automatically and clears the pending state (RF-13)', async () => {
+    fetchVoicemailsMock.mockResolvedValue([message()]);
+    downloadPendingVoicemailsMock.mockResolvedValue([1]);
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
+
+    await waitFor(() =>
+      expect(downloadPendingVoicemailsMock).toHaveBeenCalledWith(ACCESS_TOKEN),
+    );
+    await waitFor(() => expect(screen.queryByText('Descarga pendiente')).toBeNull());
+    expect(screen.queryByText('Reintentar descarga')).toBeNull();
+  });
+
+  it('keeps the pending state when the automatic sweep fails', async () => {
+    fetchVoicemailsMock.mockResolvedValue([message()]);
+    downloadPendingVoicemailsMock.mockRejectedValue(new Error('offline'));
+
+    render(<VoicemailInboxScreen accessToken={ACCESS_TOKEN} />);
+
+    await waitFor(() =>
+      expect(downloadPendingVoicemailsMock).toHaveBeenCalledWith(ACCESS_TOKEN),
+    );
+    expect(screen.getByText('Descarga pendiente')).toBeTruthy();
+    expect(screen.getByText('Reintentar descarga')).toBeTruthy();
   });
 
   it('offers a retry when the inbox cannot be loaded', async () => {

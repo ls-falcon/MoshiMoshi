@@ -49,10 +49,10 @@ device has it.
   notify the user with a pending-download state and a retry action.
 - RF-12: WHEN the transcript has been stored, THE SYSTEM shall send one push notification with
   the caller number, the transcript excerpt and a play action. The push is not held until the
-  audio download, because the download is lazy on the device: the message is announced while the
-  transcript exists, and the player downloads on demand.
-- RF-13: WHEN the user activates the notification, THE SYSTEM shall open the player screen for that
-  voicemail and play the local audio file.
+  audio download. The device downloads the audio automatically when it learns of the message while
+  running, and retries later if it could not.
+- RF-13: WHEN the user activates the notification, THE SYSTEM shall ensure the local audio is
+  downloaded and then open the player screen for that voicemail.
 - RF-14: THE SYSTEM shall present a voicemail inbox listing caller, received time, transcript excerpt
   and played/unplayed state.
 - RF-15: THE SYSTEM shall keep the local audio until the user deletes it.
@@ -77,6 +77,11 @@ device has it.
   call routing.
 - RF-27: THE SYSTEM shall keep working when the device is offline at download time: the pending
   state persists and the retry can happen later.
+- RF-28: WHEN the owner's device requests the audio of a stored voicemail, THE SYSTEM shall obtain a
+  fresh provider link using the stored recording identity, so a download attempted after the
+  original link expired still succeeds.
+- RF-29: WHILE the app is running, THE SYSTEM shall attempt pending voicemail downloads when it
+  starts, when it returns to the foreground, and when it receives a voicemail notification.
 
 ## Edge Cases
 
@@ -87,6 +92,14 @@ device has it.
 - **Transcript arrives after the push**: the push is sent once the transcript exists; a late
   fragment updates the stored transcript without a second push.
 - **Device download is interrupted**: the cloud copy is retained and the pending state remains.
+- **Provider link expired before the device downloaded**: the backend refreshes it from the stored
+  recording identity, so the retry still succeeds (RF-28).
+- **The row has no recording identity** (a pre-backfill message): the stored link cannot be refreshed
+  and may be dead; the message stays pending until the user deletes it.
+- **The app is not running when the message arrives**: the pending download is attempted on the next
+  start or foreground return (RF-29).
+- **The download is interrupted mid-transfer**: the partial file is discarded, never left as if it
+  were the message, and the pending state survives.
 - **User deletes the voicemail while the download is pending**: the pending request is cancelled and
   the cloud copy is deleted.
 - **Caller reaches the 120-second limit**: the recording ends exactly at the limit and is stored.

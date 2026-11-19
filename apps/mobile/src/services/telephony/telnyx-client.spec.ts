@@ -127,6 +127,58 @@ describe('TelnyxSession', () => {
     expect(session.connected).toBe(true);
   });
 
+  it('refreshes the credential when it is close to expiry (Spec 003 RF-12)', async () => {
+    mockPost.mockImplementation(async () => ({
+      data: { statusCode: 201, data: makeGrant(), message: 'ok' },
+    }));
+    const { createClient, clients } = createFactory();
+    const session = new TelnyxSession({ createClient, now: () => nowMs });
+
+    await session.connect(ACCESS_TOKEN);
+
+    // Four minutes left: inside the refresh margin, still technically valid.
+    nowMs += 56 * 60 * 1000;
+    await session.connect(ACCESS_TOKEN);
+
+    expect(clients[0].disconnect).toHaveBeenCalledTimes(1);
+    expect(clients).toHaveLength(2);
+    // A new credential was minted, not the nearly-expired one reused.
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(session.needsRefresh()).toBe(false);
+  });
+
+  it('does not refresh while the credential is comfortably valid', async () => {
+    mockPost.mockImplementation(async () => ({
+      data: { statusCode: 201, data: makeGrant(), message: 'ok' },
+    }));
+    const { createClient, clients } = createFactory();
+    const session = new TelnyxSession({ createClient, now: () => nowMs });
+
+    await session.connect(ACCESS_TOKEN);
+    nowMs += 30 * 60 * 1000;
+    await session.connect(ACCESS_TOKEN);
+
+    expect(clients).toHaveLength(1);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('rebuilds a registration whose credential already expired (Spec 003 RF-12)', async () => {
+    mockPost.mockImplementation(async () => ({
+      data: { statusCode: 201, data: makeGrant(), message: 'ok' },
+    }));
+    const { createClient, clients } = createFactory();
+    const session = new TelnyxSession({ createClient, now: () => nowMs });
+
+    await session.connect(ACCESS_TOKEN);
+    // The socket survived the hour, which is exactly the case that used to leave
+    // the backend with no live credential to dial.
+    nowMs += 61 * 60 * 1000;
+    await session.connect(ACCESS_TOKEN);
+
+    expect(clients).toHaveLength(2);
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  });
+
   it('does not re-register while connected, preserving the active call leg (RF-9)', async () => {
     mockPost.mockResolvedValue(resolvedEnvelope());
     const { createClient, clients } = createFactory();
@@ -185,7 +237,8 @@ describe('TelnyxSession', () => {
     expect(received).toEqual([]);
   });
 
-  it('keeps an established call alive after the token expires (RF-9)', async () => {    mockPost.mockResolvedValue(resolvedEnvelope(1_000));
+  it('keeps an established call alive after the token expires (RF-9)', async () => {
+    mockPost.mockResolvedValue(resolvedEnvelope(1_000));
     const { createClient, clients } = createFactory();
     const session = new TelnyxSession({ createClient, now: () => nowMs });
 

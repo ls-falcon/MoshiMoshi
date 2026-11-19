@@ -165,6 +165,27 @@ describe('TakeoverCoordinator (Spec 014 Task 4, RF-1, RF-2, RF-11, RF-12, RF-13,
       expect(deps.startConversation).toHaveBeenCalledTimes(1);
     });
 
+    it('shows the connecting screen before the native dismissal resolves', async () => {
+      const { coordinator, deps, telecom } = harness({ present: false });
+      let release!: () => void;
+      (telecom.port.dismissIncomingCall as jest.Mock).mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      await coordinator.presentOffer(offer());
+
+      const answering = coordinator.answer();
+
+      // Spec 009 RF-22: the offer is replaced by the connecting screen, not by
+      // the shell while the native dismissal is still in flight.
+      expect(deps.startConversation).toHaveBeenCalledWith(offer());
+      release();
+      await answering;
+      expect(telecom.port.dismissIncomingCall).toHaveBeenCalledWith(CALL_ID);
+    });
+
     it('starts the conversation when the user answers on the system screen', async () => {
       const { coordinator, deps, telecom } = harness();
       coordinator.attach();

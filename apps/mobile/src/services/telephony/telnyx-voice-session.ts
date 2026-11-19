@@ -119,7 +119,10 @@ export class TelnyxVoiceSession implements VoiceSessionPort {
     if (this.inflight) {
       return this.inflight;
     }
-    if (this.session.connected) {
+    // A socket alone is not a usable registration: its credential expires after an
+    // hour, and the backend refuses to dial an expired one. Let the session decide,
+    // so a stale grant is refreshed on the same call that brings the offer in.
+    if (this.session.connected && !this.session.needsRefresh()) {
       return;
     }
 
@@ -259,17 +262,33 @@ export class TelnyxVoiceSession implements VoiceSessionPort {
     this.state = { connectionState: 'disconnected', localTracksEnabled: true };
   }
 
-  async setLocalAudioEnabled(enabled: boolean): Promise<void> {
+  async setLocalAudioEnabled(enabled: boolean): Promise<boolean> {
+    const call = this.call;
+    if (call === null) {
+      return false;
+    }
+
     try {
       if (enabled) {
-        this.call?.unmute?.();
+        if (typeof call.unmute !== 'function') {
+          return false;
+        }
+        await call.unmute();
       } else {
-        this.call?.mute?.();
+        if (typeof call.mute !== 'function') {
+          return false;
+        }
+        await call.mute();
       }
-    } catch {
-      // The media track may already be gone; the state still reflects intent.
+    } catch (error) {
+      debug(
+        `microphone ${enabled ? 'unmute' : 'mute'} failed: ${(error as Error).message}`,
+      );
+      return false;
     }
+
     this.state = { ...this.state, localTracksEnabled: enabled };
+    return true;
   }
 
   getState(): VoiceSessionState {

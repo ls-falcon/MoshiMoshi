@@ -21,27 +21,51 @@ function harness(profile: 'AVAILABLE' | 'BUSY' | 'STRICT' = 'AVAILABLE') {
       findUnique: jest.fn(async (): Promise<Record<string, unknown> | null> => null),
     },
     voicemail: {
-      upsert: jest.fn(async (args: { create: Record<string, unknown> }) => {
-        const row = {
-          voicemail_id: 11,
-          ...args.create,
-        };
+      upsert: jest.fn(async (args: {
+        where: { call_id: number };
+        create: Record<string, unknown>;
+        update: Record<string, unknown>;
+      }) => {
+        const existing = rows.find((row) => row.call_id === args.where.call_id);
+        if (existing) {
+          Object.assign(existing, args.update);
+          return existing;
+        }
+        const row = { voicemail_id: 11, read_at: null, ...args.create };
         rows.push(row);
         return row;
       }),
       findUnique: jest.fn(async () => ({ call: { origin_number: '+51999999999' } })),
       findFirst: jest.fn(async () => rows[0] ?? null),
       findMany: jest.fn(async () => rows),
-      update: jest.fn(async (args: { data: Record<string, unknown> }) => {
-        Object.assign(rows[0], args.data);
-        return rows[0];
+      update: jest.fn(async (args: {
+        where: { voicemail_id: number };
+        data: Record<string, unknown>;
+      }) => {
+        const row = rows.find((entry) => entry.voicemail_id === args.where.voicemail_id) ?? rows[0];
+        if (!row) {
+          throw new Error('voicemail row not found');
+        }
+        Object.assign(row, args.data);
+        return row;
       }),
-      updateMany: jest.fn(async () => ({ count: 1 })),
+      updateMany: jest.fn(async (args: {
+        where: { call_id: number };
+        data: Record<string, unknown>;
+      }) => {
+        const row = rows.find((entry) => entry.call_id === args.where.call_id);
+        if (!row) {
+          return { count: 0 };
+        }
+        Object.assign(row, args.data);
+        return { count: 1 };
+      }),
       delete: jest.fn(async () => rows[0]),
     },
     call: {
       findFirst: jest.fn(async () => ({ origin_number: '+51999999999' })),
       findUnique: jest.fn(async (): Promise<Record<string, unknown>> => ({
+        call_id: CALL_ROW_ID,
         final_status: 'ANSWERED',
       })),
       update: jest.fn(async () => ({})),
@@ -55,6 +79,7 @@ function harness(profile: 'AVAILABLE' | 'BUSY' | 'STRICT' = 'AVAILABLE') {
     stopTranscription: jest.fn().mockResolvedValue(true),
     speak: jest.fn().mockResolvedValue(true),
     deleteRecording: jest.fn().mockResolvedValue(true),
+    getRecordingUrl: jest.fn().mockResolvedValue(null),
     hangupCall: jest.fn().mockResolvedValue(true),
   };
   const comfortAudio = { stopRingback: jest.fn().mockResolvedValue(true) };
@@ -96,6 +121,17 @@ describe('VoicemailService (Spec 019)', () => {
 
     expect(callControl.startRecording).toHaveBeenCalledWith(CALL_ID);
     expect(callControl.startTranscription).toHaveBeenCalledWith(CALL_ID);
+  });
+
+  it('reuses a transcription already started during screening', async () => {
+    const { service, callControl } = harness();
+    service.setTranscriptionActive(CALL_ID, true);
+
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
+
+    expect(callControl.startRecording).toHaveBeenCalledWith(CALL_ID);
+    expect(callControl.startTranscription).not.toHaveBeenCalled();
   });
 
   it('starts recording anyway when the greeting event never arrives', async () => {
@@ -196,6 +232,83 @@ describe('VoicemailService (Spec 019)', () => {
     );
   });
 
+  it('keeps a recording reference when call.recording.saved races with final upsert', async () => {
+    const { service, prisma, rows } = harness();
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
+
+    let signalUpsertStarted!: () => void;
+    let resolveUpsert!: (row: Record<string, unknown>) => void;
+    const upsertStarted = new Promise<void>((resolve) => {
+      signalUpsertStarted = resolve;
+    });
+    const upsertResult = new Promise<Record<string, unknown>>((resolve) => {
+      resolveUpsert = resolve;
+    });
+    prisma.voicemail.upsert.mockImplementationOnce(async () => {
+      signalUpsertStarted();
+      return upsertResult;
+    });
+
+    const finishing = service.handleHangup(CALL_ID);
+    await upsertStarted;
+    await service.handleRecordingSaved(
+      CALL_ID,
+      'recording-race',
+      'https://media.telnyx.example/recording-race.mp3',
+      10,
+    );
+
+    const row = { voicemail_id: 11, call_id: CALL_ROW_ID, transcript_text: '', recording_id: null, recording_url: null };
+    rows.push(row);
+    resolveUpsert(row);
+    await finishing;
+
+    expect(row.recording_id).toBe('recording-race');
+    expect(row.recording_url).toBe('https://media.telnyx.example/recording-race.mp3');
+  });
+
+  it('persists transcript fragments that arrive while the hangup row is being written', async () => {
+    const { service, prisma, rows } = harness();
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
+
+    let signalUpsertStarted!: () => void;
+    let resolveUpsert!: (row: Record<string, unknown>) => void;
+    const upsertStarted = new Promise<void>((resolve) => {
+      signalUpsertStarted = resolve;
+    });
+    const upsertResult = new Promise<Record<string, unknown>>((resolve) => {
+      resolveUpsert = resolve;
+    });
+    prisma.voicemail.upsert.mockImplementationOnce(async () => {
+      signalUpsertStarted();
+      return upsertResult;
+    });
+
+    const finishing = service.handleHangup(CALL_ID);
+    await upsertStarted;
+    await service.handleTranscription(CALL_ID, 'me dejaron un mensaje');
+
+    const row = { voicemail_id: 11, call_id: CALL_ROW_ID, transcript_text: '' };
+    rows.push(row);
+    resolveUpsert(row);
+    await finishing;
+
+    expect(row.transcript_text).toBe('me dejaron un mensaje');
+  });
+
+  it('appends a transcription fragment that arrives after mailbox finalization', async () => {
+    const { service, rows } = harness();
+    await service.start(CALL_ID, USER_ID, CALL_ROW_ID);
+    await service.handleSpeakEnded(CALL_ID);
+    await service.handleHangup(CALL_ID);
+
+    await service.handleLateTranscription(CALL_ID, 'Gracias por devolver la llamada.');
+
+    expect(rows[0].transcript_text).toBe('Gracias por devolver la llamada.');
+  });
+
   it('records the mailbox verdict without relabelling a terminal call', async () => {
     const { service, prisma } = harness();
 
@@ -268,8 +381,11 @@ describe('VoicemailService (Spec 019)', () => {
     await expect(service.markRead(11, USER_ID)).resolves.toBe(true);
     await expect(service.markRead(11, USER_ID)).resolves.toBe(true);
 
-    // Two opens, one write: the badge clears immediately and the row is not churned.
-    expect(prisma.voicemail.update).toHaveBeenCalledTimes(1);
+    // The voicemail persistence flush and one read receipt are separate writes.
+    const readWrites = prisma.voicemail.update.mock.calls.filter(
+      ([args]) => 'read_at' in args.data,
+    );
+    expect(readWrites).toHaveLength(1);
     expect(rows[0].read_at).toBeInstanceOf(Date);
   });
 
@@ -298,5 +414,64 @@ describe('VoicemailService (Spec 019)', () => {
 
     await expect(service.markRead(99, USER_ID)).resolves.toBe(false);
     expect(prisma.voicemail.update).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the provider URL for a delayed download (RF-28)', async () => {
+    const { service, prisma, callControl, rows } = harness();
+    rows.push({
+      voicemail_id: 11,
+      call_id: CALL_ROW_ID,
+      recording_id: 'rec-1',
+      recording_url: 'https://media.telnyx.example/expired.mp3',
+    });
+    callControl.getRecordingUrl.mockResolvedValue('https://media.telnyx.example/fresh.mp3');
+
+    await expect(service.audioUrlFor(11, USER_ID)).resolves.toBe(
+      'https://media.telnyx.example/fresh.mp3',
+    );
+
+    expect(callControl.getRecordingUrl).toHaveBeenCalledWith('rec-1');
+    expect(prisma.voicemail.update).toHaveBeenCalledWith({
+      where: { voicemail_id: 11 },
+      data: { recording_url: 'https://media.telnyx.example/fresh.mp3' },
+    });
+  });
+
+  it('falls back to the stored URL when the provider refresh fails (RF-28)', async () => {
+    const { service, callControl, rows } = harness();
+    rows.push({
+      voicemail_id: 11,
+      call_id: CALL_ROW_ID,
+      recording_id: 'rec-1',
+      recording_url: 'https://media.telnyx.example/stored.mp3',
+    });
+    callControl.getRecordingUrl.mockResolvedValue(null);
+
+    await expect(service.audioUrlFor(11, USER_ID)).resolves.toBe(
+      'https://media.telnyx.example/stored.mp3',
+    );
+  });
+
+  it('does not ask the provider when the row has no recording identity', async () => {
+    const { service, callControl, rows } = harness();
+    rows.push({
+      voicemail_id: 11,
+      call_id: CALL_ROW_ID,
+      recording_id: null,
+      recording_url: 'https://media.telnyx.example/stored.mp3',
+    });
+
+    await expect(service.audioUrlFor(11, USER_ID)).resolves.toBe(
+      'https://media.telnyx.example/stored.mp3',
+    );
+    expect(callControl.getRecordingUrl).not.toHaveBeenCalled();
+  });
+
+  it('refuses to hand audio to another account (RF-28)', async () => {
+    const { service, prisma, callControl } = harness();
+    (prisma.voicemail.findFirst as jest.Mock).mockResolvedValue(null);
+
+    await expect(service.audioUrlFor(99, USER_ID)).resolves.toBeNull();
+    expect(callControl.getRecordingUrl).not.toHaveBeenCalled();
   });
 });

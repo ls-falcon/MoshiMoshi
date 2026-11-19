@@ -27,6 +27,16 @@ import { apiClient } from '../../api/client';
 
 export const TELEPHONY_TOKENS_PATH = '/telephony/tokens';
 
+/**
+ * How close to expiry the cached credential may get before a new one is minted.
+ *
+ * The socket outlives the credential's one-hour lifetime, so an app left open (or
+ * parked in recents) kept a registration the backend could no longer dial: the
+ * token row had expired and the dial was refused. Five minutes is longer than a
+ * re-registration takes and short enough that a token is not minted on every push.
+ */
+export const GRANT_REFRESH_MARGIN_MS = 5 * 60_000;
+
 /** The slice of a Telnyx call this client exposes to the UI. */
 export interface TelnyxCall {
   readonly id: string;
@@ -137,6 +147,26 @@ export class TelnyxSession {
   }
 
   /**
+   * True when the cached credential is about to expire, or already has.
+   *
+   * Spec 003 RF-12: the credential lives for one hour, and the WebSocket does not
+   * care. Without this the session stayed "connected" on a credential the backend
+   * could no longer dial, so every direct-ring call after the first hour went to
+   * the mailbox.
+   */
+  needsRefresh(marginMs: number = GRANT_REFRESH_MARGIN_MS): boolean {
+    const grant = this.grant;
+    if (grant === null) {
+      return false;
+    }
+    const expiresAtMs = Date.parse(grant.expiresAt);
+    if (!Number.isFinite(expiresAtMs)) {
+      return true;
+    }
+    return expiresAtMs - this.now() <= marginMs;
+  }
+
+  /**
    * The ephemeral credential currently in use, or null when none has been
    * fetched. Spec 014 RF-17: this is the only credential the device ever holds
    * in memory, and it is never reported back to the backend — the backend
@@ -169,14 +199,16 @@ export class TelnyxSession {
    */
   async connect(accessToken: string): Promise<void> {
     if (this.client !== null) {
-      if (this.connected) {
+      if (this.connected && !this.needsRefresh()) {
         // Idempotent under the RF-9 reusable-registration contract: a second
         // connect while a leg is settling must never re-open the WebSocket.
         return;
       }
-      // The socket is gone. Release the dead client first: the SDK's `connect()`
-      // refuses to build a second connection, and two parallel sessions are what
-      // makes the gateway punt both.
+      // Either the socket is gone or the credential is about to lapse. Drop the
+      // cached grant so a fresh one is minted, release the old client, then
+      // rebuild: the SDK refuses a second connection, and two parallel sessions
+      // are what makes the gateway punt both.
+      this.grant = null;
       await this.disconnect();
     }
 

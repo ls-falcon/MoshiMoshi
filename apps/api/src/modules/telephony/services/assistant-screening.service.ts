@@ -239,6 +239,7 @@ export class AssistantScreeningService {
     this.sessions.set(callControlId, session);
 
     const transcriptionStarted = await this.callControl.startTranscription(callControlId);
+    this.voicemail.setTranscriptionActive(callControlId, transcriptionStarted);
     this.logger.log(`Assistant screening started for ${callControlId} (user ${userId}).`);
     if (!transcriptionStarted) {
       // Spec 005 RF-9: never hang up because the transcriber is unavailable.

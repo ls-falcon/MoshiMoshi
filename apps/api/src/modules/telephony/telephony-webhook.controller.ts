@@ -317,10 +317,19 @@ export class TelephonyWebhookController {
             );
             break;
           }
-          await this.assistantScreening.handleTranscription(
+          if (this.assistantScreening.hasSession(event.callControlId)) {
+            await this.assistantScreening.handleTranscription(
+              event.callControlId,
+              event.transcription?.text ?? '',
+              event.transcription?.isFinal ?? false,
+            );
+            break;
+          }
+          // The mailbox row can outlive its in-memory session. Telnyx may deliver
+          // a final transcription webhook after the hangup event persisted it.
+          await this.voicemail.handleLateTranscription(
             event.callControlId,
             event.transcription?.text ?? '',
-            event.transcription?.isFinal ?? false,
           );
           break;
         case 'call.recording.saved':

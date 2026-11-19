@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!-- Spec 008 RF-9/RF-10: switching the active output between the earpiece and
+       the loudspeaker is a normal (install-time) permission, not a runtime prompt.
+       The app manifest declares it too; keeping it here makes the module
+       self-contained. -->
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+</manifest>

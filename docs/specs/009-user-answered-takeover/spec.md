@@ -80,6 +80,8 @@ spec.
 - RF-30: WHEN a device connects or returns to the foreground while an offer is still open, THE SYSTEM shall hand
   it the offer and its screening context — name result, caller identity, reason transcript and the exact expiry —
   instead of leaving it with a bare prompt.
+- RF-31: WHEN the user activates Answer, THE SYSTEM shall speak a short Spanish wait phrase to the caller while
+  the device leg is being established, and shall connect the call even if the phrase cannot be spoken.
 
 ## Edge Cases
 
@@ -93,6 +95,9 @@ spec.
 - **Hold tone still playing when the call is terminated**: playback is stopped on every exit path so no audio resource outlives the call.
 - **User has never granted notification permission**: the call is not offered at all and is concluded as missed.
 - **Device is locked when the user answers**: the foreground service keeps the user's connection alive, so the call is unaffected by the lock.
+- **Wait phrase still playing when the bridge completes**: the bridge takes the audio and the phrase is cut; the call is unaffected.
+- **Wait phrase cannot be synthesized**: the call connects in silence instead of failing the answer.
+- **Answer is activated**: the offer is replaced by the connecting state, never by the application shell.
 - **User answers, then the app is force-stopped**: the leg cannot be sustained, so the caller hears the apology and the call concludes rather than hanging indefinitely.
 - **Apology audio cannot be played because the connection failed before audio was ever established**: the call is still terminated, without the apology, rather than left open.
 

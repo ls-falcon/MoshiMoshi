@@ -9,6 +9,53 @@ Update this file in the same change that introduces or resolves an item.
 
 ## Verified since this file was created
 
+- **Voicemail audio now downloads automatically and survives an expired provider link (2026-11-19).** The
+  inbox, a foreground `voicemail_ready` push, an app resume and a best-effort background pass now sweep every
+  `PENDING_DOWNLOAD` message. The transfer writes to a `.part` file and is moved into place only after a
+  successful response. `GET /voicemails/:id/audio` refreshes the provider link from `recording_id`, so a
+  download attempted after the original link expired still works, and the notification downloads before
+  opening the player. Gates green (API 746 unit, e2e 143, mobile 557; lint, typecheck and API build). **Still
+  unverified:** a message recorded, downloaded and deleted end to end on a device.
+
+- **Speaker route and mute controls wired (2026-11-19).** The Altavoz switch was a no-op port, and the mute label
+  never changed because the manager did not notify subscribers. The app now ships a local `AudioRoute` Expo
+  module (API 31+ `setCommunicationDevice`, legacy `isSpeakerphoneOn`, Bluetooth released when the loudspeaker is
+  forced), and both controls update their state only after the native change is applied. Gates green (mobile 545;
+  release APK built with the module). **Still unverified:** a live call on a device — the loudspeaker must be
+  audible and the caller must stop hearing the user when muted.
+
+- **Answer speaks a wait phrase and opens the connecting screen immediately (2026-11-19).** A screened caller
+  heard silence between the user's Answer and the bridge, which takes seconds while the device leg is dialled and
+  joined. The backend now speaks "Gracias. Por favor espera." on the caller leg before the dial, and a failed
+  synthesis no longer blocks the answer. The app replaces the offer with the existing `Conectando…` screen in the
+  same render instead of awaiting the native dismissal first, so the shell no longer flashes between the two.
+  Gates green (API 739 unit, e2e 143, mobile 541). **Still unverified:** a live call on a device; the phrase is
+  synthesized per answered call, unlike RF-19's local assets for the hold tone and goodbye.
+
+- **Voicemail transcription and persistence races addressed (2026-11-18).** Screening-to-mailbox handoffs now reuse the existing Telnyx transcription instead of starting it twice. The mailbox session stays available through its database write, late recording references are checked against the persisted row, and transcription fragments delivered after finalization are appended to the voicemail. API gates passed (738 unit, 143 e2e; lint, typecheck and build). **Still unverified:** live Telnyx calls for the late recording/transcript race.
+
+- **A whitelisted call opened from its notification offered the assistant's phrases (2026-11-10).** Tapping
+  the notification body showed the screening surface with the TTS controls, which a whitelisted call must never
+  have: no assistant is in it, so the phrases were dead. The push carries the distinction already — the type is
+  `direct_call_ringing` — but the native receiver dropped it, so the adopted offer had no `directRing` and the
+  screen fell back to the screening variant once the phrase panel stopped requiring a name result. The flag now
+  travels end to end (receiver → intent extras → module → port → navigator) and the body tap opens the plain
+  offer. In the same pass, `direct_call_ringing` is routed to `presentDirectCall`, which had become unreachable:
+  it is the only caller of `DirectRingService.start`, so the ring had been running without the foreground
+  service that keeps the SIP registration alive. Gates green (mobile 540). **Still unverified:** both on a
+  device — the plain offer from the notification, and the ring surviving with the service running.
+
+- **A long-running app kept a credential the backend refused to dial (2026-11-10).** A whitelisted call
+  logged `No live telephony credential for user 6` and went to the mailbox: the app had been sitting in
+  recents for over an hour, the WebSocket survived, and `connect()` early-returned on "already connected",
+  so the one-hour credential was never renewed. The expiry guard then declined to dial an expired SIP
+  identity — correct, but it left no path to ring. `TelnyxSession` now reports `needsRefresh()` when the
+  grant is within five minutes of expiry, and both `connect()` paths rebuild the registration and mint a
+  new credential on the push that brings the offer in. Gates green (mobile 539). **Still unverified:** a
+  whitelisted call after the app has been open for more than an hour; a cold app mints a fresh credential
+  already. Operational note: `DIRECT_RING_REGISTER_DELAY_MS=2500` on the instance gives the forced
+  reconnect room before the dial; the 1.5 s default plus the `D11` retry usually covers it.
+
 - **The notification carried a bare offer, and a late client could miss it entirely (2026-11-09).** A takeover
   opened from the notification showed the three actions but no name result, no reason and no phrase controls: the
   FCM projection dropped `nameMatch` and `callerIdentity`, the native receiver read only three strings, and the
@@ -268,9 +315,10 @@ ringback tone is audible to the caller.
       are parsed, stored and applied. Only a `silence_timeout` has arrived; no `real` or `fake` verdict
       has been observed. If the parameter is rejected the answer is retried without it, which is a
       silent regression to "no detection" that only a log line records.
-- [ ] **Voicemail audio download has not been walked on a handset.** The provider reference and the
-      late-recording backfill are stored, but the device download, the `downloaded` confirmation and
-      the cloud-copy deletion have not been exercised end to end.
+- [ ] **Voicemail auto-download still needs a handset walk.** The device now downloads pending messages
+      automatically from the inbox, a foreground push, an app resume and a best-effort background pass, and
+      the API refreshes the provider URL from `recording_id` so a delayed download still works. The
+      `downloaded` confirmation and the cloud-copy deletion have not been exercised end to end on a device.
 
 ### Android device or emulator
 
@@ -313,15 +361,14 @@ What remains is native behaviour that only a real device can prove.
       `callControlId`  Eso it is left open rather than invented.
 - [ ] **Native WebRTC handshake (Task 5, RF-3, RF-17).** Budgets are asserted
       against a port. Real bidirectional audio in < 2.0 s is unverified.
-- [ ] **Foreground service, apology wiring, and native audio route (Spec 009 RF-20,
-      RF-21; Spec 008 RF-9/RF-10).** The apology on a failed connect is now wired to
-      the real `POST /calls/:id/decline` in `create-call-manager.ts`, and the audio
-      route has a no-op port. Two native transports remain absent, both deliberately
-      **deferred by Spec 014**: the Android **foreground service** that keeps an
-      answered call alive while the screen locks (Spec 009 RF-20), and the native
-      **speaker-route** switch (Spec 008 RF-9/RF-10). Also unverified: mute genuinely
-      stopping outbound audio while inbound continues (RF-8, RF-16)  Easserted
-      against a fake track, never heard.
+- [ ] **Foreground service (Spec 009 RF-20).** The native **speaker route** now
+      ships as a local Expo module (`AudioRoute`, API 31+
+      `setCommunicationDevice`, legacy `isSpeakerphoneOn`), and mute is wired to
+      the SDK with the UI state updated only when the change is applied. Both
+      still need a device test: the loudspeaker must be audible, and the caller
+      must stop hearing the user when muted (RF-8, RF-9, RF-10, RF-16). The
+      Android **foreground service** that keeps an answered call alive while the
+      screen locks remains absent, deliberately deferred by Spec 014.
 - [x] **`expo prebuild` runs and the app builds.** `android/` is generated from `app.json`, the
       development client builds, and the Gradle heap comes from `plugins/with-gradle-jvmargs.js`.
       The FCM native path still needs a device test.

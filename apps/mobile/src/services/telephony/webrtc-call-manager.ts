@@ -40,7 +40,11 @@ export interface VoiceSessionPort {
   /** Accept the backend-dialled invite after the user has given consent. */
   acceptIncomingCall(): Promise<void>;
   disconnect(): Promise<void>;
-  setLocalAudioEnabled(enabled: boolean): Promise<void>;
+  /**
+   * Enables or disables the local microphone. Returns true only when the SDK
+   * applied the change, so the screen never claims a mute that did not happen.
+   */
+  setLocalAudioEnabled(enabled: boolean): Promise<boolean>;
   getState(): VoiceSessionState;
   onRemoteEnded(handler: () => void): void;
   onNetworkDropped(handler: () => void): void;
@@ -352,14 +356,23 @@ export class WebRtcCallManager {
    */
   async toggleMute(): Promise<void> {
     const next = !this.muted;
+    const applied = await this.session.setLocalAudioEnabled(!next);
+    if (!applied) {
+      return;
+    }
     this.muted = next;
-    await this.session.setLocalAudioEnabled(!next);
+    this.notifyStateChanged();
   }
 
   /** RF-9, RF-10, RF-18: move the audio between earpiece and loudspeaker. */
   async toggleSpeaker(): Promise<void> {
-    this.speakerOn = !this.speakerOn;
-    await this.audio.setSpeakerEnabled(this.speakerOn);
+    const next = !this.speakerOn;
+    const applied = await this.audio.setSpeakerEnabled(next);
+    if (!applied) {
+      return;
+    }
+    this.speakerOn = next;
+    this.notifyStateChanged();
   }
 
   /** RF-11: the user ended it. Disconnects and releases hardware. */

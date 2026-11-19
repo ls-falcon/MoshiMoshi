@@ -18,16 +18,20 @@ const CALL_ID = 'v3:answer-1';
  * exactly the assumption this repository cannot verify offline.
  */
 function harness() {
-  const responses: Array<{ ok: boolean; status: number; text?: string }> = [];
+  const responses: Array<{ ok: boolean; status: number; text?: string; json?: unknown }> = [];
   const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
 
-  const fetchMock = jest.fn(async (url: string, init: { body: string }) => {
-    calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+  const fetchMock = jest.fn(async (url: string, init?: { body?: string }) => {
+    calls.push({
+      url,
+      body: init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {},
+    });
     const next = responses.shift() ?? { ok: true, status: 200 };
     return {
       ok: next.ok,
       status: next.status,
       text: async () => next.text ?? '',
+      json: async () => next.json ?? {},
     };
   });
 
@@ -93,8 +97,7 @@ describe('TelnyxCallControlService answer (Spec 006)', () => {
  * echoes on `call.speak.ended`. The encoding is asserted here because a wrong
  * one fails silently: the event simply arrives without a usable token and the
  * correlation question stays unanswered.
- */
-describe('TelnyxCallControlService speak (Spec 021)', () => {
+ */describe('TelnyxCallControlService speak (Spec 021)', () => {
   const originalFetch = global.fetch;
 
   afterEach(() => {
@@ -235,5 +238,62 @@ describe('TelnyxCallControlService dial (Spec 014 RF-19)', () => {
 
     await expect(pending).resolves.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * Spec 019 RF-28: the stored provider URL expires, so a later download asks the
+ * provider for a fresh link by `recording_id`.
+ */
+describe('TelnyxCallControlService recording URL (Spec 019)', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('returns the fresh public mp3 URL for an existing recording', async () => {
+    const { service, responses } = harness();
+    responses.push({
+      ok: true,
+      status: 200,
+      json: {
+        data: {
+          public_recording_urls: {
+            mp3: 'https://media.telnyx.example/fresh.mp3',
+            wav: 'https://media.telnyx.example/fresh.wav',
+          },
+        },
+      },
+    });
+
+    await expect(service.getRecordingUrl('rec-1')).resolves.toBe(
+      'https://media.telnyx.example/fresh.mp3',
+    );
+  });
+
+  it('falls back to download_urls when only the signed form is present', async () => {
+    const { service, responses } = harness();
+    responses.push({
+      ok: true,
+      status: 200,
+      json: {
+        data: {
+          download_urls: { mp3: 'https://media.telnyx.example/download.mp3' },
+        },
+      },
+    });
+
+    await expect(service.getRecordingUrl('rec-1')).resolves.toBe(
+      'https://media.telnyx.example/download.mp3',
+    );
+  });
+
+  it('returns null when the provider no longer has the recording', async () => {
+    const { service, responses } = harness();
+    responses.push({ ok: false, status: 404 });
+
+    await expect(service.getRecordingUrl('rec-1')).resolves.toBeNull();
   });
 });

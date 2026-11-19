@@ -146,6 +146,7 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       intent.removeExtra(IncomingCallNotification.EXTRA_NAME_MATCH)
       intent.removeExtra(IncomingCallNotification.EXTRA_CALLER_IDENTITY)
       intent.removeExtra(IncomingCallNotification.EXTRA_DEADLINE_AT_MS)
+      intent.removeExtra(IncomingCallNotification.EXTRA_DIRECT_RING)
       intent.removeExtra(IncomingCallNotification.EXTRA_AUTO_ANSWER)
     }
 
@@ -163,6 +164,9 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       offer.nameMatch?.let { putString("nameMatch", it) }
       offer.callerIdentity?.let { putString("callerIdentity", it) }
       offer.deadlineAtMs?.let { putDouble("deadlineAtMs", it.toDouble()) }
+      // Spec 017 RF-17: a whitelisted call opens the plain offer, never the
+      // screening surface with the assistant's phrase controls.
+      putBoolean("directRing", offer.directRing)
     }
   }
 
@@ -188,7 +192,8 @@ class TelecomCallModule : Module(), TelecomCallBus.Listener {
       callerIdentity = intent.getStringExtra(IncomingCallNotification.EXTRA_CALLER_IDENTITY),
       deadlineAtMs = intent
         .takeIf { it.hasExtra(IncomingCallNotification.EXTRA_DEADLINE_AT_MS) }
-        ?.getLongExtra(IncomingCallNotification.EXTRA_DEADLINE_AT_MS, 0L)
+        ?.getLongExtra(IncomingCallNotification.EXTRA_DEADLINE_AT_MS, 0L),
+      directRing = intent.getBooleanExtra(IncomingCallNotification.EXTRA_DIRECT_RING, false)
     )
   }
 

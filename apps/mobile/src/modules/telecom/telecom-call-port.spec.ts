@@ -182,8 +182,27 @@ describe('telecom call port (Spec 014 Task 2)', () => {
       });
     });
 
-    it('drops a malformed identity instead of failing the launch', async () => {
+    it('marks a whitelisted launch offer so the plain surface opens (Spec 017 RF-17)', async () => {
       const { module } = fakeNativeModule();
+      module.consumeLaunchOffer.mockResolvedValue({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1234,
+        autoAnswer: false,
+        directRing: true,
+      });
+      const port = createNativeTelecomCallPort(module);
+
+      await expect(port.consumeLaunchOffer()).resolves.toEqual({
+        callControlId: CALL_ID,
+        callerNumber: CALLER,
+        startedAtMs: 1234,
+        autoAnswer: false,
+        directRing: true,
+      });
+    });
+
+    it('drops a malformed identity instead of failing the launch', async () => {      const { module } = fakeNativeModule();
       module.consumeLaunchOffer.mockResolvedValue({
         callControlId: CALL_ID,
         callerNumber: CALLER,

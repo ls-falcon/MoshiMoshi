@@ -33,8 +33,16 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
   let answerOffer: { handleCallerHangup: jest.Mock; beginScreening: jest.Mock };
   let assistantScreening: {
     start: jest.Mock;
+    hasSession: jest.Mock;
     handleSpeakEnded: jest.Mock;
     handleTranscription: jest.Mock;
+    handleHangup: jest.Mock;
+  };
+  let voicemail: {
+    isActive: jest.Mock;
+    handleTranscription: jest.Mock;
+    handleLateTranscription: jest.Mock;
+    handleRecordingSaved: jest.Mock;
     handleHangup: jest.Mock;
   };
   let deviceSipBridge: {
@@ -77,8 +85,16 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     };
     assistantScreening = {
       start: jest.fn().mockResolvedValue(undefined),
+      hasSession: jest.fn().mockReturnValue(false),
       handleSpeakEnded: jest.fn().mockResolvedValue(undefined),
       handleTranscription: jest.fn().mockResolvedValue(undefined),
+      handleHangup: jest.fn().mockResolvedValue(undefined),
+    };
+    voicemail = {
+      isActive: jest.fn().mockReturnValue(false),
+      handleTranscription: jest.fn().mockResolvedValue(undefined),
+      handleLateTranscription: jest.fn().mockResolvedValue(undefined),
+      handleRecordingSaved: jest.fn().mockResolvedValue(undefined),
       handleHangup: jest.fn().mockResolvedValue(undefined),
     };
     // Spec 014: dialled device legs are claimed by the bridge before the generic
@@ -119,12 +135,7 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
       { handleResult: jest.fn(), handleError: jest.fn() } as never,
       // Spec 021: injected phrases are covered by their own suite.
       { handleSpeakEnded: jest.fn().mockResolvedValue(false) } as never,
-      {
-        isActive: jest.fn().mockReturnValue(false),
-        handleTranscription: jest.fn().mockResolvedValue(undefined),
-        handleRecordingSaved: jest.fn().mockResolvedValue(undefined),
-        handleHangup: jest.fn().mockResolvedValue(undefined),
-      } as never,
+      voicemail as never,
       deviceSipBridge as never,
       // Spec 017: direct reception is fire-and-forget; the assertion belongs to its
       // own suite, not to the webhook wiring spec.
@@ -158,6 +169,50 @@ describe('TelephonyWebhookController (Spec 004 RF-3, RF-6, RF-7, RF-14)', () => 
     await controller.handleCallControl({});
 
     expect(inbound.handleHangupCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes active mailbox transcripts to the voicemail service', async () => {
+    parser.parse.mockReturnValue(
+      parsed({
+        eventType: 'call.transcription',
+        transcription: { text: 'dejo un mensaje', confidence: 1, isFinal: true },
+      }),
+    );
+    voicemail.isActive.mockReturnValue(true);
+
+    await controller.handleCallControl({});
+
+    expect(voicemail.handleTranscription).toHaveBeenCalledWith(CALL_ID, 'dejo un mensaje');
+    expect(assistantScreening.handleTranscription).not.toHaveBeenCalled();
+  });
+
+  it('routes late transcript fragments to the persisted voicemail after both sessions end', async () => {
+    parser.parse.mockReturnValue(
+      parsed({
+        eventType: 'call.transcription',
+        transcription: { text: 'gracias', confidence: 1, isFinal: true },
+      }),
+    );
+
+    await controller.handleCallControl({});
+
+    expect(voicemail.handleLateTranscription).toHaveBeenCalledWith(CALL_ID, 'gracias');
+    expect(assistantScreening.handleTranscription).not.toHaveBeenCalled();
+  });
+
+  it('keeps active assistant transcripts out of the late-voicemail path', async () => {
+    parser.parse.mockReturnValue(
+      parsed({
+        eventType: 'call.transcription',
+        transcription: { text: 'soy ana', confidence: 1, isFinal: false },
+      }),
+    );
+    assistantScreening.hasSession.mockReturnValue(true);
+
+    await controller.handleCallControl({});
+
+    expect(assistantScreening.handleTranscription).toHaveBeenCalledWith(CALL_ID, 'soy ana', false);
+    expect(voicemail.handleLateTranscription).not.toHaveBeenCalled();
   });
 
   it('acknowledges an unsupported event without touching ingestion', async () => {

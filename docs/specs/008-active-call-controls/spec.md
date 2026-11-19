@@ -55,6 +55,7 @@ When an inbound call passes initial silence (Spec 005) and robocall acoustic gat
 - **Device locked / screen off**: The high-priority FCM push notification launches the Android Telecom / Full-Screen Incoming Call Intent under RF-1, allowing the user to accept without manually unlocking first.
 - **Ephemeral token reaches 1 hour during long conversation**: The call remains uninterrupted until hangup under RF-15 because Telnyx validates tokens at initial handshake.
 - **Rapid toggle of microphone mute**: Applied idempotently; state updates complete within 200ms and match the final user toggle under RF-8 and RF-16.
+- **Bluetooth headset connected**: activating Altavoz releases the Bluetooth SCO route and forces the phone loudspeaker (RF-9); deactivating it clears the forced route and returns to the default output, which is the headset when one is still connected.
 - **Simultaneous hangup by caller and callee**: State transitions are atomic; the call record transitions to `'USER_ANSWERED'` with no hanging orphaned audio channels.
 
 ## Out of Scope

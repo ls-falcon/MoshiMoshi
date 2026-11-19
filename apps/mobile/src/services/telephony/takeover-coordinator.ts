@@ -200,7 +200,7 @@ export class TakeoverCoordinator {
       return;
     }
 
-    await this.handOff(offer);
+    this.handOff(offer);
   }
 
   /** The user declined the offer (RF-7). */
@@ -271,7 +271,7 @@ export class TakeoverCoordinator {
     }
   }
 
-  private async handleSystemAnswered(callControlId: string): Promise<void> {
+  private handleSystemAnswered(callControlId: string): void {
     const offer = this.current;
     if (
       offer === null ||
@@ -281,7 +281,7 @@ export class TakeoverCoordinator {
       return;
     }
 
-    await this.handOff(offer);
+    this.handOff(offer);
   }
 
   private async handleSystemDeclined(callControlId: string): Promise<void> {
@@ -299,10 +299,15 @@ export class TakeoverCoordinator {
   }
 
   /** Marks the offer answered and hands it to the conversation screen. */
-  private async handOff(offer: ActiveCallTakeoverPayload): Promise<void> {
+  private handOff(offer: ActiveCallTakeoverPayload): void {
     this.finish(offer);
-    await this.deps.telecom.dismissIncomingCall(offer.callControlId);
+    // Spec 009 RF-22: the connecting screen replaces the offer in the same
+    // render. Awaiting the native dismissal first left a frame with neither
+    // surface, so the app shell flashed between Answer and the call.
     this.deps.startConversation(offer);
+    void this.deps.telecom
+      .dismissIncomingCall(offer.callControlId)
+      .catch(() => undefined);
   }
 
   /** Records the call as handled and clears the live surface. */

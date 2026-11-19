@@ -8,6 +8,9 @@ function harness(row: Record<string, unknown> | null = null) {
   const voicemails = {
     listForUser: jest.fn().mockResolvedValue([]),
     getForUser: jest.fn().mockResolvedValue(row),
+    audioUrlFor: jest
+      .fn()
+      .mockResolvedValue(row ? (row.recording_url as string | null) : null),
     confirmDownload: jest.fn().mockResolvedValue(row !== null),
     deleteForUser: jest.fn().mockResolvedValue(row !== null),
     markRead: jest.fn().mockResolvedValue(row !== null),
@@ -34,16 +37,17 @@ describe('VoicemailController (Spec 019)', () => {
     await controller.remove(11, request);
 
     expect(voicemails.listForUser).toHaveBeenCalledWith(USER_ID);
-    expect(voicemails.getForUser).toHaveBeenCalledWith(11, USER_ID);
+    expect(voicemails.audioUrlFor).toHaveBeenCalledWith(11, USER_ID);
     expect(voicemails.confirmDownload).toHaveBeenCalledWith(11, USER_ID);
     expect(voicemails.deleteForUser).toHaveBeenCalledWith(11, USER_ID);
   });
 
   it('returns the recording URL only to the owner (RF-9)', async () => {
-    const { controller, request } = harness(ROW);
+    const { controller, voicemails, request } = harness(ROW);
 
     const response = await controller.audio(11, request);
 
+    expect(voicemails.audioUrlFor).toHaveBeenCalledWith(11, USER_ID);
     expect(response.data).toEqual({ url: ROW.recording_url });
   });
 

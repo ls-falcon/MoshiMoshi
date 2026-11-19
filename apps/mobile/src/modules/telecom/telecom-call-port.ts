@@ -55,6 +55,8 @@ interface NativeLaunchOffer {
   /** The identity as JSON, because a Bundle cannot carry an object. */
   callerIdentity?: string | null;
   deadlineAtMs?: number | null;
+  /** True for a whitelisted call: the assistant is not in it. */
+  directRing?: boolean | null;
 }
 
 /** The shape the port exposes to the rest of the app. */
@@ -186,6 +188,9 @@ export function toLaunchOffer(raw: NativeLaunchOffer): TelecomLaunchOffer {
     ...(nameMatch !== undefined ? { nameMatch } : {}),
     ...(callerIdentity !== undefined ? { callerIdentity } : {}),
     ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
+    // Spec 017 RF-17: carried so the surface opened from the notification is the
+    // plain incoming call for a whitelisted number, never the screening one.
+    ...(raw.directRing === true ? { directRing: true } : {}),
   };
 }
 

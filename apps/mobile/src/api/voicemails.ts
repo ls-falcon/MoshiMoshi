@@ -70,29 +70,81 @@ export async function localVoicemailExists(voicemailId: number): Promise<boolean
   return info.exists;
 }
 
+async function removeIfExists(uri: string): Promise<void> {
+  const info = await FileSystem.getInfoAsync(uri);
+  if (info.exists) {
+    await FileSystem.deleteAsync(uri, { idempotent: true });
+  }
+}
+
 /**
- * Spec 019 RF-10: download to the app's filesystem, then confirm so the backend
- * deletes the cloud copy. A failed download leaves the cloud copy in place.
+ * Spec 019 RF-10, RF-27: download to the app's filesystem, then confirm so the
+ * backend deletes the cloud copy. A failed download leaves the cloud copy in
+ * place.
+ *
+ * The transfer writes to a `.part` file and only moves it into place once the
+ * carrier returned a successful status. An interrupted download therefore never
+ * leaves a partial file that `localVoicemailExists` would treat as playable.
+ *
+ * Spec 019 RF-28: the provider link expires after about an hour. If the transfer
+ * is rejected with 403/404, the URL is requested again (the backend refreshes it
+ * from the recording identity) and the download is retried once.
  */
 export async function downloadVoicemailAudio(
   accessToken: string,
   voicemailId: number,
 ): Promise<string> {
-  const url = await fetchVoicemailAudioUrl(accessToken, voicemailId);
-  await FileSystem.makeDirectoryAsync(LOCAL_DIR, { intermediates: true });
-
   const destination = localVoicemailPath(voicemailId);
-  // The URL returned by the authenticated endpoint is already the provider's
-  // public/presigned copy. Sending the API bearer token with it can break a
-  // presigned request ("only one auth mechanism allowed"), so it is downloaded
-  // without headers.
-  const result = await FileSystem.downloadAsync(url, destination);
-  if (result.status < 200 || result.status >= 300) {
-    throw new Error(`Download failed with status ${result.status}`);
+  const temporary = `${destination}.part`;
+
+  await FileSystem.makeDirectoryAsync(LOCAL_DIR, { intermediates: true });
+  await removeIfExists(temporary);
+
+  try {
+    let url = await fetchVoicemailAudioUrl(accessToken, voicemailId);
+    let result = await FileSystem.downloadAsync(url, temporary);
+
+    if (result.status === 403 || result.status === 404) {
+      url = await fetchVoicemailAudioUrl(accessToken, voicemailId);
+      result = await FileSystem.downloadAsync(url, temporary);
+    }
+
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`Download failed with status ${result.status}`);
+    }
+
+    // A stale file at the final path would make `moveAsync` fail.
+    await removeIfExists(destination);
+    await FileSystem.moveAsync({ from: temporary, to: destination });
+    await confirmVoicemailDownload(accessToken, voicemailId);
+    return destination;
+  } catch (error) {
+    await removeIfExists(temporary);
+    throw error;
+  }
+}
+
+/**
+ * Spec 019 RF-13, RF-27: the local file the player needs, downloading it when it
+ * is not on disk yet.
+ *
+ * When the file exists but the backend still marks the message pending, the
+ * confirmation is retried so a download that lost its confirmation request does
+ * not leave the cloud copy alive forever.
+ */
+export async function ensureLocalVoicemail(
+  accessToken: string,
+  voicemailId: number,
+  status?: VoicemailSummary['status'],
+): Promise<string> {
+  if (await localVoicemailExists(voicemailId)) {
+    if (status === 'PENDING_DOWNLOAD') {
+      await confirmVoicemailDownload(accessToken, voicemailId).catch(() => undefined);
+    }
+    return localVoicemailPath(voicemailId);
   }
 
-  await confirmVoicemailDownload(accessToken, voicemailId);
-  return result.uri;
+  return downloadVoicemailAudio(accessToken, voicemailId);
 }
 
 export async function deleteLocalVoicemail(voicemailId: number): Promise<void> {
